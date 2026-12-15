@@ -203,9 +203,15 @@ export interface NoiseDecision {
   by: string[];
 }
 
-/** Шумоподавление браузера не включается, если шумы уже убирает внешняя программа (двойная обработка портит голос). */
+/**
+ * Шумоподавление браузера не включается, если шумы уже убирает внешняя программа (двойная обработка портит голос).
+ * Учитываются только программы «до» приложения: стоящая «после» (на CABLE Output) сырой микрофон не видит,
+ * поэтому фильтр браузера ей не дублирует.
+ */
 export function decideNoiseSuppression(userWants: boolean, entries: readonly ExternalEntry[]): NoiseDecision {
-  const by = entries.filter((e) => getProcessor(e.id).caps.includes("noise")).map((e) => getProcessor(e.id).name);
+  const by = entries
+    .filter((e) => e.stage === "pre" && getProcessor(e.id).caps.includes("noise"))
+    .map((e) => getProcessor(e.id).name);
   const external = by.length > 0;
   return { effective: userWants && !external, suppressedByExternal: userWants && external, by };
 }

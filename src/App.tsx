@@ -236,6 +236,7 @@ export default function App() {
   };
 
   const onParams = (p: VoiceParams) => { setParams(p); setPresetId(null); };
+  const resetAll = () => { setParams({ ...DEFAULT_PARAMS }); setPresetId("original"); };
 
   const getSpectrum = useCallback(() => eng.getSpectrum(), [eng]);
   const getIn = useCallback(() => eng.getLevels().input, [eng]);
@@ -339,7 +340,7 @@ export default function App() {
 
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
           <main className="min-w-0">
-            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} />}
+            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} />}
             {tab === "route" && (
               <RoutePanel
                 running={running}

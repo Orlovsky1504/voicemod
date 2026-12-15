@@ -8,9 +8,11 @@ interface Props {
   setParams: (p: VoiceParams) => void;
   presetId: string | null;
   onPreset: (id: string) => void;
+  /** Сброс всех параметров (выбирается пресет «Оригинал»). */
+  onReset: () => void;
 }
 
-export function VoicePanel({ params, setParams, presetId, onPreset }: Props) {
+export function VoicePanel({ params, setParams, presetId, onPreset, onReset }: Props) {
   const [cat, setCat] = useState<PresetCategory | "all">("all");
   const set = (patch: Partial<VoiceParams>) => setParams({ ...params, ...patch });
   const list = PRESETS.filter((p) => cat === "all" || p.category === cat);
@@ -50,7 +52,7 @@ export function VoicePanel({ params, setParams, presetId, onPreset }: Props) {
         <Card
           title="Тон"
           subtitle="Высота и характер голоса. Двойной клик по ползунку — сброс"
-          right={<Btn className="!px-2.5 !py-1 text-xs" onClick={() => setParams({ ...DEFAULT_PARAMS })}>Сбросить всё</Btn>}
+          right={<Btn className="!px-2.5 !py-1 text-xs" onClick={onReset}>Сбросить всё</Btn>}
         >
           <div className="space-y-5">
             <Slider label="Высота голоса" value={params.pitch} min={-12} max={12} step={0.1} digits={1} unit=" пт" defaultValue={DEFAULT_PARAMS.pitch} onChange={(v) => set({ pitch: v })} hint="Полутоны" />

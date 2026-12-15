@@ -135,6 +135,7 @@ export class VoiceEngine {
   private monitorBlocked = false;
   private monitorPost = false;
   private lastReverbSize = -1;
+  private reverbTimer: ReturnType<typeof setTimeout> | null = null;
   private lastDistortion = -1;
   private params: VoiceParams = { ...DEFAULT_PARAMS };
   private bypass = false;
@@ -467,6 +468,10 @@ export class VoiceEngine {
   /** Освобождение ресурсов без очереди (вызывается уже изнутри очереди). */
   private async stopNow() {
     this.running = false;
+    if (this.reverbTimer) {
+      clearTimeout(this.reverbTimer);
+      this.reverbTimer = null;
+    }
     this.postActive = false;
     this.virtualMicId = "";
     this.virtualMicLabel = "";
@@ -531,8 +536,21 @@ export class VoiceEngine {
     sm(this.echoDry.gain, 1);
 
     if (Math.abs(p.reverbSize - this.lastReverbSize) > 0.01) {
-      this.lastReverbSize = p.reverbSize;
-      this.reverb.buffer = makeImpulse(ctx, p.reverbSize);
+      if (this.lastReverbSize < 0) {
+        // первый запуск — буфер нужен сразу
+        this.lastReverbSize = p.reverbSize;
+        this.reverb.buffer = makeImpulse(ctx, p.reverbSize);
+      } else {
+        // при движении ползунка не пересоздаём многосекундный импульс на каждый шаг (нагрузка и щелчки) — ждём паузу
+        if (this.reverbTimer) clearTimeout(this.reverbTimer);
+        this.reverbTimer = setTimeout(() => {
+          this.reverbTimer = null;
+          if (this.ctx !== ctx || !this.running) return;
+          const size = this.params.reverbSize;
+          this.lastReverbSize = size;
+          this.reverb.buffer = makeImpulse(ctx, size);
+        }, 150);
+      }
     }
     sm(this.revWet.gain, p.reverbMix * 1.4);
     sm(this.revDry.gain, 1 - p.reverbMix * 0.35);

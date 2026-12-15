@@ -49,6 +49,9 @@ describe("учёт внешней обработки", () => {
     expect(decideNoiseSuppression(true, [])).toMatchObject({ effective: true, suppressedByExternal: false });
     // эквалайзер шумы не подавляет
     expect(decideNoiseSuppression(true, [{ id: "apo", stage: "post" }]).effective).toBe(true);
+    // шумодав «после» приложения сырой микрофон не обрабатывает — фильтр браузера остаётся
+    expect(decideNoiseSuppression(true, [{ id: "voicemeeter", stage: "post" }])).toMatchObject({ effective: true, suppressedByExternal: false });
+    expect(decideNoiseSuppression(true, [{ id: "voicemeeter", stage: "pre" }])).toMatchObject({ effective: false, suppressedByExternal: true });
   });
 
   it("автоопределённая программа добавляется «до» и заменяет ручную запись", () => {
