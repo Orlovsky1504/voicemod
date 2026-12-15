@@ -1,36 +1,25 @@
 /**
- * Режим интеграции с Equalizer APO.
+ * Интеграция с Equalizer APO.
  *
- * По умолчанию приложение считает, что Equalizer APO уже установлен и работает:
- *  - "after"  — APO стоит на CABLE Output (после эффектов). Встроенный EQ принудительно
- *               выключен, чтобы не было двойной обработки; кривая редактируется и
- *               экспортируется в voicemod.txt с Device: CABLE Output.
- *  - "before" — APO стоит на физическом микрофоне (до эффектов). Встроенный EQ можно
- *               использовать для финальной подстройки.
- *  - "off"    — APO не используется, работает только встроенный EQ.
+ * Equalizer APO считается установленным и работающим ВНЕ приложения. Voicemod Studio
+ * НЕ обрабатывает звук эквалайзером — весь EQ делает APO на уровне системы.
+ * Приложение лишь учитывает APO: готовит профиль (voicemod.txt) для нужного
+ * устройства и подсказывает, как правильно расставить сигнал.
+ *
+ *  - "after"  — APO стоит на CABLE Output (после эффектов) — итоговый голос.
+ *  - "before" — APO стоит на физическом микрофоне (до эффектов).
  */
-export type ApoMode = "after" | "before" | "off";
+export type ApoMode = "after" | "before";
 
 export const DEFAULT_APO_MODE: ApoMode = "after";
 
 export const APO_MODES: { id: ApoMode; title: string; hint: string }[] = [
-  { id: "after", title: "APO на CABLE Output", hint: "после эффектов · встроенный EQ выключен" },
-  { id: "before", title: "APO на микрофоне", hint: "до эффектов · встроенный EQ доступен" },
-  { id: "off", title: "Без APO", hint: "только встроенный EQ" },
+  { id: "after", title: "APO на CABLE Output", hint: "после эффектов · итоговый голос" },
+  { id: "before", title: "APO на микрофоне", hint: "до эффектов · очистка исходного сигнала" },
 ];
 
 export function isApoMode(v: unknown): v is ApoMode {
-  return v === "after" || v === "before" || v === "off";
-}
-
-/** Встроенный EQ заблокирован (его роль выполняет APO). */
-export function eqLockedByApo(mode: ApoMode) {
-  return mode === "after";
-}
-
-/** Реально ли встроенный EQ участвует в обработке. */
-export function effectiveEqEnabled(mode: ApoMode, userEnabled: boolean) {
-  return eqLockedByApo(mode) ? false : userEnabled;
+  return v === "after" || v === "before";
 }
 
 /** Устройство для строки Device: в экспортируемом профиле. */

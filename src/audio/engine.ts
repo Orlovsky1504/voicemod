@@ -1,4 +1,3 @@
-import { Band, EqState, SHELF_Q, effectivePreamp } from "./eq";
 import { DEFAULT_PARAMS, VoiceParams } from "./presets";
 import { WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
 
@@ -24,22 +23,6 @@ export interface StartOptions {
 
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
-
-const BIQUAD_TYPE: Record<Band["type"], BiquadFilterType> = {
-  PK: "peaking",
-  LSC: "lowshelf",
-  HSC: "highshelf",
-  LP: "lowpass",
-  HP: "highpass",
-  NO: "notch",
-};
-
-/** В Web Audio Q для lowpass/highpass задаётся в дБ, в APO — линейный. */
-function webQ(b: Band) {
-  if (b.type === "LP" || b.type === "HP") return 20 * Math.log10(Math.max(0.01, b.q));
-  if (b.type === "LSC" || b.type === "HSC") return SHELF_Q;
-  return b.q;
-}
 
 function makeDistortionCurve(amount: number) {
   const n = 2048;
@@ -92,12 +75,6 @@ export class VoiceEngine {
   private revWet!: GainNode;
   private revDry!: GainNode;
   private revSum!: GainNode;
-  private eqIn!: GainNode;
-  private eqOut!: GainNode;
-  private eqNodes: BiquadFilterNode[] = [];
-  private eqSig = "";
-  private eqEnabled = true;
-  private preamp!: GainNode;
   private wetGain!: GainNode;
   private dryGain!: GainNode;
   private master!: GainNode;
@@ -111,7 +88,6 @@ export class VoiceEngine {
   private lastReverbSize = -1;
   private lastDistortion = -1;
   private params: VoiceParams = { ...DEFAULT_PARAMS };
-  private eqState: EqState | null = null;
   private bypass = false;
   private muted = false;
   private tdBuf = new Float32Array(1024);
@@ -183,11 +159,6 @@ export class VoiceEngine {
     this.revDry = ctx.createGain();
     this.revSum = ctx.createGain();
 
-    // EQ (как в Equalizer APO)
-    this.eqIn = ctx.createGain();
-    this.eqOut = ctx.createGain();
-    this.preamp = ctx.createGain();
-
     this.wetGain = ctx.createGain();
     this.dryGain = ctx.createGain();
     this.master = ctx.createGain();
@@ -227,13 +198,8 @@ export class VoiceEngine {
     this.reverb.connect(this.revWet);
     this.revDry.connect(this.revSum);
     this.revWet.connect(this.revSum);
-    // eq
-    this.revSum.connect(this.eqIn);
-    this.eqNodes = [];
-    this.eqSig = "";
-    this.eqIn.connect(this.eqOut);
-    this.eqOut.connect(this.preamp);
-    this.preamp.connect(this.wetGain);
+    // Эквалайзера здесь нет намеренно: EQ делает Equalizer APO вне приложения
+    this.revSum.connect(this.wetGain);
     this.wetGain.connect(this.master);
     // чистый сигнал (bypass)
     this.inputGain.connect(this.dryGain);
@@ -269,7 +235,6 @@ export class VoiceEngine {
 
     this.running = true;
     this.applyParams();
-    if (this.eqState) this.setEq(this.eqState, this.eqEnabled);
     this.applyBypass();
     if (ctx.state === "suspended") await ctx.resume();
   }
@@ -287,8 +252,6 @@ export class VoiceEngine {
     await this.ctx?.close().catch(() => undefined);
     this.ctx = null;
     this.stream = null;
-    this.eqNodes = [];
-    this.eqSig = "";
     this.lastReverbSize = -1;
     this.lastDistortion = -1;
   }
@@ -365,41 +328,6 @@ export class VoiceEngine {
 
   async setMonitorDevice(id: string) {
     if (this.running && this.monitorEl?.setSinkId) await this.monitorEl.setSinkId(id).catch(() => undefined);
-  }
-
-  /** Обновить эквалайзер. enabled=false — встроенный EQ отключён (если EQ делает Equalizer APO). */
-  setEq(eq: EqState, enabled: boolean) {
-    this.eqState = eq;
-    this.eqEnabled = enabled;
-    if (!this.running || !this.ctx) return;
-    const ctx = this.ctx;
-    const active = enabled ? eq.bands.filter((b) => b.enabled) : [];
-    const sig = active.map((b) => b.type + b.id).join("|");
-    if (sig !== this.eqSig) {
-      this.eqSig = sig;
-      this.eqIn.disconnect();
-      this.eqNodes.forEach((n) => n.disconnect());
-      this.eqNodes = active.map((b) => {
-        const n = ctx.createBiquadFilter();
-        n.type = BIQUAD_TYPE[b.type];
-        return n;
-      });
-      let prev: AudioNode = this.eqIn;
-      for (const n of this.eqNodes) {
-        prev.connect(n);
-        prev = n;
-      }
-      prev.connect(this.eqOut);
-    }
-    const t = ctx.currentTime;
-    active.forEach((b, i) => {
-      const n = this.eqNodes[i];
-      n.frequency.setTargetAtTime(b.freq, t, 0.01);
-      n.Q.setTargetAtTime(webQ(b), t, 0.01);
-      n.gain.setTargetAtTime(b.type === "LP" || b.type === "HP" || b.type === "NO" ? 0 : b.gain, t, 0.01);
-    });
-    const pre = enabled ? effectivePreamp(eq) : 0;
-    this.preamp.gain.setTargetAtTime(Math.pow(10, pre / 20), t, 0.02);
   }
 
   /** Уровень входа/выхода 0..1 (RMS) */

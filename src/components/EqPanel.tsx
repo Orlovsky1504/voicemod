@@ -25,9 +25,6 @@ import { cn } from "@/utils/cn";
 interface Props {
   eq: EqState;
   setEq: (e: EqState) => void;
-  eqEnabled: boolean;
-  setEqEnabled: (v: boolean) => void;
-  eqLocked: boolean;
   apoMode: ApoMode;
   apoDevice: string;
   setApoDevice: (v: string) => void;
@@ -46,7 +43,7 @@ function download(name: string, text: string) {
 
 const numCls = "w-full rounded-md border border-white/10 bg-zinc-900/80 px-2 py-1 text-right font-mono text-xs text-zinc-100 outline-none focus:border-violet-400 disabled:opacity-30";
 
-export function EqPanel({ eq, setEq, eqEnabled, setEqEnabled, eqLocked, apoMode, apoDevice, setApoDevice, getSpectrum, sampleRate }: Props) {
+export function EqPanel({ eq, setEq, apoMode, apoDevice, setApoDevice, getSpectrum, sampleRate }: Props) {
   const [selected, setSelected] = useState<number | null>(eq.bands[0]?.id ?? null);
   const [format, setFormat] = useState<"param" | "graphic">("param");
   const [importText, setImportText] = useState("");
@@ -84,7 +81,7 @@ export function EqPanel({ eq, setEq, eqEnabled, setEqEnabled, eqLocked, apoMode,
   return (
     <div className="space-y-4">
       <Card
-        title="Эквалайзер (формат Equalizer APO)"
+        title="Профиль Equalizer APO"
         right={
           <div className="flex flex-wrap gap-1.5">
             {EQ_PROFILES.map((p) => (
@@ -103,20 +100,14 @@ export function EqPanel({ eq, setEq, eqEnabled, setEqEnabled, eqLocked, apoMode,
           </div>
         }
       >
-        <div className="mb-3 rounded-xl border border-white/10 bg-black/20 p-2">
-          {eqLocked ? (
-            <div className="px-1 py-1 text-sm">
-              <div className="text-amber-200">Встроенный EQ отключён автоматически — EQ делает Equalizer APO</div>
-              <div className="text-xs text-zinc-500">Режим «APO на CABLE Output»: чтобы не было двойной обработки, кривая не применяется в браузере. Настройте её здесь и скачайте voicemod.txt — APO применит её к итоговому голосу. Режим можно сменить в панели «Equalizer APO» слева.</div>
-            </div>
-          ) : (
-            <Toggle
-              checked={eqEnabled}
-              onChange={setEqEnabled}
-              label={eqEnabled ? "Встроенный EQ включён" : "Встроенный EQ отключён"}
-              hint={apoMode === "before" ? "APO стоит на микрофоне (до эффектов) — встроенный EQ работает после эффектов, двойной обработки нет." : "Equalizer APO не используется — EQ применяется в браузере."}
-            />
-          )}
+        <div className="mb-3 rounded-xl border border-emerald-400/20 bg-emerald-500/5 p-3 text-sm">
+          <div className="text-emerald-200">Это профиль для Equalizer APO — звук в приложении им не обрабатывается</div>
+          <div className="text-xs text-zinc-500">
+            {apoMode === "after"
+              ? "APO стоит на CABLE Output: кривая применяется к итоговому голосу после эффектов."
+              : "APO стоит на микрофоне: кривая применяется к исходному сигналу до эффектов."}{" "}
+            Настройте кривую, скачайте voicemod.txt и подключите его в APO. Серый спектр на графике — реальный сигнал приложения (до APO).
+          </div>
         </div>
 
         <EqGraph
@@ -126,7 +117,6 @@ export function EqPanel({ eq, setEq, eqEnabled, setEqEnabled, eqLocked, apoMode,
           onChange={update}
           getSpectrum={getSpectrum}
           sampleRate={sampleRate}
-          dimmed={!eqEnabled}
         />
         <p className="mt-1.5 text-xs text-zinc-500">Перетаскивайте точки: влево-вправо — частота, вверх-вниз — усиление.</p>
 

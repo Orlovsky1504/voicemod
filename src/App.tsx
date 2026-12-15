@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VoiceEngine, listDevices, DeviceLists } from "@/audio/engine";
 import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "@/audio/presets";
-import { APO_MODES, ApoMode, DEFAULT_APO_MODE, defaultApoDevice, effectiveEqEnabled, eqLockedByApo, isApoMode } from "@/audio/apo";
+import { APO_MODES, ApoMode, DEFAULT_APO_MODE, defaultApoDevice, isApoMode } from "@/audio/apo";
 import { EQ_PROFILES, EqState, flatTenBand, makeBand, profileToState, nextId } from "@/audio/eq";
 import { VoicePanel } from "@/components/VoicePanel";
 import { EqPanel } from "@/components/EqPanel";
@@ -15,7 +15,6 @@ interface Saved {
   params: VoiceParams;
   presetId: string | null;
   eq: EqState;
-  eqEnabled: boolean;
   inputId: string;
   outputId: string;
   monitorId: string;
@@ -34,7 +33,6 @@ function load(): Saved {
     params: { ...DEFAULT_PARAMS },
     presetId: "original",
     eq: defaultEq(),
-    eqEnabled: true,
     inputId: "",
     outputId: "",
     monitorId: "",
@@ -49,7 +47,7 @@ function load(): Saved {
     const merged: Saved = { ...base, ...raw, params: { ...DEFAULT_PARAMS, ...raw.params } };
     if (merged.eq?.bands) merged.eq.bands = merged.eq.bands.map((b: any) => makeBand(b)); // новые id
     else merged.eq = defaultEq();
-    if (!isApoMode(merged.apoMode)) merged.apoMode = DEFAULT_APO_MODE;
+    if (!isApoMode(merged.apoMode)) merged.apoMode = DEFAULT_APO_MODE; // в т.ч. старое значение "off"
     return merged;
   } catch {
     return base;
@@ -71,7 +69,6 @@ export default function App() {
   const [params, setParams] = useState<VoiceParams>(initial.params);
   const [presetId, setPresetId] = useState<string | null>(initial.presetId);
   const [eq, setEq] = useState<EqState>(initial.eq);
-  const [eqEnabled, setEqEnabled] = useState(initial.eqEnabled);
   const [bypass, setBypass] = useState(false);
   const [muted, setMuted] = useState(false);
   const [monitor, setMonitor] = useState(false);
@@ -84,9 +81,7 @@ export default function App() {
   const [apoDevice, setApoDevice] = useState(initial.apoDevice);
   const [apoMode, setApoMode] = useState<ApoMode>(initial.apoMode);
 
-  // Equalizer APO считается рабочим: в режиме "after" встроенный EQ отключается автоматически
-  const eqLocked = eqLockedByApo(apoMode);
-  const eqActive = effectiveEqEnabled(apoMode, eqEnabled);
+  // Equalizer APO считается установленным и работающим вне приложения — встроенного EQ нет
   const apoDeviceEff = apoDevice || defaultApoDevice(apoMode);
 
   const supported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== "undefined";
@@ -107,13 +102,12 @@ export default function App() {
 
   // сохранение настроек
   useEffect(() => {
-    const data: Saved = { params, presetId, eq, eqEnabled, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode };
+    const data: Saved = { params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode };
     localStorage.setItem(STORE_KEY, JSON.stringify(data));
-  }, [params, presetId, eq, eqEnabled, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode]);
+  }, [params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode]);
 
   // синхронизация с аудио-движком
   useEffect(() => { eng.setParams(params); }, [params, eng, running]);
-  useEffect(() => { eng.setEq(eq, eqActive); }, [eq, eqActive, eng, running]);
   useEffect(() => { eng.setBypass(bypass); }, [bypass, eng, running]);
   useEffect(() => { eng.setMuted(muted); }, [muted, eng, running]);
   useEffect(() => { eng.setMonitor(monitor); }, [monitor, eng, running]);
@@ -193,7 +187,7 @@ export default function App() {
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-2xl shadow-lg shadow-fuchsia-500/30">🎛️</div>
             <div>
               <h1 className="text-xl font-bold tracking-tight">Voicemod Studio</h1>
-              <p className="text-xs text-zinc-400">Изменение голоса в реальном времени · Equalizer APO {apoMode === "off" ? "не используется" : "учтён"}</p>
+              <p className="text-xs text-zinc-400">Изменение голоса в реальном времени · Equalizer APO учтён (EQ делает APO, не приложение)</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -288,16 +282,16 @@ export default function App() {
                   )}
                 </div>
                 <Slider label="Усиление микрофона" value={inputGain} min={-12} max={24} step={0.5} digits={1} unit=" дБ" onChange={setInputGain} />
-                <Toggle checked={noiseSuppression} onChange={setNoiseSuppression} label="Шумоподавление браузера" hint={apoMode === "off" ? "Можно включить для фоновых шумов" : "Лучше выключить — шумы и тембр уже обрабатывает Equalizer APO"} />
+                <Toggle checked={noiseSuppression} onChange={setNoiseSuppression} label="Шумоподавление браузера" hint="Лучше выключить — шумы и тембр обрабатывает Equalizer APO" />
               </div>
             </Card>
 
             <Card
               title="Equalizer APO"
               right={
-                <span className={cn("flex items-center gap-1.5 text-xs", apoMode === "off" ? "text-zinc-500" : "text-emerald-300")}>
-                  <span className={cn("h-2 w-2 rounded-full", apoMode === "off" ? "bg-zinc-600" : "bg-emerald-400")} />
-                  {apoMode === "off" ? "не используется" : "работает"}
+                <span className="flex items-center gap-1.5 text-xs text-emerald-300">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                  учтён
                 </span>
               }
             >
@@ -318,15 +312,11 @@ export default function App() {
                 ))}
               </div>
               <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-                Встроенный EQ:{" "}
-                <b className={eqActive ? "text-emerald-300" : "text-amber-300"}>
-                  {eqActive ? "включён" : eqLocked ? "отключён автоматически (EQ делает APO)" : "отключён"}
-                </b>
-                . Профиль для APO экспортируется во вкладке «Эквалайзер».
+                Эквалайзер работает <b className="text-emerald-300">только в Equalizer APO</b>, внутри приложения его нет — двойной обработки быть не может.
+                Профиль для APO готовится на вкладке «Профиль APO».
               </p>
-              <div className="mt-2 flex gap-2">
-                <Btn className="flex-1" onClick={() => setTab("eq")}>Открыть EQ</Btn>
-                {!eqLocked && <Btn className="flex-1" onClick={() => setEqEnabled(!eqEnabled)}>{eqEnabled ? "Отключить EQ" : "Включить EQ"}</Btn>}
+              <div className="mt-2">
+                <Btn className="w-full" onClick={() => setTab("eq")}>Открыть профиль APO</Btn>
               </div>
             </Card>
           </aside>
@@ -336,7 +326,7 @@ export default function App() {
             <nav className="mb-4 inline-flex rounded-xl border border-white/10 bg-white/5 p-1">
               {([
                 ["voice", "🎭 Голос"],
-                ["eq", "📈 Эквалайзер · APO"],
+                ["eq", "📈 Профиль APO"],
                 ["help", "❓ Подключение"],
               ] as [Tab, string][]).map(([k, label]) => (
                 <button
@@ -354,9 +344,6 @@ export default function App() {
               <EqPanel
                 eq={eq}
                 setEq={setEq}
-                eqEnabled={eqActive}
-                setEqEnabled={setEqEnabled}
-                eqLocked={eqLocked}
                 apoMode={apoMode}
                 apoDevice={apoDeviceEff}
                 setApoDevice={setApoDevice}
