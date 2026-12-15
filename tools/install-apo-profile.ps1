@@ -16,6 +16,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# -Name должен быть простым именем .txt-файла: без путей, без переводов строк (иначе можно выйти из каталога
+# config или вписать лишние директивы в config.txt, который исполняется Equalizer APO на системном уровне).
+if ($Name -notmatch '^[A-Za-z0-9._-]+\.txt$' -or $Name -eq 'config.txt') {
+  Write-Error "Invalid -Name '$Name'. Use a plain file name like voicemod.txt (not config.txt)."
+}
+
 function Get-ApoPath {
   foreach ($key in @("HKLM:\SOFTWARE\EqualizerAPO", "HKLM:\SOFTWARE\WOW6432Node\EqualizerAPO")) {
     if (Test-Path $key) {
@@ -63,4 +69,3 @@ if ($content | Where-Object { $_.Trim() -eq $include }) {
 }
 
 Write-Host "Done. Equalizer APO applies changes automatically."
-Write-Host "Tip: if the built-in EQ of Voicemod Studio is enabled too, disable it to avoid double processing."

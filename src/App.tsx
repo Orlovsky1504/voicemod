@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VoiceEngine, listDevices, DeviceLists } from "@/audio/engine";
 import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "@/audio/presets";
-import { APO_MODES, ApoMode, DEFAULT_APO_MODE, defaultApoDevice, isApoMode } from "@/audio/apo";
-import { EQ_PROFILES, EqState, flatTenBand, makeBand, profileToState, nextId } from "@/audio/eq";
+import { APO_MODES, ApoMode, defaultApoDevice } from "@/audio/apo";
+import { EQ_PROFILES, EqState, flatTenBand, profileToState } from "@/audio/eq";
+import { SavedState, sanitizeSaved } from "@/audio/sanitize";
+import { readJson, writeJson } from "@/utils/safe";
 import { VoicePanel } from "@/components/VoicePanel";
 import { EqPanel } from "@/components/EqPanel";
 import { HelpPanel } from "@/components/HelpPanel";
@@ -11,47 +13,13 @@ import { cn } from "@/utils/cn";
 
 const STORE_KEY = "voicemod-studio-v1";
 
-interface Saved {
-  params: VoiceParams;
-  presetId: string | null;
-  eq: EqState;
-  inputId: string;
-  outputId: string;
-  monitorId: string;
-  noiseSuppression: boolean;
-  inputGain: number;
-  apoDevice: string;
-  apoMode: ApoMode;
-}
-
 function defaultEq(): EqState {
   return { preamp: 0, autoPreamp: true, bands: flatTenBand() };
 }
 
-function load(): Saved {
-  const base: Saved = {
-    params: { ...DEFAULT_PARAMS },
-    presetId: "original",
-    eq: defaultEq(),
-    inputId: "",
-    outputId: "",
-    monitorId: "",
-    noiseSuppression: false,
-    inputGain: 0,
-    apoDevice: "",
-    apoMode: DEFAULT_APO_MODE,
-  };
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
-    if (!raw) return base;
-    const merged: Saved = { ...base, ...raw, params: { ...DEFAULT_PARAMS, ...raw.params } };
-    if (merged.eq?.bands) merged.eq.bands = merged.eq.bands.map((b: any) => makeBand(b)); // новые id
-    else merged.eq = defaultEq();
-    if (!isApoMode(merged.apoMode)) merged.apoMode = DEFAULT_APO_MODE; // в т.ч. старое значение "off"
-    return merged;
-  } catch {
-    return base;
-  }
+/** Загрузка настроек: всё, что пришло из localStorage, проходит валидацию. */
+function load(): SavedState {
+  return sanitizeSaved(readJson(STORE_KEY));
 }
 
 type Tab = "voice" | "eq" | "help";
@@ -102,8 +70,8 @@ export default function App() {
 
   // сохранение настроек
   useEffect(() => {
-    const data: Saved = { params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode };
-    localStorage.setItem(STORE_KEY, JSON.stringify(data));
+    const data: SavedState = { params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode };
+    writeJson(STORE_KEY, data);
   }, [params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode]);
 
   // синхронизация с аудио-движком
@@ -112,6 +80,15 @@ export default function App() {
   useEffect(() => { eng.setMuted(muted); }, [muted, eng, running]);
   useEffect(() => { eng.setMonitor(monitor); }, [monitor, eng, running]);
   useEffect(() => { eng.setInputGain(inputGain); }, [inputGain, eng, running]);
+
+  // микрофон отключили / устройство пропало во время работы
+  useEffect(() => {
+    eng.onEnded = () => {
+      setRunning(false);
+      setError("Микрофон отключён или недоступен. Подключите устройство и нажмите «Запустить».");
+    };
+    return () => { eng.onEnded = null; };
+  }, [eng]);
 
   const start = useCallback(async () => {
     setBusy(true);
@@ -363,4 +340,3 @@ export default function App() {
   );
 }
 
-void nextId;

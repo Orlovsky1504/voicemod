@@ -1,6 +1,8 @@
 // Параметрический эквалайзер, совместимый с Equalizer APO.
 // Формулы биквадов — RBJ Audio EQ Cookbook (так же считает и Equalizer APO, и Web Audio).
 
+import { clampNum, cleanApoValue } from "@/utils/safe";
+
 export type FilterType = "PK" | "LSC" | "HSC" | "LP" | "HP" | "NO";
 
 export interface Band {
@@ -206,7 +208,7 @@ export function effectivePreamp(eq: EqState): number {
 
 /* ------------------------------ Equalizer APO ------------------------------ */
 
-const r = (n: number, d = 2) => (Math.round(n * 10 ** d) / 10 ** d).toString();
+const r = (n: number, d = 2) => (Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : 0).toString();
 
 export interface ApoExportOptions {
   deviceName?: string;
@@ -217,13 +219,13 @@ export interface ApoExportOptions {
 export function exportApoParametric(eq: EqState, opts: ApoExportOptions = {}): string {
   const lines: string[] = [];
   lines.push("# Voicemod Studio — профиль для Equalizer APO");
-  if (opts.comment) lines.push(`# ${opts.comment}`);
+  const comment = cleanApoValue(opts.comment, 200);
+  if (comment) lines.push(`# ${comment}`);
   lines.push("# Положите файл в C:\\Program Files\\EqualizerAPO\\config\\ и подключите в config.txt:");
   lines.push("#   Include: voicemod.txt");
   lines.push("");
-  if (opts.deviceName?.trim()) {
-    lines.push(`Device: ${opts.deviceName.trim()}`);
-  }
+  const device = cleanApoValue(opts.deviceName);
+  if (device) lines.push(`Device: ${device}`);
   lines.push(`Preamp: ${r(effectivePreamp(eq), 1)} dB`);
   let n = 1;
   for (const b of eq.bands) {
@@ -253,7 +255,8 @@ export function exportApoGraphic(eq: EqState, opts: ApoExportOptions = {}): stri
   const pre = effectivePreamp(eq);
   const pts = GRAPHIC_FREQS.map((f) => `${f} ${r(totalResponseDb(eq.bands, f), 1)}`).join("; ");
   const lines = ["# Voicemod Studio — GraphicEQ для Equalizer APO", ""];
-  if (opts.deviceName?.trim()) lines.push(`Device: ${opts.deviceName.trim()}`);
+  const device = cleanApoValue(opts.deviceName);
+  if (device) lines.push(`Device: ${device}`);
   lines.push(`Preamp: ${r(pre, 1)} dB`);
   lines.push(`GraphicEQ: ${pts}`);
   return lines.join("\n") + "\n";
@@ -269,9 +272,21 @@ export interface ImportResult {
   warnings: string[];
 }
 
+/** Ограничения импорта — защита от «тяжёлых» файлов и катастрофического бэктрекинга в регулярках. */
+export const MAX_IMPORT_CHARS = 200_000;
+export const MAX_IMPORT_LINES = 5_000;
+export const MAX_LINE_LEN = 2_000;
+export const MAX_BANDS = 31;
+
+function toNum(x: string | undefined): number | undefined {
+  if (x === undefined) return undefined;
+  const n = parseFloat(x.replace(",", "."));
+  return Number.isFinite(n) ? n : undefined;
+}
+
 function num(re: RegExp, s: string): number | undefined {
   const m = s.match(re);
-  return m ? parseFloat(m[1].replace(",", ".")) : undefined;
+  return m ? toNum(m[1]) : undefined;
 }
 
 export function importApo(text: string): ImportResult {
@@ -280,14 +295,38 @@ export function importApo(text: string): ImportResult {
   let preamp = 0;
   let sawPreamp = false;
 
-  for (const raw of text.split(/\r?\n/)) {
+  if (typeof text !== "string") text = "";
+  if (text.length > MAX_IMPORT_CHARS) {
+    warnings.push(`Файл слишком большой — обработаны только первые ${MAX_IMPORT_CHARS} символов.`);
+    text = text.slice(0, MAX_IMPORT_CHARS);
+  }
+  let lines = text.split(/\r?\n/);
+  if (lines.length > MAX_IMPORT_LINES) {
+    warnings.push(`Слишком много строк — обработаны только первые ${MAX_IMPORT_LINES}.`);
+    lines = lines.slice(0, MAX_IMPORT_LINES);
+  }
+
+  for (const raw of lines) {
+    if (bands.length >= MAX_BANDS) {
+      warnings.push(`Лимит ${MAX_BANDS} полос — остальные фильтры пропущены.`);
+      break;
+    }
+    if (raw.length > MAX_LINE_LEN) {
+      warnings.push("Слишком длинная строка пропущена.");
+      continue;
+    }
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
 
-    const pm = line.match(/^Preamp\s*:\s*(-?[\d.,]+)\s*dB/i);
+    const pm = line.match(/^Preamp\s*:\s*([+-]?[\d.,]+)\s*dB/i);
     if (pm) {
-      preamp = parseFloat(pm[1].replace(",", "."));
-      sawPreamp = true;
+      const v = toNum(pm[1]);
+      if (v === undefined) {
+        warnings.push(`Не удалось разобрать Preamp: ${line.slice(0, 40)}`);
+      } else {
+        preamp = clampNum(v, -60, 24, 0);
+        sawPreamp = true;
+      }
       continue;
     }
 
@@ -296,8 +335,9 @@ export function importApo(text: string): ImportResult {
       const pts = gm[1]
         .split(";")
         .map((p) => p.trim().split(/\s+/).map((x) => parseFloat(x.replace(",", "."))))
-        .filter((p) => p.length === 2 && p.every((x) => Number.isFinite(x)))
-        .map(([f, g]) => ({ f, g }));
+        .filter((p) => p.length === 2 && p.every((x) => Number.isFinite(x)) && p[0] > 0)
+        .map(([f, g]) => ({ f, g: clampNum(g, -60, 60, 0) }))
+        .sort((a, b) => a.f - b.f);
       if (pts.length) {
         const targets = logSpace(31, 16000, 15);
         for (const f of targets) {
@@ -307,12 +347,13 @@ export function importApo(text: string): ImportResult {
           else
             for (let i = 0; i < pts.length - 1; i++) {
               if (f >= pts[i].f && f <= pts[i + 1].f) {
-                const t = (Math.log(f) - Math.log(pts[i].f)) / (Math.log(pts[i + 1].f) - Math.log(pts[i].f));
+                const span = Math.log(pts[i + 1].f) - Math.log(pts[i].f);
+                const t = span > 0 ? (Math.log(f) - Math.log(pts[i].f)) / span : 0;
                 g = pts[i].g + (pts[i + 1].g - pts[i].g) * t;
                 break;
               }
             }
-          bands.push(makeBand({ type: "PK", freq: Math.round(f), gain: Math.round(g * 10) / 10, q: 2.2 }));
+          bands.push(makeBand({ type: "PK", freq: Math.round(f), gain: clampNum(Math.round(g * 10) / 10, -24, 24, 0), q: 2.2 }));
         }
         warnings.push("GraphicEQ преобразован в 15 параметрических полос (приближение).");
       }
@@ -324,12 +365,12 @@ export function importApo(text: string): ImportResult {
       const enabled = fm[1].toUpperCase() === "ON";
       const t = fm[2].toUpperCase().replace(/\s+/g, "");
       const freq = num(/Fc\s+([\d.,]+)/i, line);
-      const gain = num(/Gain\s+(-?[\d.,]+)/i, line) ?? 0;
+      const gain = num(/Gain\s+([+-]?[\d.,]+)/i, line) ?? 0;
       let q = num(/\bQ\s+([\d.,]+)/i, line);
       const bw = num(/BW\s+Oct\s+([\d.,]+)/i, line);
-      if (q === undefined && bw !== undefined) q = 1 / (2 * Math.sinh((Math.LN2 / 2) * bw)); // октавы → Q (приблизительно)
+      if (q === undefined && bw !== undefined && bw > 0) q = 1 / (2 * Math.sinh((Math.LN2 / 2) * bw)); // октавы → Q (приблизительно)
       if (freq === undefined) {
-        warnings.push(`Пропущена строка без частоты: ${line}`);
+        warnings.push(`Пропущена строка без частоты: ${line.slice(0, 60)}`);
         continue;
       }
       let type: FilterType | null = null;
@@ -340,16 +381,17 @@ export function importApo(text: string): ImportResult {
       else if (t === "HP" || t === "HPQ") type = "HP";
       else if (t === "NO") type = "NO";
       if (!type) {
-        warnings.push(`Неподдерживаемый тип фильтра «${t}» пропущен.`);
+        warnings.push(`Неподдерживаемый тип фильтра «${t.slice(0, 12)}» пропущен.`);
         continue;
       }
+      const qv = type === "LSC" || type === "HSC" ? SHELF_Q : clampNum(q, 0.1, 20, type === "PK" ? 1 : SHELF_Q);
       bands.push(
         makeBand({
           enabled,
           type,
-          freq: Math.min(20000, Math.max(20, freq)),
-          gain: hasGain(type) ? gain : 0,
-          q: type === "LSC" || type === "HSC" ? SHELF_Q : q ?? (type === "PK" ? 1 : SHELF_Q),
+          freq: clampNum(freq, 20, 20000, 1000),
+          gain: hasGain(type) ? clampNum(gain, -24, 24, 0) : 0,
+          q: qv,
         })
       );
       continue;
@@ -362,7 +404,7 @@ export function importApo(text: string): ImportResult {
 
   if (!bands.length) warnings.push("Не найдено ни одного фильтра.");
   return {
-    eq: { preamp: sawPreamp ? preamp : 0, autoPreamp: !sawPreamp, bands: bands.slice(0, 31) },
+    eq: { preamp: sawPreamp ? preamp : 0, autoPreamp: !sawPreamp, bands: bands.slice(0, MAX_BANDS) },
     warnings,
   };
 }

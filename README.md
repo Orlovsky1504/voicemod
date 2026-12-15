@@ -23,6 +23,18 @@
 
 ## Быстрый старт
 
+### Вариант 1 — Windows-приложение (.exe)
+
+Скачайте из [Releases](../../releases/latest):
+
+- `Voicemod-Studio-Setup-x.y.z.exe` — установщик (без прав администратора, ярлыки на рабочем столе и в меню «Пуск»);
+- `Voicemod-Studio-x.y.z-portable.exe` — портативная версия, установка не нужна.
+
+> `.exe` не подписан сертификатом, поэтому SmartScreen может показать «Неизвестный издатель» — нажмите «Подробнее» → «Выполнить в любом случае».
+> Целостность файлов можно проверить по `SHA256SUMS.txt` из релиза.
+
+### Вариант 2 — в браузере
+
 1. Скачайте `Voicemod-Studio.html` из [Releases](../../releases/latest) и откройте в **Chrome / Edge**.
 2. Нажмите **▶ Запустить** и разрешите доступ к микрофону.
 3. Выберите голос на вкладке «Голос».
@@ -75,6 +87,10 @@
 npm install
 npm run dev      # http://localhost:5173
 npm run build    # dist/index.html — один самодостаточный файл
+npm run typecheck
+npm test         # юнит-тесты (валидация, импорт/экспорт APO)
+npm run electron # запуск десктопной версии (Electron) локально
+npm run dist:win # сборка .exe в release-exe/ (лучше запускать на Windows)
 ```
 
 Структура:
@@ -84,13 +100,20 @@ src/audio/worklet.ts   питч-шифтер (AudioWorklet, две линии з
 src/audio/engine.ts    граф: mic → pitch → ring-mod → distortion → echo → reverb → limiter → out  (EQ — только в Equalizer APO)
 src/audio/eq.ts        биквады RBJ (для графика), экспорт/импорт Equalizer APO
 src/audio/presets.ts   пресеты голоса
+src/audio/sanitize.ts  валидация данных из localStorage
 src/components/*       интерфейс
+electron/main.cjs      оболочка Electron (изоляция, CSP, схема app://, права только на микрофон)
+electron-builder.yml   конфигурация сборки .exe (NSIS + portable)
 tools/                 скрипт установки профиля в Equalizer APO
 ```
 
 ## Релизы
 
-Релиз создаётся по тегу `v*` через GitHub Actions (`.github/workflows/release.yml`): собирается `Voicemod-Studio.html` и `Voicemod-Studio.zip`.
+Релиз создаётся по тегу `v*` через GitHub Actions (`.github/workflows/release.yml`): проверки (typecheck, тесты, `npm audit`), затем сборка `Voicemod-Studio.html`, `Voicemod-Studio.zip` и Windows `.exe` (установщик + portable) и `SHA256SUMS.txt`. Список изменений — в [CHANGELOG.md](CHANGELOG.md).
+
+## Безопасность
+
+Всё обрабатывается локально, сетевых запросов нет. Приложение работает под строгим CSP; в Electron-версии включены `contextIsolation` и `sandbox`, разрешён только доступ к микрофону. Импортируемые конфиги APO и сохранённые настройки валидируются. Подробности аудита — в [CHANGELOG.md](CHANGELOG.md).
 
 ## Ограничения
 

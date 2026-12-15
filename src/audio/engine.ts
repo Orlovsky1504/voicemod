@@ -1,5 +1,6 @@
 import { DEFAULT_PARAMS, VoiceParams } from "./presets";
 import { WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
+import { sanitizeParams } from "./sanitize";
 
 export interface DeviceLists {
   inputs: MediaDeviceInfo[];
@@ -52,6 +53,8 @@ function makeImpulse(ctx: BaseAudioContext, seconds: number) {
 export class VoiceEngine {
   ctx: SinkContext | null = null;
   running = false;
+  /** Вызывается, если входное устройство пропало/отключено во время работы. */
+  onEnded: (() => void) | null = null;
   actualSampleRate = 48000;
   baseLatencyMs = 0;
 
@@ -90,21 +93,54 @@ export class VoiceEngine {
   private params: VoiceParams = { ...DEFAULT_PARAMS };
   private bypass = false;
   private muted = false;
+  private starting = false;
   private tdBuf = new Float32Array(1024);
   private fdBuf = new Uint8Array(1024);
 
+  private async openMic(opts: StartOptions): Promise<MediaStream> {
+    const base: MediaTrackConstraints = {
+      echoCancellation: false,
+      noiseSuppression: opts.noiseSuppression,
+      autoGainControl: false,
+      channelCount: 1,
+    };
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { ...base, deviceId: opts.inputId ? { exact: opts.inputId } : undefined },
+      });
+    } catch (e) {
+      // сохранённый микрофон отсутствует (другой ПК / отключён) — пробуем устройство по умолчанию
+      const name = (e as { name?: string })?.name;
+      if (opts.inputId && (name === "OverconstrainedError" || name === "NotFoundError")) {
+        return navigator.mediaDevices.getUserMedia({ audio: base });
+      }
+      throw e;
+    }
+  }
+
   async start(opts: StartOptions) {
-    if (this.running) return;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        deviceId: opts.inputId ? { exact: opts.inputId } : undefined,
-        echoCancellation: false,
-        noiseSuppression: opts.noiseSuppression,
-        autoGainControl: false,
-        channelCount: 1,
-      },
-    });
+    if (this.running || this.starting) return;
+    this.starting = true;
+    try {
+      await this.startInner(opts);
+    } catch (e) {
+      // при ошибке освобождаем микрофон и AudioContext — иначе индикатор записи горит до закрытия вкладки
+      await this.stop();
+      throw e;
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async startInner(opts: StartOptions) {
+    const stream = await this.openMic(opts);
     this.stream = stream;
+    stream.getAudioTracks().forEach((t) =>
+      t.addEventListener("ended", () => {
+        if (!this.running || this.stream !== stream) return;
+        void this.stop().then(() => this.onEnded?.());
+      })
+    );
 
     const ctx: SinkContext = new AudioContext({ latencyHint: "interactive" });
     this.ctx = ctx;
@@ -240,24 +276,29 @@ export class VoiceEngine {
   }
 
   async stop() {
-    if (!this.running) return;
     this.running = false;
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.monitorEl?.pause();
-    this.fallbackEl?.pause();
-    if (this.monitorEl) this.monitorEl.srcObject = null;
-    if (this.fallbackEl) this.fallbackEl.srcObject = null;
+    const stream = this.stream;
+    const ctx = this.ctx;
+    const monitorEl = this.monitorEl;
+    const fallbackEl = this.fallbackEl;
+    this.stream = null;
+    this.ctx = null;
     this.monitorEl = null;
     this.fallbackEl = null;
-    await this.ctx?.close().catch(() => undefined);
-    this.ctx = null;
-    this.stream = null;
+    this.fallbackDest = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    for (const el of [monitorEl, fallbackEl]) {
+      if (!el) continue;
+      el.pause();
+      el.srcObject = null;
+    }
+    if (ctx && ctx.state !== "closed") await ctx.close().catch(() => undefined);
     this.lastReverbSize = -1;
     this.lastDistortion = -1;
   }
 
   setParams(p: VoiceParams) {
-    this.params = p;
+    this.params = sanitizeParams(p);
     if (this.running) this.applyParams();
   }
 

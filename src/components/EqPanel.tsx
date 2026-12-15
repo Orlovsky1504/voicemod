@@ -14,6 +14,8 @@ import {
   importApo,
   includeSnippet,
   makeBand,
+  MAX_BANDS,
+  MAX_IMPORT_CHARS,
   peakGainDb,
   profileToState,
 } from "@/audio/eq";
@@ -34,11 +36,25 @@ interface Props {
 
 function download(name: string, text: string) {
   const blob = new Blob([text.replace(/\n/g, "\r\n")], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = name;
+  a.style.display = "none";
+  document.body.appendChild(a); // Firefox требует, чтобы ссылка была в DOM
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** navigator.clipboard недоступен вне безопасного контекста — не должно быть исключения. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const numCls = "w-full rounded-md border border-white/10 bg-zinc-900/80 px-2 py-1 text-right font-mono text-xs text-zinc-100 outline-none focus:border-violet-400 disabled:opacity-30";
@@ -56,7 +72,7 @@ export function EqPanel({ eq, setEq, apoMode, apoDevice, setApoDevice, getSpectr
 
   const addBand = () => {
     const b = makeBand({ freq: 1000, gain: 0, q: 1 });
-    setEq({ ...eq, bands: [...eq.bands, b].slice(0, 31) });
+    setEq({ ...eq, bands: [...eq.bands, b].slice(0, MAX_BANDS) });
     setSelected(b.id);
   };
 
@@ -187,7 +203,7 @@ export function EqPanel({ eq, setEq, apoMode, apoDevice, setApoDevice, getSpectr
           </table>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Btn onClick={addBand} disabled={eq.bands.length >= 31}>+ Добавить полосу</Btn>
+          <Btn onClick={addBand} disabled={eq.bands.length >= MAX_BANDS}>+ Добавить полосу</Btn>
           <Btn variant="danger" onClick={() => setEq(profileToState(EQ_PROFILES[0]))}>Сбросить</Btn>
         </div>
 
@@ -218,6 +234,7 @@ export function EqPanel({ eq, setEq, apoMode, apoDevice, setApoDevice, getSpectr
             <input
               value={apoDevice}
               onChange={(e) => setApoDevice(e.target.value)}
+              maxLength={128}
               placeholder="например: CABLE Output  или  Микрофон (Realtek)"
               className="w-full rounded-lg border border-white/10 bg-zinc-900/80 px-3 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-violet-400"
             />
@@ -241,14 +258,17 @@ export function EqPanel({ eq, setEq, apoMode, apoDevice, setApoDevice, getSpectr
           <Btn variant="primary" onClick={() => download("voicemod.txt", apoText)}>⬇ Скачать voicemod.txt</Btn>
           <Btn
             onClick={async () => {
-              await navigator.clipboard.writeText(apoText).catch(() => undefined);
+              if (!(await copyText(apoText))) {
+                setMsgs(["Не удалось скопировать в буфер обмена — выделите текст вручную или скачайте файл."]);
+                return;
+              }
               setCopied(true);
               setTimeout(() => setCopied(false), 1500);
             }}
           >
             {copied ? "✓ Скопировано" : "Копировать"}
           </Btn>
-          <Btn onClick={() => navigator.clipboard.writeText(includeSnippet()).catch(() => undefined)} title="Строку нужно добавить в config.txt">
+          <Btn onClick={() => void copyText(includeSnippet())} title="Строку нужно добавить в config.txt">
             Копировать «{includeSnippet()}»
           </Btn>
         </div>
@@ -265,6 +285,7 @@ export function EqPanel({ eq, setEq, apoMode, apoDevice, setApoDevice, getSpectr
         <textarea
           value={importText}
           onChange={(e) => setImportText(e.target.value)}
+          maxLength={MAX_IMPORT_CHARS}
           rows={4}
           placeholder={"Preamp: -4.0 dB\nFilter 1: ON PK Fc 120 Hz Gain 3.5 dB Q 1.0"}
           className="w-full rounded-xl border border-white/10 bg-black/30 p-3 font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-violet-400"
@@ -279,8 +300,17 @@ export function EqPanel({ eq, setEq, apoMode, apoDevice, setApoDevice, getSpectr
             hidden
             onChange={async (e) => {
               const f = e.target.files?.[0];
-              if (f) doImport(await f.text());
               e.target.value = "";
+              if (!f) return;
+              if (f.size > MAX_IMPORT_CHARS) {
+                setMsgs([`Файл слишком большой (${Math.round(f.size / 1024)} КБ). Максимум — ${Math.round(MAX_IMPORT_CHARS / 1000)} КБ.`]);
+                return;
+              }
+              try {
+                doImport(await f.text());
+              } catch {
+                setMsgs(["Не удалось прочитать файл."]);
+              }
             }}
           />
         </div>
