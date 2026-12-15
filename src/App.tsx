@@ -401,7 +401,7 @@ export default function App() {
               getSpectrum={getSpectrum}
               getIn={getIn}
               getOut={getOut}
-              sampleRateKHz={Math.round(eng.actualSampleRate / 1000)}
+              sampleRateKHz={Math.round(eng.actualSampleRate / 100) / 10}
               latencyMs={latency}
               externalCount={merged.length}
               noiseOn={nsEff}

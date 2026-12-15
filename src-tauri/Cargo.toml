@@ -1,7 +1,7 @@
 [package]
 name = "voicemod-studio"
-version = "1.7.1"
-description = "Voicemod Studio — изменение голоса в реальном времени с профилями Equalizer APO"
+version = "1.7.2"
+description = "Voicemod Studio — изменение голоса в реальном времени с учётом сторонней обработки микрофона"
 authors = ["Orlovsky1504"]
 license = "MIT"
 repository = "https://github.com/Orlovsky1504/voicemod"

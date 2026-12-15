@@ -65,13 +65,16 @@ export function Slider({
   onChange: (v: number) => void;
 }) {
   const pct = ((value - min) / (max - min)) * 100;
+  const shownText = value.toFixed(digits);
+  // «+» только если после округления значение действительно положительное (иначе «+0.0»)
+  const plus = min < 0 && Number(shownText) > 0;
   return (
     <label className="block" title={hint}>
       <div className="mb-1.5 flex items-baseline justify-between text-sm">
         <span className="text-zinc-300">{label}</span>
         <span className="font-mono text-xs tabular-nums text-cyan-300">
-          {value > 0 && min < 0 ? "+" : ""}
-          {value.toFixed(digits)}
+          {plus ? "+" : ""}
+          {shownText}
           {unit}
         </span>
       </div>

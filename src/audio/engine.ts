@@ -432,6 +432,14 @@ export class VoiceEngine {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
+      // алиас «Default - …» мог указывать на сам микрофон — сверяем реально открытое устройство
+      const openedId = stream.getAudioTracks()[0]?.getSettings?.().deviceId;
+      const micId = this.stream?.getAudioTracks()[0]?.getSettings?.().deviceId;
+      if (openedId && micId && openedId === micId) {
+        stream.getTracks().forEach((t) => t.stop());
+        this.postError = "Устройство «после обработки» совпадает с микрофоном — выберите CABLE Output.";
+        return;
+      }
       this.postStream = stream;
       this.postSource = ctx.createMediaStreamSource(stream);
       this.postAnalyser = ctx.createAnalyser();

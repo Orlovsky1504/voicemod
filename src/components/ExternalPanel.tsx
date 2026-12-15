@@ -14,7 +14,7 @@ import {
   processingVerdict,
 } from "@/audio/external";
 import { Badge, Card, Meter, Notice, Segmented, Select, Toggle } from "./ui";
-import { cleanLabel } from "@/audio/virtualMic";
+import { cleanLabel, isAliasDevice } from "@/audio/virtualMic";
 import { cn } from "@/utils/cn";
 
 interface Props {
@@ -104,7 +104,7 @@ function PostCheck(p: Props) {
         <div className="mt-3 space-y-3">
           <Select value={p.postId} onChange={p.setPostId}>
             <option value="">Устройство «после обработки»…</option>
-            {p.inputs.map((d, i) => (
+            {p.inputs.filter((d) => !isAliasDevice(d) || d.deviceId === p.postId).map((d, i) => (
               <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Вход ${i + 1}`}</option>
             ))}
           </Select>
