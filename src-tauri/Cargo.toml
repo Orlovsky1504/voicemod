@@ -1,6 +1,6 @@
 [package]
 name = "voicemod-studio"
-version = "1.5.0"
+version = "1.6.0"
 description = "Voicemod Studio — изменение голоса в реальном времени с профилями Equalizer APO"
 authors = ["Orlovsky1504"]
 license = "MIT"

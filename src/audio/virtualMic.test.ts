@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import {
+  VirtualMicError,
+  assertVirtualRoute,
+  cleanLabel,
+  findVirtualSink,
+  firstPhysicalInput,
+  isVirtualLabel,
+  pairedMicName,
+  physicalInputs,
+} from "./virtualMic";
+import { sanitizeSaved } from "./sanitize";
+
+const d = (deviceId: string, label: string) => ({ deviceId, label });
+
+const OUTPUTS = [
+  d("default", "Default - Динамики (Realtek(R) Audio)"),
+  d("communications", "Communications - Динамики (Realtek(R) Audio)"),
+  d("spk", "Динамики (Realtek(R) Audio)"),
+  d("cableA", "CABLE-A Input (VB-Audio Cable A)"),
+  d("cable", "CABLE Input (VB-Audio Virtual Cable)"),
+];
+
+describe("виртуальный микрофон: распознавание устройств", () => {
+  it("находит CABLE Input и предпочитает основной кабель", () => {
+    expect(findVirtualSink(OUTPUTS)?.deviceId).toBe("cable");
+  });
+
+  it("не находит ничего, если кабеля нет", () => {
+    expect(findVirtualSink(OUTPUTS.slice(0, 3))).toBeUndefined();
+    expect(findVirtualSink([])).toBeUndefined();
+  });
+
+  it("предпочитает реальное устройство псевдо-записи «Default - …»", () => {
+    const list = [d("default", "Default - CABLE Input (VB-Audio Virtual Cable)"), d("x", "CABLE Input (VB-Audio Virtual Cable)")];
+    expect(findVirtualSink(list)?.deviceId).toBe("x");
+  });
+
+  it("isVirtualLabel: кабели и VoiceMeeter — да, обычный микрофон — нет", () => {
+    expect(isVirtualLabel("CABLE Output (VB-Audio Virtual Cable)")).toBe(true);
+    expect(isVirtualLabel("VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)")).toBe(true);
+    expect(isVirtualLabel("Микрофон (USB Audio Device)")).toBe(false);
+    expect(isVirtualLabel(undefined as unknown as string)).toBe(false);
+  });
+
+  it("физические микрофоны не включают кабель (защита от петли)", () => {
+    const inputs = [d("default", "Default - CABLE Output (VB-Audio Virtual Cable)"), d("a", "Микрофон (Blue Yeti)"), d("b", "CABLE Output (VB-Audio Virtual Cable)")];
+    expect(physicalInputs(inputs).map((x) => x.deviceId)).toEqual(["a"]);
+    expect(firstPhysicalInput(inputs)?.deviceId).toBe("a");
+    expect(firstPhysicalInput([inputs[0], inputs[2]])).toBeUndefined();
+  });
+
+  it("cleanLabel и название парного микрофона", () => {
+    expect(cleanLabel("Default - CABLE Input (VB-Audio Virtual Cable)")).toBe("CABLE Input (VB-Audio Virtual Cable)");
+    expect(cleanLabel("Микрофон (046d:0825)")).toBe("Микрофон");
+    expect(pairedMicName("CABLE Input (VB-Audio Virtual Cable)")).toBe("CABLE Output (VB-Audio Virtual Cable)");
+    expect(pairedMicName("")).toBe("");
+  });
+});
+
+describe("виртуальный микрофон: проверка маршрута", () => {
+  it("строгий режим без устройства — ошибка (голос не уйдёт в динамики)", () => {
+    expect(() => assertVirtualRoute({ virtualOnly: true, virtualMicId: "" }, OUTPUTS)).toThrow(VirtualMicError);
+    expect(() => assertVirtualRoute({ virtualOnly: true, virtualMicId: "default" }, OUTPUTS)).toThrow(VirtualMicError);
+    expect(() => assertVirtualRoute({ virtualOnly: true, virtualMicId: "communications" }, OUTPUTS)).toThrow(/не выбрано|не найден/i);
+  });
+
+  it("различает «кабеля нет» и «кабель не выбран»", () => {
+    try {
+      assertVirtualRoute({ virtualOnly: true, virtualMicId: "" }, OUTPUTS.slice(0, 3));
+    } catch (e) {
+      expect((e as VirtualMicError).problem).toBe("no-virtual");
+    }
+    try {
+      assertVirtualRoute({ virtualOnly: true, virtualMicId: "" }, OUTPUTS);
+    } catch (e) {
+      expect((e as VirtualMicError).problem).toBe("not-selected");
+    }
+  });
+
+  it("устройство из старого списка (удалено) — ошибка", () => {
+    expect(() => assertVirtualRoute({ virtualOnly: true, virtualMicId: "gone" }, OUTPUTS)).toThrow(VirtualMicError);
+  });
+
+  it("корректный выбор проходит; нестрогий режим ничего не проверяет", () => {
+    expect(() => assertVirtualRoute({ virtualOnly: true, virtualMicId: "cable" }, OUTPUTS)).not.toThrow();
+    expect(() => assertVirtualRoute({ virtualOnly: false, virtualMicId: "" }, OUTPUTS)).not.toThrow();
+  });
+
+  it("ошибка имеет понятное имя для интерфейса", () => {
+    const e = new VirtualMicError("loop");
+    expect(e.name).toBe("VirtualMicError");
+    expect(e.message).toMatch(/петля/);
+  });
+});
+
+describe("виртуальный микрофон: сохранённые настройки", () => {
+  it("строгий режим включён по умолчанию и валидируется", () => {
+    expect(sanitizeSaved({}).virtualOnly).toBe(true);
+    expect(sanitizeSaved(null).virtualOnly).toBe(true);
+    expect(sanitizeSaved({ virtualOnly: false }).virtualOnly).toBe(false);
+    expect(sanitizeSaved({ virtualOnly: "no" }).virtualOnly).toBe(true);
+  });
+});

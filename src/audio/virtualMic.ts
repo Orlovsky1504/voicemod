@@ -1,0 +1,129 @@
+// Виртуальный микрофон.
+//
+// Приложение само не создаёт аудио-устройство (для этого нужен драйвер ядра Windows), поэтому
+// «виртуальный микрофон» — это пара устройств виртуального аудиокабеля (VB-CABLE, Hi-Fi Cable,
+// VoiceMeeter, VAC, BlackHole…):
+//
+//   физический микрофон ──► Voicemod Studio (эффекты) ──► CABLE Input (воспроизведение)
+//                                                              │
+//                      Discord / OBS / игра ◄── CABLE Output (запись = «виртуальный микрофон»)
+//
+// Здесь — чистые функции для распознавания этих устройств по названию (без доступа к Web Audio),
+// чтобы их можно было покрыть тестами.
+
+export interface DeviceLike {
+  deviceId: string;
+  label: string;
+}
+
+const VIRTUAL_RE = /cable|vb-audio|voicemeeter|vac\b|virtual audio|virtual cable|virtual mic|blackhole|loopback|soundflower/i;
+/** Системные псевдо-устройства Chromium: «Default - …», «Communications - …». */
+const ALIAS_PREFIX_RE = /^\s*(default|communications|по умолчанию|связь|стандартное устройство)\s*[-–—:]\s*/i;
+
+/** Название без префикса «Default - » и без хвоста «(046d:0825)». */
+export function cleanLabel(label: string): string {
+  return String(label ?? "")
+    .replace(ALIAS_PREFIX_RE, "")
+    .replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, "")
+    .trim();
+}
+
+export function isAliasDevice(d: DeviceLike): boolean {
+  return d.deviceId === "default" || d.deviceId === "communications" || ALIAS_PREFIX_RE.test(d.label ?? "");
+}
+
+/** Похоже ли устройство на виртуальный кабель (по названию). */
+export function isVirtualLabel(label: string): boolean {
+  return VIRTUAL_RE.test(String(label ?? ""));
+}
+
+/** Виртуальное устройство воспроизведения («CABLE Input») — сюда приложение отдаёт голос. */
+export function isVirtualSink(d: DeviceLike): boolean {
+  return isVirtualLabel(d.label);
+}
+
+/** Виртуальное устройство записи («CABLE Output») — брать его микрофоном нельзя (петля). */
+export function isVirtualSource(d: DeviceLike): boolean {
+  return isVirtualLabel(d.label);
+}
+
+/**
+ * Лучший кандидат на роль виртуального микрофона среди устройств воспроизведения.
+ * Приоритет: «CABLE Input» (VB-CABLE) → другие кабели; реальные устройства предпочитаются
+ * псевдо-записям «Default - …».
+ */
+export function findVirtualSink<T extends DeviceLike>(outputs: readonly T[]): T | undefined {
+  const cands = outputs.filter(isVirtualSink);
+  if (!cands.length) return undefined;
+  const score = (d: T) => {
+    const l = d.label;
+    let s = 0;
+    if (/cable input/i.test(l)) s += 10;
+    if (/vb-audio/i.test(l)) s += 3;
+    if (!isAliasDevice(d)) s += 5;
+    // «CABLE-A/B» — дополнительные кабели, основной стоит первым
+    if (/cable-[a-z]/i.test(l)) s -= 2;
+    return s;
+  };
+  return [...cands].sort((a, b) => score(b) - score(a))[0];
+}
+
+/** Физические микрофоны: без виртуальных кабелей. */
+export function physicalInputs<T extends DeviceLike>(inputs: readonly T[]): T[] {
+  return inputs.filter((d) => !isVirtualSource(d));
+}
+
+/** Первый реальный микрофон (когда «по умолчанию» указывает на кабель). */
+export function firstPhysicalInput<T extends DeviceLike>(inputs: readonly T[]): T | undefined {
+  const phys = physicalInputs(inputs);
+  return phys.find((d) => !isAliasDevice(d)) ?? phys[0];
+}
+
+/** Как называется парное устройство записи — то, что нужно выбрать микрофоном в Discord/OBS. */
+export function pairedMicName(sinkLabel: string): string {
+  const name = cleanLabel(sinkLabel);
+  if (!name) return "";
+  if (/\binput\b/i.test(name)) return name.replace(/\binput\b/i, "Output");
+  if (/\bвход\b/i.test(name)) return name.replace(/\bвход\b/i, "выход");
+  return name;
+}
+
+export type VirtualMicProblem = "no-virtual" | "not-selected" | "loop";
+
+export const VIRTUAL_MIC_MESSAGES: Record<VirtualMicProblem, string> = {
+  "no-virtual":
+    "Виртуальный микрофон не найден. Установите виртуальный аудиокабель (VB-CABLE: vb-audio.com/Cable), перезапустите приложение и нажмите «Запустить». Либо отключите режим «Только через виртуальный микрофон».",
+  "not-selected":
+    "Не выбрано устройство виртуального микрофона. Выберите «CABLE Input» в карточке «Виртуальный микрофон».",
+  loop:
+    "Выбранный микрофон — это сам виртуальный кабель (CABLE Output): получилась бы петля. Выберите физический микрофон.",
+};
+
+/** Ошибка маршрутизации виртуального микрофона — текст можно показывать пользователю как есть. */
+export class VirtualMicError extends Error {
+  readonly problem: VirtualMicProblem;
+  constructor(problem: VirtualMicProblem) {
+    super(VIRTUAL_MIC_MESSAGES[problem]);
+    this.name = "VirtualMicError";
+    this.problem = problem;
+  }
+}
+
+/**
+ * Предстартовая проверка маршрута: в строгом режиме голос обязан уйти в конкретное виртуальное
+ * устройство, а не в динамики «по умолчанию». Бросает VirtualMicError.
+ * `outputs` — текущий список устройств воспроизведения (пустой — ещё нет прав/меток, проверку id пропускаем).
+ */
+export function assertVirtualRoute(
+  opts: { virtualOnly: boolean; virtualMicId: string },
+  outputs: readonly DeviceLike[]
+): void {
+  if (!opts.virtualOnly) return;
+  const id = opts.virtualMicId;
+  if (!id || id === "default" || id === "communications") {
+    throw new VirtualMicError(findVirtualSink(outputs) ? "not-selected" : "no-virtual");
+  }
+  if (outputs.length > 0 && !outputs.some((d) => d.deviceId === id)) {
+    throw new VirtualMicError("no-virtual");
+  }
+}

@@ -152,7 +152,7 @@ export function Meter({ label, getValue }: { label: string; getValue: () => numb
   }, []);
   return (
     <div className="flex items-center gap-3">
-      <span className="w-12 text-xs text-zinc-400">{label}</span>
+      <span className="w-16 shrink-0 text-xs text-zinc-400">{label}</span>
       <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-black/40">
         <div ref={bar} className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-yellow-300 to-rose-500" style={{ width: 0 }} />
         <div className="absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent_0_calc(10%-1px),rgba(0,0,0,.45)_calc(10%-1px)_10%)]" />

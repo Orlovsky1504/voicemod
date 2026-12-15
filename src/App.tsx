@@ -9,6 +9,8 @@ import { VoicePanel } from "@/components/VoicePanel";
 import { EqPanel } from "@/components/EqPanel";
 import { HelpPanel } from "@/components/HelpPanel";
 import { ApoCapture } from "@/components/ApoCapture";
+import { VirtualMicCard } from "@/components/VirtualMicCard";
+import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isVirtualLabel, physicalInputs } from "@/audio/virtualMic";
 import { Btn, Card, Meter, Select, Slider, Spectrum, Toggle } from "@/components/ui";
 import { cn } from "@/utils/cn";
 
@@ -52,6 +54,7 @@ export default function App() {
   const [apoReturnOn, setApoReturnOn] = useState(initial.apoReturnOn);
   const [apoReturnId, setApoReturnId] = useState(initial.apoReturnId);
   const [monitorPost, setMonitorPost] = useState(initial.monitorPost);
+  const [virtualOnly, setVirtualOnly] = useState(initial.virtualOnly);
 
   // Equalizer APO считается установленным и работающим вне приложения — встроенного EQ нет
   const apoDeviceEff = apoDevice || defaultApoDevice(apoMode);
@@ -66,17 +69,55 @@ export default function App() {
     }
   }, []);
 
+  const virtualOnlyRef = useRef(virtualOnly);
+  virtualOnlyRef.current = virtualOnly;
+
   useEffect(() => {
+    const onChange = async () => {
+      try {
+        const list = await listDevices();
+        setDevices(list);
+        // виртуальный кабель пропал во время работы (удалили драйвер / отключили) — голос ушёл бы в никуда или в динамики
+        const id = eng.virtualMicId;
+        if (eng.running && virtualOnlyRef.current && id && list.outputs.some((d) => d.label) && !list.outputs.some((d) => d.deviceId === id)) {
+          await eng.stop();
+          setRunning(false);
+          setError("Виртуальный микрофон отключён или удалён — запись остановлена, чтобы голос не ушёл в динамики. Подключите кабель и нажмите «Запустить».");
+        }
+      } catch {
+        /* ignore */
+      }
+    };
     refreshDevices();
-    navigator.mediaDevices?.addEventListener?.("devicechange", refreshDevices);
-    return () => navigator.mediaDevices?.removeEventListener?.("devicechange", refreshDevices);
-  }, [refreshDevices]);
+    navigator.mediaDevices?.addEventListener?.("devicechange", onChange);
+    return () => navigator.mediaDevices?.removeEventListener?.("devicechange", onChange);
+  }, [refreshDevices, eng]);
+
+  // авто-выбор виртуального микрофона (CABLE Input): первый запуск, смена ПК, устаревший id
+  useEffect(() => {
+    if (!virtualOnly || !devices.outputs.some((d) => d.label)) return;
+    const ok = outputId && outputId !== "default" && outputId !== "communications" && devices.outputs.some((d) => d.deviceId === outputId);
+    if (ok) return;
+    const f = findVirtualSink(devices.outputs);
+    if (f && f.deviceId !== outputId) setOutputId(f.deviceId);
+  }, [devices.outputs, outputId, virtualOnly]);
+
+  // физические микрофоны (без кабеля) и «по умолчанию», которое указывает на кабель
+  const mics = useMemo(() => physicalInputs(devices.inputs).filter((d) => !isAliasDevice(d)), [devices.inputs]);
+  const inputIdEff = useMemo(() => {
+    if (inputId && inputId !== "default" && inputId !== "communications") {
+      const cur = devices.inputs.find((d) => d.deviceId === inputId);
+      return cur && isVirtualLabel(cur.label) ? firstPhysicalInput(devices.inputs)?.deviceId ?? inputId : inputId;
+    }
+    const def = devices.inputs.find((d) => d.deviceId === "default");
+    return def && isVirtualLabel(def.label) ? firstPhysicalInput(devices.inputs)?.deviceId ?? "" : inputId;
+  }, [inputId, devices.inputs]);
 
   // сохранение настроек
   useEffect(() => {
-    const data: SavedState = { params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode, apoReturnOn, apoReturnId, monitorPost };
+    const data: SavedState = { params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode, apoReturnOn, apoReturnId, monitorPost, virtualOnly };
     writeJson(STORE_KEY, data);
-  }, [params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode, apoReturnOn, apoReturnId, monitorPost]);
+  }, [params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode, apoReturnOn, apoReturnId, monitorPost, virtualOnly]);
 
   // синхронизация с аудио-движком
   useEffect(() => { eng.setParams(params); }, [params, eng, running]);
@@ -99,14 +140,18 @@ export default function App() {
     setBusy(true);
     setError("");
     try {
-      await eng.start({ inputId, outputId, monitorId, noiseSuppression, apoReturnId: apoReturnOn ? apoReturnId : "" });
+      await eng.start({ inputId: inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression, apoReturnId: apoReturnOn ? apoReturnId : "" });
+      // движок мог сам найти кабель (первый запуск до выдачи прав на метки устройств) — запоминаем его
+      if (virtualOnly && eng.virtualMicId && eng.virtualMicId !== outputId) setOutputId(eng.virtualMicId);
       setRunning(true);
       await refreshDevices();
     } catch (e: any) {
       await eng.stop();
       setRunning(false);
       setError(
-        e?.name === "NotAllowedError"
+        e?.name === "VirtualMicError"
+          ? e.message
+          : e?.name === "NotAllowedError"
           ? "Доступ к микрофону запрещён. Разрешите его в настройках браузера."
           : e?.name === "NotFoundError" || e?.name === "OverconstrainedError"
           ? "Выбранный микрофон не найден. Выберите другое устройство."
@@ -115,7 +160,7 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }, [eng, inputId, outputId, monitorId, noiseSuppression, apoReturnOn, apoReturnId, refreshDevices]);
+  }, [eng, inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression, apoReturnOn, apoReturnId, refreshDevices]);
 
   const stop = useCallback(async () => {
     await eng.stop();
@@ -128,7 +173,7 @@ export default function App() {
     if (first.current) { first.current = false; return; }
     if (running) (async () => { await eng.stop(); await start(); })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inputId, noiseSuppression, apoReturnOn, apoReturnId]);
+  }, [inputId, noiseSuppression, apoReturnOn, apoReturnId, virtualOnly]);
   useEffect(() => { if (running) eng.setOutputDevice(outputId); }, [outputId, running, eng]);
   useEffect(() => { if (running) eng.setMonitorDevice(monitorId); }, [monitorId, running, eng]);
 
@@ -157,7 +202,6 @@ export default function App() {
   const apoIsActive = useCallback(() => eng.apoActive, [eng]);
   const apoGetError = useCallback(() => eng.apoReturnError, [eng]);
 
-  const cableOut = devices.outputs.find((d) => /cable input|vb-audio|voicemeeter/i.test(d.label));
   const latency = running ? Math.round(eng.baseLatencyMs + (params.pitch < -5 ? 70 : 50) / 2 + 10) : 0;
 
   return (
@@ -174,7 +218,7 @@ export default function App() {
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-2xl shadow-lg shadow-fuchsia-500/30">🎛️</div>
             <div>
               <h1 className="text-xl font-bold tracking-tight">Voicemod Studio</h1>
-              <p className="text-xs text-zinc-400">Изменение голоса в реальном времени · Equalizer APO учтён (EQ делает APO, не приложение)</p>
+              <p className="text-xs text-zinc-400">Изменение голоса в реальном времени · через отдельный виртуальный микрофон · Equalizer APO учтён</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -222,8 +266,8 @@ export default function App() {
             >
               <Spectrum getData={getSpectrum} active={running} />
               <div className="mt-3 space-y-2">
-                <Meter label="Вход" getValue={getIn} />
-                <Meter label="Выход" getValue={getOut} />
+                <Meter label="Микрофон" getValue={getIn} />
+                <Meter label="В кабель" getValue={getOut} />
               </div>
               {running && (
                 <p className="mt-2 text-[11px] text-zinc-500">
@@ -232,30 +276,29 @@ export default function App() {
               )}
             </Card>
 
+            <VirtualMicCard
+              running={running}
+              bypass={bypass}
+              outputs={devices.outputs}
+              outputId={outputId}
+              setOutputId={setOutputId}
+              virtualOnly={virtualOnly}
+              setVirtualOnly={setVirtualOnly}
+              micLabel={running ? eng.micLabel : cleanLabel(mics.find((d) => d.deviceId === inputIdEff)?.label ?? "")}
+              sinkLabel={running ? eng.virtualMicLabel : ""}
+            />
+
             <Card title="Устройства">
               <div className="space-y-3">
                 <div>
-                  <div className="mb-1 text-xs text-zinc-400">Микрофон (вход)</div>
-                  <Select value={inputId} onChange={setInputId}>
+                  <div className="mb-1 text-xs text-zinc-400">Основной микрофон (физический — захватывается приложением)</div>
+                  <Select value={mics.length === 0 || mics.some((d) => d.deviceId === inputId) ? inputId : ""} onChange={setInputId}>
                     <option value="">По умолчанию</option>
-                    {devices.inputs.map((d, i) => (
-                      <option key={d.deviceId + i} value={d.deviceId}>{d.label || `Микрофон ${i + 1}`}</option>
+                    {mics.map((d, i) => (
+                      <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Микрофон ${i + 1}`}</option>
                     ))}
                   </Select>
-                </div>
-                <div>
-                  <div className="mb-1 text-xs text-zinc-400">Выход (в приложения / виртуальный кабель)</div>
-                  <Select value={outputId} onChange={setOutputId}>
-                    <option value="">По умолчанию</option>
-                    {devices.outputs.map((d, i) => (
-                      <option key={d.deviceId + i} value={d.deviceId}>{d.label || `Выход ${i + 1}`}</option>
-                    ))}
-                  </Select>
-                  {cableOut && outputId !== cableOut.deviceId && (
-                    <button onClick={() => setOutputId(cableOut.deviceId)} className="mt-1 text-xs text-fuchsia-300 hover:underline">
-                      Найден «{cableOut.label}» — выбрать
-                    </button>
-                  )}
+                  <p className="mt-1 text-[11px] text-zinc-500">Виртуальные кабели в списке скрыты: их нельзя брать микрофоном (будет петля).</p>
                 </div>
                 <div>
                   <Toggle checked={monitor} onChange={setMonitor} label="Прослушивание" hint="Только в наушниках! Иначе — обратная связь" />

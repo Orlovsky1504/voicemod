@@ -77,6 +77,8 @@ export interface SavedState {
   apoReturnId: string;
   /** Слушать в мониторе сигнал после APO, а не свой выход. */
   monitorPost: boolean;
+  /** Голос уходит только в виртуальный микрофон (никогда — в динамики по умолчанию). */
+  virtualOnly: boolean;
 }
 
 const str = (v: unknown, max = 512) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -96,6 +98,7 @@ export function defaultSaved(): SavedState {
     apoReturnOn: false,
     apoReturnId: "",
     monitorPost: false,
+    virtualOnly: true,
   };
 }
 
@@ -117,5 +120,6 @@ export function sanitizeSaved(raw: unknown): SavedState {
     apoReturnOn: raw.apoReturnOn === true,
     apoReturnId: str(raw.apoReturnId),
     monitorPost: raw.monitorPost === true,
+    virtualOnly: raw.virtualOnly !== false, // по умолчанию включено
   };
 }

@@ -1,6 +1,14 @@
 import { DEFAULT_PARAMS, VoiceParams } from "./presets";
 import { WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
 import { sanitizeParams } from "./sanitize";
+import {
+  VirtualMicError,
+  assertVirtualRoute,
+  cleanLabel,
+  findVirtualSink,
+  firstPhysicalInput,
+  isVirtualLabel,
+} from "./virtualMic";
 
 export interface DeviceLists {
   inputs: MediaDeviceInfo[];
@@ -16,8 +24,16 @@ export async function listDevices(): Promise<DeviceLists> {
 }
 
 export interface StartOptions {
+  /** Физический микрофон, звук которого захватывается. */
   inputId: string;
+  /**
+   * Виртуальный микрофон: устройство воспроизведения виртуального кабеля («CABLE Input»),
+   * в которое уходит весь голос. Другие приложения читают его парное устройство записи («CABLE Output»).
+   * В строгом режиме пустое/устаревшее значение заменяется найденным кабелем.
+   */
   outputId: string;
+  /** Строгий режим: голос уходит ТОЛЬКО в виртуальный микрофон, никогда — в динамики по умолчанию. */
+  virtualOnly?: boolean;
   monitorId: string;
   noiseSuppression: boolean;
   /** Устройство записи «после APO» (например CABLE Output). Пусто — не захватывать. */
@@ -63,6 +79,11 @@ export class VoiceEngine {
   apoReturnError = "";
   actualSampleRate = 48000;
   baseLatencyMs = 0;
+  /** Реальный id устройства виртуального микрофона, в которое идёт голос ("" — системный выход по умолчанию). */
+  virtualMicId = "";
+  virtualMicLabel = "";
+  /** Название физического микрофона, который захвачен. */
+  micLabel = "";
 
   private stream: MediaStream | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
@@ -109,7 +130,8 @@ export class VoiceEngine {
   private tdBuf = new Float32Array(1024);
   private fdBuf = new Uint8Array(1024);
 
-  private async openMic(opts: StartOptions): Promise<MediaStream> {
+  private async openMic(opts: StartOptions, idOverride?: string): Promise<MediaStream> {
+    const inputId = idOverride ?? opts.inputId;
     const base: MediaTrackConstraints = {
       echoCancellation: false,
       noiseSuppression: opts.noiseSuppression,
@@ -118,12 +140,12 @@ export class VoiceEngine {
     };
     try {
       return await navigator.mediaDevices.getUserMedia({
-        audio: { ...base, deviceId: opts.inputId ? { exact: opts.inputId } : undefined },
+        audio: { ...base, deviceId: inputId ? { exact: inputId } : undefined },
       });
     } catch (e) {
       // сохранённый микрофон отсутствует (другой ПК / отключён) — пробуем устройство по умолчанию
       const name = (e as { name?: string })?.name;
-      if (opts.inputId && (name === "OverconstrainedError" || name === "NotFoundError")) {
+      if (inputId && (name === "OverconstrainedError" || name === "NotFoundError")) {
         return navigator.mediaDevices.getUserMedia({ audio: base });
       }
       throw e;
@@ -144,9 +166,51 @@ export class VoiceEngine {
     }
   }
 
+  /**
+   * Захват физического микрофона. Виртуальный кабель микрофоном быть не может (получится петля):
+   * если выбран он — ошибка; если «по умолчанию» указывает на кабель — берём первый реальный микрофон.
+   */
+  private async openPhysicalMic(opts: StartOptions): Promise<MediaStream> {
+    let stream = await this.openMic(opts);
+    const label = () => stream.getAudioTracks()[0]?.label ?? "";
+    if (!isVirtualLabel(label())) {
+      this.micLabel = cleanLabel(label());
+      return stream;
+    }
+    stream.getTracks().forEach((t) => t.stop());
+    const usingDefault = !opts.inputId || opts.inputId === "default" || opts.inputId === "communications";
+    const alt = usingDefault ? firstPhysicalInput((await listDevices()).inputs) : undefined;
+    if (!alt) throw new VirtualMicError("loop");
+    stream = await this.openMic(opts, alt.deviceId);
+    if (isVirtualLabel(label())) {
+      stream.getTracks().forEach((t) => t.stop());
+      throw new VirtualMicError("loop");
+    }
+    this.micLabel = cleanLabel(label());
+    return stream;
+  }
+
+  /** Определяет итоговое устройство виртуального микрофона и проверяет маршрут (после получения прав — с метками). */
+  private async resolveVirtualMic(opts: StartOptions): Promise<string> {
+    const virtualOnly = opts.virtualOnly !== false;
+    const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
+    let id = opts.outputId;
+    if (virtualOnly) {
+      const known = outputs.some((d) => d.deviceId === id);
+      if (!id || id === "default" || id === "communications" || (outputs.length > 0 && !known)) {
+        id = findVirtualSink(outputs)?.deviceId ?? "";
+      }
+    }
+    assertVirtualRoute({ virtualOnly, virtualMicId: id }, outputs);
+    this.virtualMicLabel = cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "");
+    return id;
+  }
+
   private async startInner(opts: StartOptions) {
-    const stream = await this.openMic(opts);
-    this.stream = stream;
+    const virtualOnly = opts.virtualOnly !== false;
+    const stream = await this.openPhysicalMic(opts);
+    this.stream = stream; // сразу запоминаем — stop() освободит микрофон, даже если проверка маршрута упадёт
+    this.virtualMicId = await this.resolveVirtualMic(opts);
     stream.getAudioTracks().forEach((t) =>
       t.addEventListener("ended", () => {
         if (!this.running || this.stream !== stream) return;
@@ -255,16 +319,35 @@ export class VoiceEngine {
     this.master.connect(this.limiter);
     this.limiter.connect(this.outAnalyser);
 
-    // Основной выход
+    // Основной выход = виртуальный микрофон. В строгом режиме отказ setSinkId — ошибка запуска:
+    // молча играть в динамики по умолчанию нельзя (голос не дошёл бы до приложений, а в колонках был бы слышен).
+    const sinkFail = (e: unknown) =>
+      new Error(`Не удалось направить звук в виртуальный микрофон «${this.virtualMicLabel || this.virtualMicId}»: ${(e as Error)?.message ?? e}`);
     if (typeof ctx.setSinkId === "function") {
-      if (opts.outputId) await ctx.setSinkId(opts.outputId).catch(() => undefined);
+      if (this.virtualMicId) {
+        try {
+          await ctx.setSinkId(this.virtualMicId);
+        } catch (e) {
+          if (virtualOnly) throw sinkFail(e);
+        }
+      }
       this.outAnalyser.connect(ctx.destination);
     } else {
       this.fallbackDest = ctx.createMediaStreamDestination();
       this.outAnalyser.connect(this.fallbackDest);
       const el: SinkAudio = new Audio();
       el.srcObject = this.fallbackDest.stream;
-      if (opts.outputId && el.setSinkId) await el.setSinkId(opts.outputId).catch(() => undefined);
+      if (this.virtualMicId) {
+        if (!el.setSinkId) {
+          if (virtualOnly) throw sinkFail(new Error("браузер не умеет выбирать устройство вывода"));
+        } else {
+          try {
+            await el.setSinkId(this.virtualMicId);
+          } catch (e) {
+            if (virtualOnly) throw sinkFail(e);
+          }
+        }
+      }
       await el.play().catch(() => undefined);
       this.fallbackEl = el;
     }
@@ -348,6 +431,9 @@ export class VoiceEngine {
   async stop() {
     this.running = false;
     this.apoActive = false;
+    this.virtualMicId = "";
+    this.virtualMicLabel = "";
+    this.micLabel = "";
     const apoStream = this.apoStream;
     this.apoStream = null;
     this.apoSource = null;
@@ -455,7 +541,8 @@ export class VoiceEngine {
   }
 
   async setOutputDevice(id: string) {
-    if (!this.running) return;
+    if (!this.running || !id || id === this.virtualMicId) return;
+    this.virtualMicId = id;
     if (this.ctx?.setSinkId && !this.fallbackEl) await this.ctx.setSinkId(id).catch(() => undefined);
     else if (this.fallbackEl?.setSinkId) await this.fallbackEl.setSinkId(id).catch(() => undefined);
   }
