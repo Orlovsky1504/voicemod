@@ -1,3 +1,4 @@
+import { ApoMode } from "@/audio/apo";
 import { Card } from "./ui";
 
 const Step = ({ n, children }: { n: number; children: React.ReactNode }) => (
@@ -7,9 +8,21 @@ const Step = ({ n, children }: { n: number; children: React.ReactNode }) => (
   </li>
 );
 
-export function HelpPanel() {
+export function HelpPanel({ apoMode }: { apoMode: ApoMode }) {
   return (
     <div className="space-y-4">
+      <Card title="Equalizer APO — уже учтён">
+        <p className="text-sm text-zinc-300">
+          Приложение исходит из того, что Equalizer APO установлен и работает. Текущий режим:{" "}
+          <b className="text-fuchsia-200">{apoMode === "after" ? "APO на CABLE Output (после эффектов)" : apoMode === "before" ? "APO на микрофоне (до эффектов)" : "без APO"}</b>.
+        </p>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-zinc-400">
+          <li>В режиме «после» встроенный EQ отключается автоматически, а экспортируемый профиль содержит <code>Device: CABLE Output</code>.</li>
+          <li>Эхо-подавление и автоусиление браузера всегда выключены, чтобы не конфликтовать с APO.</li>
+          <li>Настройки APO: в Configurator отметьте нужное устройство в «Capture devices» (а не «Playback devices»).</li>
+        </ul>
+      </Card>
+
       <Card title="Как использовать голос в Discord / OBS / играх">
         <ol className="space-y-3">
           <Step n={1}>Установите виртуальный аудиокабель, например <b>VB-CABLE</b> (vb-audio.com/Cable). Он создаст пару устройств: <code>CABLE Input</code> (воспроизведение) и <code>CABLE Output</code> (запись).</Step>

@@ -17,6 +17,7 @@ import {
   peakGainDb,
   profileToState,
 } from "@/audio/eq";
+import { ApoMode } from "@/audio/apo";
 import { EqGraph } from "./EqGraph";
 import { Btn, Card, Select, Slider, Toggle } from "./ui";
 import { cn } from "@/utils/cn";
@@ -26,6 +27,8 @@ interface Props {
   setEq: (e: EqState) => void;
   eqEnabled: boolean;
   setEqEnabled: (v: boolean) => void;
+  eqLocked: boolean;
+  apoMode: ApoMode;
   apoDevice: string;
   setApoDevice: (v: string) => void;
   getSpectrum: () => Uint8Array | null;
@@ -43,7 +46,7 @@ function download(name: string, text: string) {
 
 const numCls = "w-full rounded-md border border-white/10 bg-zinc-900/80 px-2 py-1 text-right font-mono text-xs text-zinc-100 outline-none focus:border-violet-400 disabled:opacity-30";
 
-export function EqPanel({ eq, setEq, eqEnabled, setEqEnabled, apoDevice, setApoDevice, getSpectrum, sampleRate }: Props) {
+export function EqPanel({ eq, setEq, eqEnabled, setEqEnabled, eqLocked, apoMode, apoDevice, setApoDevice, getSpectrum, sampleRate }: Props) {
   const [selected, setSelected] = useState<number | null>(eq.bands[0]?.id ?? null);
   const [format, setFormat] = useState<"param" | "graphic">("param");
   const [importText, setImportText] = useState("");
@@ -101,12 +104,19 @@ export function EqPanel({ eq, setEq, eqEnabled, setEqEnabled, apoDevice, setApoD
         }
       >
         <div className="mb-3 rounded-xl border border-white/10 bg-black/20 p-2">
-          <Toggle
-            checked={eqEnabled}
-            onChange={setEqEnabled}
-            label={eqEnabled ? "Встроенный EQ включён" : "Встроенный EQ отключён — EQ делает Equalizer APO"}
-            hint="Если APO уже обрабатывает этот сигнал, отключите встроенный EQ, чтобы не получить двойную обработку. Профиль всё равно можно редактировать и экспортировать."
-          />
+          {eqLocked ? (
+            <div className="px-1 py-1 text-sm">
+              <div className="text-amber-200">Встроенный EQ отключён автоматически — EQ делает Equalizer APO</div>
+              <div className="text-xs text-zinc-500">Режим «APO на CABLE Output»: чтобы не было двойной обработки, кривая не применяется в браузере. Настройте её здесь и скачайте voicemod.txt — APO применит её к итоговому голосу. Режим можно сменить в панели «Equalizer APO» слева.</div>
+            </div>
+          ) : (
+            <Toggle
+              checked={eqEnabled}
+              onChange={setEqEnabled}
+              label={eqEnabled ? "Встроенный EQ включён" : "Встроенный EQ отключён"}
+              hint={apoMode === "before" ? "APO стоит на микрофоне (до эффектов) — встроенный EQ работает после эффектов, двойной обработки нет." : "Equalizer APO не используется — EQ применяется в браузере."}
+            />
+          )}
         </div>
 
         <EqGraph
