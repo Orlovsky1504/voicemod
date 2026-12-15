@@ -5,6 +5,8 @@ import {
   cleanLabel,
   findVirtualSink,
   firstPhysicalInput,
+  isSpeakerCaptureLabel,
+  isUnsuitableMicLabel,
   isVirtualLabel,
   pairedMicName,
   physicalInputs,
@@ -55,6 +57,43 @@ describe("виртуальный микрофон: распознавание у
     expect(cleanLabel("Микрофон (046d:0825)")).toBe("Микрофон");
     expect(pairedMicName("CABLE Input (VB-Audio Virtual Cable)")).toBe("CABLE Output (VB-Audio Virtual Cable)");
     expect(pairedMicName("")).toBe("");
+  });
+});
+
+describe("микрофон, а не динамики: «Стерео микшер» и loopback", () => {
+  it("распознаёт входы, записывающие звук динамиков", () => {
+    for (const l of ["Стерео микшер (Realtek(R) Audio)", "Stereo Mix (Realtek High Definition Audio)", "What U Hear (Sound Blaster)", "Динамики (Realtek) [Loopback]", "Wave Out Mix", "Speakers (Realtek) (loopback)"]) {
+      expect(isSpeakerCaptureLabel(l)).toBe(true);
+      expect(isUnsuitableMicLabel(l)).toBe(true);
+    }
+  });
+
+  it("настоящие микрофоны не затрагиваются", () => {
+    for (const l of ["Микрофон (Realtek(R) Audio)", "Microphone Array (Intel Smart Sound)", "Headset Microphone (Jabra Speak 410)", "Speakerphone (Jabra)", "Гарнитура (Bluetooth)", "Микрофон (USB Audio Device)"]) {
+      expect(isUnsuitableMicLabel(l)).toBe(false);
+    }
+  });
+
+  it("«Стерео микшер» скрыт из списка микрофонов и не выбирается автоматически", () => {
+    const inputs = [
+      d("default", "Default - CABLE Output (VB-Audio Virtual Cable)"),
+      d("mix", "Стерео микшер (Realtek(R) Audio)"),
+      d("cable", "CABLE Output (VB-Audio Virtual Cable)"),
+      d("mic", "Микрофон (Realtek(R) Audio)"),
+    ];
+    expect(physicalInputs(inputs).map((x) => x.deviceId)).toEqual(["mic"]);
+    expect(firstPhysicalInput(inputs)?.deviceId).toBe("mic");
+    expect(firstPhysicalInput([inputs[1], inputs[2]])).toBeUndefined();
+  });
+
+  it("при выборе автоматически предпочитается устройство с «Микрофон» в названии", () => {
+    const inputs = [d("line", "Линейный вход (Realtek)"), d("hs", "Гарнитура (Bluetooth)"), d("mic", "Микрофон (Realtek)")];
+    expect(firstPhysicalInput(inputs)?.deviceId).not.toBe("line");
+    expect(firstPhysicalInput([d("x", "Что-то (Device)"), d("m", "Microphone (USB)")])?.deviceId).toBe("m");
+  });
+
+  it("ошибка «speaker» имеет понятный текст", () => {
+    expect(new VirtualMicError("speaker").message).toMatch(/динамик/i);
   });
 });
 

@@ -10,7 +10,7 @@ import { EqPanel } from "@/components/EqPanel";
 import { HelpPanel } from "@/components/HelpPanel";
 import { ApoCapture } from "@/components/ApoCapture";
 import { VirtualMicCard } from "@/components/VirtualMicCard";
-import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isVirtualLabel, physicalInputs } from "@/audio/virtualMic";
+import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, physicalInputs } from "@/audio/virtualMic";
 import { Btn, Card, Meter, Select, Slider, Spectrum, Toggle } from "@/components/ui";
 import { cn } from "@/utils/cn";
 
@@ -109,10 +109,10 @@ export default function App() {
   const inputIdEff = useMemo(() => {
     if (inputId && inputId !== "default" && inputId !== "communications") {
       const cur = devices.inputs.find((d) => d.deviceId === inputId);
-      return cur && isVirtualLabel(cur.label) ? firstPhysicalInput(devices.inputs)?.deviceId ?? inputId : inputId;
+      return cur && isUnsuitableMicLabel(cur.label) ? firstPhysicalInput(devices.inputs)?.deviceId ?? inputId : inputId;
     }
     const def = devices.inputs.find((d) => d.deviceId === "default");
-    return def && isVirtualLabel(def.label) ? firstPhysicalInput(devices.inputs)?.deviceId ?? "" : inputId;
+    return def && isUnsuitableMicLabel(def.label) ? firstPhysicalInput(devices.inputs)?.deviceId ?? "" : inputId;
   }, [inputId, devices.inputs]);
 
   // сохранение настроек

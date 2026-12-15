@@ -8,6 +8,8 @@ import {
   cleanLabel,
   findVirtualSink,
   firstPhysicalInput,
+  isSpeakerCaptureLabel,
+  isUnsuitableMicLabel,
   isVirtualLabel,
 } from "./virtualMic";
 
@@ -180,18 +182,23 @@ export class VoiceEngine {
   private async openPhysicalMic(opts: StartOptions): Promise<MediaStream> {
     let stream = await this.openMic(opts);
     const label = () => stream.getAudioTracks()[0]?.label ?? "";
-    if (!isVirtualLabel(label())) {
+    if (!isUnsuitableMicLabel(label())) {
       this.micLabel = cleanLabel(label());
       return stream;
     }
+    // Открылось не то: кабель (петля) либо «Стерео микшер» (звук динамиков вместо голоса).
+    const speaker = isSpeakerCaptureLabel(label()) && !isVirtualLabel(label());
+    // выбранный id устарел и openMic() подставил устройство по умолчанию — это тоже «автоматический» выбор
+    const openedId = stream.getAudioTracks()[0]?.getSettings?.().deviceId;
     stream.getTracks().forEach((t) => t.stop());
-    const usingDefault = !opts.inputId || opts.inputId === "default" || opts.inputId === "communications";
+    const usingDefault =
+      !opts.inputId || opts.inputId === "default" || opts.inputId === "communications" || (!!openedId && openedId !== opts.inputId);
     const alt = usingDefault ? firstPhysicalInput((await listDevices()).inputs) : undefined;
-    if (!alt) throw new VirtualMicError("loop");
+    if (!alt) throw new VirtualMicError(speaker ? "speaker" : "loop");
     stream = await this.openMic(opts, alt.deviceId);
-    if (isVirtualLabel(label())) {
+    if (isUnsuitableMicLabel(label())) {
       stream.getTracks().forEach((t) => t.stop());
-      throw new VirtualMicError("loop");
+      throw new VirtualMicError(isSpeakerCaptureLabel(label()) && !isVirtualLabel(label()) ? "speaker" : "loop");
     }
     this.micLabel = cleanLabel(label());
     return stream;

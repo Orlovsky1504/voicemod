@@ -48,6 +48,33 @@ export function isVirtualSource(d: DeviceLike): boolean {
 }
 
 /**
+ * Вход, который записывает не микрофон, а звук динамиков: «Стерео микшер» / «Stereo Mix», «What U Hear»,
+ * «Wave Out Mix», loopback, «Speakers/Динамики» в названии входа. Если взять такой вход «микрофоном»,
+ * приложение будет обрабатывать звук колонок вместо голоса.
+ */
+const SPEAKER_CAPTURE_RE =
+  /stereo\s*mix|стерео\s*микшер|what\s*u\s*hear|what\s*you\s*hear|wave\s*out|loop-?back|monitor of|speakers?\b|динамик|колонк|микшер|смешанн|mixage\s*stéréo|mezcla\s*est[eé]reo|stereo-?mix/i;
+
+export function isSpeakerCaptureLabel(label: string): boolean {
+  return SPEAKER_CAPTURE_RE.test(String(label ?? ""));
+}
+
+/** Не подходит на роль микрофона: виртуальный кабель (петля) или запись звука динамиков. */
+export function isUnsuitableMicLabel(label: string): boolean {
+  return isVirtualLabel(label) || isSpeakerCaptureLabel(label);
+}
+
+const MIC_WORD_RE = /микрофон|microphone|\bmic\b|headset|гарнитур|webcam|камер|array|usb audio/i;
+
+/** Насколько название похоже на настоящий микрофон (для автоматического выбора). */
+export function micScore(d: DeviceLike): number {
+  let s = 0;
+  if (MIC_WORD_RE.test(d.label ?? "")) s += 10;
+  if (!isAliasDevice(d)) s += 2;
+  return s;
+}
+
+/**
  * Лучший кандидат на роль виртуального микрофона среди устройств воспроизведения.
  * Приоритет: «CABLE Input» (VB-CABLE) → другие кабели; реальные устройства предпочитаются
  * псевдо-записям «Default - …».
@@ -68,15 +95,24 @@ export function findVirtualSink<T extends DeviceLike>(outputs: readonly T[]): T 
   return [...cands].sort((a, b) => score(b) - score(a))[0];
 }
 
-/** Физические микрофоны: без виртуальных кабелей. */
+/** Физические микрофоны: без виртуальных кабелей и без «Стерео микшера» (записи динамиков). */
 export function physicalInputs<T extends DeviceLike>(inputs: readonly T[]): T[] {
-  return inputs.filter((d) => !isVirtualSource(d));
+  return inputs.filter((d) => !isUnsuitableMicLabel(d.label));
 }
 
-/** Первый реальный микрофон (когда «по умолчанию» указывает на кабель). */
+/**
+ * Лучший реальный микрофон (когда «по умолчанию» указывает на кабель или на запись динамиков).
+ * Предпочитаются устройства с «Микрофон / Microphone / Headset» в названии, затем — любые не-алиасы.
+ */
 export function firstPhysicalInput<T extends DeviceLike>(inputs: readonly T[]): T | undefined {
   const phys = physicalInputs(inputs);
-  return phys.find((d) => !isAliasDevice(d)) ?? phys[0];
+  let best: T | undefined;
+  let bestScore = -1;
+  for (const d of phys) {
+    const sc = micScore(d);
+    if (sc > bestScore) { best = d; bestScore = sc; }
+  }
+  return best;
 }
 
 /** Как называется парное устройство записи — то, что нужно выбрать микрофоном в Discord/OBS. */
@@ -88,7 +124,7 @@ export function pairedMicName(sinkLabel: string): string {
   return name;
 }
 
-export type VirtualMicProblem = "no-virtual" | "not-selected" | "loop";
+export type VirtualMicProblem = "no-virtual" | "not-selected" | "loop" | "speaker";
 
 export const VIRTUAL_MIC_MESSAGES: Record<VirtualMicProblem, string> = {
   "no-virtual":
@@ -97,6 +133,8 @@ export const VIRTUAL_MIC_MESSAGES: Record<VirtualMicProblem, string> = {
     "Не выбрано устройство виртуального микрофона. Выберите «CABLE Input» в карточке «Виртуальный микрофон».",
   loop:
     "Выбранный микрофон — это сам виртуальный кабель (CABLE Output): получилась бы петля. Выберите физический микрофон.",
+  speaker:
+    "Выбранный вход записывает звук динамиков («Стерео микшер» / loopback), а не микрофон, и другого микрофона не найдено. Подключите микрофон или выберите его в списке «Основной микрофон».",
 };
 
 /** Ошибка маршрутизации виртуального микрофона — текст можно показывать пользователю как есть. */
