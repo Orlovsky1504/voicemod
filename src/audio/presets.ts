@@ -1,0 +1,52 @@
+export interface VoiceParams {
+  pitch: number; // полутоны -12..+12
+  robot: number; // 0..1 — кольцевая модуляция
+  robotFreq: number; // Hz
+  distortion: number; // 0..1
+  echoMix: number; // 0..1
+  echoTime: number; // сек
+  echoFeedback: number; // 0..0.9
+  reverbMix: number; // 0..1
+  reverbSize: number; // сек 0.3..4
+  outGain: number; // dB -24..+12
+}
+
+export const DEFAULT_PARAMS: VoiceParams = {
+  pitch: 0,
+  robot: 0,
+  robotFreq: 60,
+  distortion: 0,
+  echoMix: 0,
+  echoTime: 0.25,
+  echoFeedback: 0.35,
+  reverbMix: 0,
+  reverbSize: 1.5,
+  outGain: 0,
+};
+
+export interface VoicePreset {
+  id: string;
+  name: string;
+  emoji: string;
+  hint: string;
+  params: Partial<VoiceParams>;
+  /** Имя профиля эквалайзера (EQ_PROFILES), который стоит применить вместе с пресетом */
+  eq?: string;
+}
+
+export const PRESETS: VoicePreset[] = [
+  { id: "original", name: "Оригинал", emoji: "🎤", hint: "Без эффектов", params: {} },
+  { id: "deep", name: "Низкий мужской", emoji: "🧔", hint: "−4 полутона, тёплый бас", params: { pitch: -4 }, eq: "Тёплый бас" },
+  { id: "female", name: "Женский", emoji: "👩", hint: "+4 полутона", params: { pitch: 4 }, eq: "Чистая речь" },
+  { id: "kid", name: "Ребёнок", emoji: "🧒", hint: "+7 полутонов", params: { pitch: 7 }, eq: "Чистая речь" },
+  { id: "chipmunk", name: "Бурундук", emoji: "🐿️", hint: "+11 полутонов", params: { pitch: 11 } },
+  { id: "monster", name: "Монстр", emoji: "👹", hint: "−8, искажение, эхо", params: { pitch: -8, distortion: 0.45, echoMix: 0.2, echoTime: 0.12, echoFeedback: 0.3 } },
+  { id: "robot", name: "Робот", emoji: "🤖", hint: "Кольцевая модуляция", params: { robot: 0.9, robotFreq: 55, pitch: -1 } },
+  { id: "dalek", name: "Далек", emoji: "👾", hint: "Жёсткий металл", params: { robot: 1, robotFreq: 30, distortion: 0.2, pitch: 1 } },
+  { id: "space", name: "Космос", emoji: "🚀", hint: "Эхо + реверб", params: { pitch: 2, echoMix: 0.35, echoTime: 0.38, echoFeedback: 0.55, reverbMix: 0.5, reverbSize: 3 } },
+  { id: "cave", name: "Пещера", emoji: "🕳️", hint: "Большой реверб", params: { reverbMix: 0.6, reverbSize: 3.6, echoMix: 0.15, echoTime: 0.45, echoFeedback: 0.4 } },
+  { id: "radio", name: "Рация", emoji: "📻", hint: "Узкая полоса + хруст", params: { distortion: 0.25 }, eq: "Телефон" },
+  { id: "announcer", name: "Диктор", emoji: "🎙️", hint: "Радио-голос", params: { pitch: -1.5, reverbMix: 0.08, reverbSize: 0.6 }, eq: "Радио-голос" },
+  { id: "vader", name: "Тёмный лорд", emoji: "🌑", hint: "−6, робот, реверб", params: { pitch: -6, robot: 0.25, robotFreq: 90, distortion: 0.15, reverbMix: 0.25, reverbSize: 1.2 }, eq: "Тёплый бас" },
+  { id: "ghost", name: "Призрак", emoji: "👻", hint: "Эхо + высокий тон", params: { pitch: 3, echoMix: 0.5, echoTime: 0.3, echoFeedback: 0.65, reverbMix: 0.55, reverbSize: 3.4 } },
+];
