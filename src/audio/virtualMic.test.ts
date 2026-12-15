@@ -4,6 +4,8 @@ import {
   assertVirtualRoute,
   cleanLabel,
   findVirtualSink,
+  findVirtualSource,
+  planVirtualMicSetup,
   firstPhysicalInput,
   isSpeakerCaptureLabel,
   isUnsuitableMicLabel,
@@ -139,5 +141,40 @@ describe("виртуальный микрофон: сохранённые нас
     expect(sanitizeSaved(null).virtualOnly).toBe(true);
     expect(sanitizeSaved({ virtualOnly: false }).virtualOnly).toBe(false);
     expect(sanitizeSaved({ virtualOnly: "no" }).virtualOnly).toBe(true);
+  });
+});
+
+describe("мастер «Создать виртуальный микрофон»", () => {
+  const INPUTS = [
+    d("default", "Default - Микрофон (USB Audio)"),
+    d("mic", "Микрофон (USB Audio)"),
+    d("stereo", "Стерео микшер (Realtek(R) Audio)"),
+    d("cableOutA", "CABLE-A Output (VB-Audio Cable A)"),
+    d("cableOut", "CABLE Output (VB-Audio Virtual Cable)"),
+  ];
+
+  it("находит парный CABLE Output для выбранного CABLE Input", () => {
+    expect(findVirtualSource(INPUTS, "CABLE Input (VB-Audio Virtual Cable)")?.deviceId).toBe("cableOut");
+    expect(findVirtualSource(INPUTS, "CABLE-A Input (VB-Audio Cable A)")?.deviceId).toBe("cableOutA");
+  });
+
+  it("без кабеля — missing, без меток — no-labels", () => {
+    expect(planVirtualMicSetup([d("spk", "Динамики")], INPUTS).state).toBe("missing");
+    expect(planVirtualMicSetup([d("", ""), d("", "")], [d("", "")]).state).toBe("no-labels");
+    expect(planVirtualMicSetup([], []).state).toBe("no-labels");
+  });
+
+  it("с кабелем — ready, имя микрофона для приложений", () => {
+    const plan = planVirtualMicSetup(OUTPUTS, INPUTS);
+    expect(plan.state).toBe("ready");
+    if (plan.state === "ready") {
+      expect(plan.sink.deviceId).toBe("cable");
+      expect(plan.micForApps).toBe("CABLE Output (VB-Audio Virtual Cable)");
+    }
+  });
+
+  it("ready без записи кабеля — имя выводится из названия CABLE Input", () => {
+    const plan = planVirtualMicSetup(OUTPUTS, [d("mic", "Микрофон")]);
+    expect(plan.state === "ready" && plan.micForApps).toBe("CABLE Output (VB-Audio Virtual Cable)");
   });
 });

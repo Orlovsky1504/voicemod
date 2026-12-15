@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { VoiceEngine, listDevices, DeviceLists } from "@/audio/engine";
+import { VoiceEngine, listDevices, ensureDeviceLabels, DeviceLists } from "@/audio/engine";
 import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "@/audio/presets";
 import {
   ExternalEntry,
@@ -16,7 +16,8 @@ import { ExternalPanel } from "@/components/ExternalPanel";
 import { HelpPanel } from "@/components/HelpPanel";
 import { LivePanel } from "@/components/LivePanel";
 import { SignalChain } from "@/components/SignalChain";
-import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, pairedMicName, physicalInputs } from "@/audio/virtualMic";
+import { VirtualMicWizard } from "@/components/VirtualMicWizard";
+import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
 
@@ -63,6 +64,9 @@ export default function App() {
   const [monitorPost, setMonitorPost] = useState(initial.monitorPost);
   const [virtualOnly, setVirtualOnly] = useState(initial.virtualOnly);
   const [monitorWarn, setMonitorWarn] = useState("");
+  const [wizard, setWizard] = useState({ open: false, scanning: false, error: "" });
+  const [autoStart, setAutoStart] = useState(false);
+  const wizardApplied = useRef(false);
   const [, setRouteTick] = useState(0); // принудительная перерисовка после смены устройства на лету
 
   const supported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== "undefined";
@@ -192,6 +196,46 @@ export default function App() {
     setRunning(false);
   }, [eng]);
 
+  // --- Мастер «Создать виртуальный микрофон» ------------------------------------------------------------------
+  const plan = useMemo(() => planVirtualMicSetup(devices.outputs, devices.inputs), [devices]);
+
+  const openWizard = useCallback(async () => {
+    wizardApplied.current = false;
+    setError("");
+    setWizard({ open: true, scanning: true, error: "" });
+    try {
+      await ensureDeviceLabels();
+      setDevices(await listDevices());
+      setWizard({ open: true, scanning: false, error: "" });
+    } catch (e: any) {
+      setWizard({
+        open: true,
+        scanning: false,
+        error:
+          e?.name === "NotAllowedError"
+            ? "Доступ к микрофону запрещён. Разрешите его — без этого видны не все устройства."
+            : `Не удалось получить список устройств: ${e?.message || e}`,
+      });
+    }
+  }, []);
+
+  const closeWizard = useCallback(() => setWizard((w) => ({ ...w, open: false })), []);
+
+  // кабель найден → один раз настраиваем маршрут и запускаем голос (в том числе когда кабель появился во время работы окна)
+  useEffect(() => {
+    if (!wizard.open || wizard.scanning || wizard.error || plan.state !== "ready" || wizardApplied.current) return;
+    wizardApplied.current = true;
+    setVirtualOnly(true);
+    setOutputId(plan.sink.deviceId);
+    setAutoStart(true);
+  }, [wizard, plan]);
+
+  useEffect(() => {
+    if (!autoStart) return;
+    setAutoStart(false);
+    if (!running && !busy) start();
+  }, [autoStart, running, busy, start]);
+
   // смена микрофона/шумоподавления требует перезапуска потока
   const first = useRef(true);
   useEffect(() => {
@@ -251,6 +295,8 @@ export default function App() {
   const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel((sinkSelected ?? findVirtualSink(devices.outputs))?.label ?? "");
   const appMicLabel = pairedMicName(sinkName);
 
+  const virtualMicActive = running && virtualOnly && !!eng.virtualMicLabel;
+
   return (
     <div className="min-h-screen bg-ink-950 text-zinc-100">
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
@@ -300,6 +346,20 @@ export default function App() {
                 </Btn>
               </>
             )}
+            <button
+              disabled={!supported}
+              onClick={openWizard}
+              title="Найти виртуальный кабель, настроить маршрут и запустить голос в один клик"
+              className={cn(
+                "flex items-center gap-2 whitespace-nowrap rounded-xl border px-4 py-2.5 text-sm font-semibold transition disabled:opacity-50",
+                virtualMicActive
+                  ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                  : "border-cyan-400/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
+              )}
+            >
+              <span aria-hidden>{virtualMicActive ? "✓" : "➕"}</span>
+              {virtualMicActive ? "Виртуальный микрофон" : "Создать виртуальный микрофон"}
+            </button>
             <button
               disabled={busy || !supported}
               onClick={running ? stop : start}
@@ -366,6 +426,7 @@ export default function App() {
                 micProcessing={running ? eng.micProcessing : {}}
                 sinkLabel={running ? eng.virtualMicLabel : ""}
                 onOpenExternal={() => setTab("external")}
+                onCreateVirtualMic={openWizard}
               />
             )}
             {tab === "external" && (
@@ -409,6 +470,21 @@ export default function App() {
             {monitor && !running && <p className="mt-3 px-1 text-[11px] text-zinc-500">Прослушивание включено — звук появится после запуска.</p>}
           </aside>
         </div>
+
+        {wizard.open && (
+          <VirtualMicWizard
+            scanning={wizard.scanning}
+            scanError={wizard.error}
+            plan={plan}
+            running={running}
+            busy={busy}
+            startError={error}
+            onRescan={openWizard}
+            onStart={start}
+            onStop={stop}
+            onClose={closeWizard}
+          />
+        )}
 
         <footer className="mt-12 text-center text-xs text-zinc-600">
           Voicemod Studio · открытый проект · звук обрабатывается локально, ничего не отправляется на сервер

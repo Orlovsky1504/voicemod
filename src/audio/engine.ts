@@ -27,6 +27,18 @@ export async function listDevices(): Promise<DeviceLists> {
   };
 }
 
+/**
+ * Браузер скрывает названия устройств, пока нет разрешения на микрофон. Запрашиваем его на мгновение
+ * (поток сразу закрывается), чтобы увидеть «CABLE Input» и другие устройства по именам.
+ * Вызывать только из действия пользователя.
+ */
+export async function ensureDeviceLabels(): Promise<void> {
+  const { inputs, outputs } = await listDevices();
+  if ([...inputs, ...outputs].some((d) => d.label)) return;
+  const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+  s.getTracks().forEach((t) => t.stop());
+}
+
 export interface StartOptions {
   /** Физический микрофон, звук которого захватывается. */
   inputId: string;

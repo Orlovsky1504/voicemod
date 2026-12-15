@@ -183,3 +183,44 @@ export function assertVirtualRoute(
     throw new VirtualMicError("no-virtual");
   }
 }
+
+/**
+ * Парное устройство записи для выбранного «CABLE Input» — то самое «виртуальное микрофонное» устройство
+ * («CABLE Output»), которое нужно выбрать в Discord / OBS / игре.
+ */
+export function findVirtualSource<T extends DeviceLike>(inputs: readonly T[], sinkLabel = ""): T | undefined {
+  const cands = inputs.filter(isVirtualSource);
+  if (!cands.length) return undefined;
+  const wanted = pairedMicName(sinkLabel).toLowerCase();
+  const score = (d: T) => {
+    const name = cleanLabel(d.label).toLowerCase();
+    let s = 0;
+    if (wanted && name === wanted) s += 20;
+    if (/cable output/i.test(d.label)) s += 10;
+    if (/\boutput\b|выход/i.test(d.label)) s += 3;
+    if (!isAliasDevice(d)) s += 5;
+    if (/cable-[a-z]/i.test(d.label) && !/cable-[a-z]/i.test(sinkLabel)) s -= 2;
+    return s;
+  };
+  return [...cands].sort((a, b) => score(b) - score(a))[0];
+}
+
+export type VirtualMicPlan<T extends DeviceLike = DeviceLike> =
+  /** Браузер ещё не выдал названия устройств (нет разрешения на микрофон). */
+  | { state: "no-labels" }
+  /** Виртуального кабеля нет — нужен драйвер. */
+  | { state: "missing" }
+  /** Кабель найден: можно настраивать маршрут. */
+  | { state: "ready"; sink: T; source?: T; micForApps: string };
+
+/** Что делать мастеру «Создать виртуальный микрофон» при текущем списке устройств. */
+export function planVirtualMicSetup<T extends DeviceLike>(outputs: readonly T[], inputs: readonly T[]): VirtualMicPlan<T> {
+  if (!outputs.some((d) => d.label)) return { state: "no-labels" };
+  const sink = findVirtualSink(outputs);
+  if (!sink) return { state: "missing" };
+  const source = findVirtualSource(inputs, sink.label);
+  return { state: "ready", sink, source, micForApps: source ? cleanLabel(source.label) : pairedMicName(sink.label) };
+}
+
+/** Страница загрузки бесплатного виртуального кабеля. */
+export const VIRTUAL_CABLE_URL = "https://vb-audio.com/Cable/";

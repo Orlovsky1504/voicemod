@@ -37,6 +37,8 @@ interface Props {
   /** Название устройства виртуального микрофона, в которое идёт голос (после запуска). */
   sinkLabel: string;
   onOpenExternal: () => void;
+  /** Мастер «Создать виртуальный микрофон». */
+  onCreateVirtualMic: () => void;
 }
 
 function BrowserFx({ label, value, expected }: { label: string; value: boolean | undefined; expected: boolean }) {
@@ -150,6 +152,15 @@ export function RoutePanel(p: Props) {
           }
         >
           <div className="space-y-4">
+            <button
+              type="button"
+              onClick={p.onCreateVirtualMic}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-accent to-accent-2 px-4 py-3 text-sm font-semibold text-ink-950 shadow-lg shadow-accent/20 transition hover:brightness-110"
+            >
+              <span aria-hidden>➕</span>
+              {p.running && found ? "Виртуальный микрофон: показать настройки" : "Создать виртуальный микрофон"}
+            </button>
+
             <Field label="Куда отдавать голос (воспроизведение кабеля)">
               <Select value={p.outputId} onChange={p.setOutputId}>
                 {!p.virtualOnly && <option value="">Системный выход по умолчанию</option>}
