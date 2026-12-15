@@ -82,6 +82,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      # checkout — ДО скачивания артефактов (иначе он очищает рабочую папку и артефакты пропадают)
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -89,7 +91,6 @@ jobs:
       - name: Checksums
         working-directory: artifacts
         run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - uses: actions/checkout@v4
       - name: Release notes from CHANGELOG
         run: |
           TAG="${GITHUB_REF_NAME#v}"
