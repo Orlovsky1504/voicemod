@@ -85,6 +85,8 @@ export class VoiceEngine {
   virtualMicLabel = "";
   /** Название физического микрофона, который захвачен. */
   micLabel = "";
+  /** Почему мониторинг заблокирован (устройство для прослушивания недоступно). Пусто — всё в порядке. */
+  monitorError = "";
 
   private stream: MediaStream | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
@@ -121,6 +123,8 @@ export class VoiceEngine {
   private apoAnalyser: AnalyserNode | null = null;
   private apoMonGain: GainNode | null = null;
   private monitorOn = false;
+  /** Устройство мониторинга не удалось выбрать — мониторинг молчит, чтобы звук не ушёл в динамики по умолчанию. */
+  private monitorBlocked = false;
   private monitorPost = false;
   private lastReverbSize = -1;
   private lastDistortion = -1;
@@ -365,9 +369,11 @@ export class VoiceEngine {
     this.monitorGain.connect(this.monitorDest);
     const mEl: SinkAudio = new Audio();
     mEl.srcObject = this.monitorDest.stream;
-    if (opts.monitorId && mEl.setSinkId) await mEl.setSinkId(opts.monitorId).catch(() => undefined);
-    await mEl.play().catch(() => undefined);
     this.monitorEl = mEl;
+    this.monitorBlocked = false;
+    this.monitorError = "";
+    if (opts.monitorId) await this.routeMonitor(mEl, opts.monitorId);
+    await mEl.play().catch(() => undefined);
 
     // Захват результата APO: отдельный вход на CABLE Output (читается в обычном, не raw-режиме)
     this.apoReturnError = "";
@@ -444,6 +450,8 @@ export class VoiceEngine {
     this.virtualMicId = "";
     this.virtualMicLabel = "";
     this.micLabel = "";
+    this.monitorBlocked = false;
+    this.monitorError = "";
     const apoStream = this.apoStream;
     this.apoStream = null;
     this.apoSource = null;
@@ -547,8 +555,9 @@ export class VoiceEngine {
     if (!ctx || !this.monitorGain) return;
     const post = this.monitorPost && this.apoActive && !!this.apoMonGain;
     const t = ctx.currentTime;
-    this.monitorGain.gain.setTargetAtTime(this.monitorOn && !post ? 1 : 0, t, 0.02);
-    this.apoMonGain?.gain.setTargetAtTime(this.monitorOn && post ? 1 : 0, t, 0.02);
+    const on = this.monitorOn && !this.monitorBlocked;
+    this.monitorGain.gain.setTargetAtTime(on && !post ? 1 : 0, t, 0.02);
+    this.apoMonGain?.gain.setTargetAtTime(on && post ? 1 : 0, t, 0.02);
   }
 
   /**
@@ -565,8 +574,31 @@ export class VoiceEngine {
     this.virtualMicLabel = cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "");
   }
 
+  /**
+   * Направить мониторинг на устройство. Раньше сбой глотался, и «прослушивание» играло в динамики по умолчанию
+   * (обратная связь с микрофоном). Теперь при сбое мониторинг блокируется, а причина попадает в `monitorError`.
+   */
+  private async routeMonitor(el: SinkAudio, id: string) {
+    if (!el.setSinkId) {
+      this.monitorBlocked = true;
+      this.monitorError = "Браузер не умеет выбирать устройство для прослушивания — мониторинг отключён.";
+      return;
+    }
+    try {
+      await el.setSinkId(id);
+      this.monitorBlocked = false;
+      this.monitorError = "";
+    } catch (e) {
+      this.monitorBlocked = true;
+      this.monitorError = `Не удалось направить прослушивание на выбранное устройство (${(e as Error)?.message ?? e}) — мониторинг отключён.`;
+    }
+  }
+
   async setMonitorDevice(id: string) {
-    if (this.running && this.monitorEl?.setSinkId) await this.monitorEl.setSinkId(id).catch(() => undefined);
+    const el = this.monitorEl;
+    if (!this.running || !el) return;
+    await this.routeMonitor(el, id);
+    if (this.running && this.monitorEl === el) this.applyMonitor();
   }
 
   /** Уровень входа/выхода 0..1 (RMS) */

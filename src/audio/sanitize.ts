@@ -4,7 +4,7 @@
 
 import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "./presets";
 import { ApoMode, DEFAULT_APO_MODE, isApoMode } from "./apo";
-import { Band, EqState, FILTER_LABELS, FilterType, MAX_BANDS, SHELF_Q, flatTenBand, makeBand } from "./eq";
+import { Band, EqState, FILTER_LABELS, FilterType, MAX_BANDS, PREAMP_MAX, PREAMP_MIN, SHELF_Q, flatTenBand, makeBand } from "./eq";
 import { clampNum, cleanApoValue, isRecord } from "@/utils/safe";
 
 export const PARAM_RANGES: Record<keyof VoiceParams, [number, number]> = {
@@ -55,7 +55,7 @@ export function sanitizeEq(raw: unknown): EqState {
     .map(sanitizeBand)
     .filter((b): b is Band => b !== null);
   return {
-    preamp: clampNum(raw.preamp, -24, 12, 0),
+    preamp: clampNum(raw.preamp, PREAMP_MIN, PREAMP_MAX, 0),
     autoPreamp: raw.autoPreamp !== false,
     bands,
   };

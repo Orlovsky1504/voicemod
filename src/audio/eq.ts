@@ -277,6 +277,9 @@ export const MAX_IMPORT_CHARS = 200_000;
 export const MAX_IMPORT_LINES = 5_000;
 export const MAX_LINE_LEN = 2_000;
 export const MAX_BANDS = 31;
+/** Диапазон Preamp: совпадает с ползунком в интерфейсе и с валидацией сохранённых настроек. */
+export const PREAMP_MIN = -24;
+export const PREAMP_MAX = 12;
 
 function toNum(x: string | undefined): number | undefined {
   if (x === undefined) return undefined;
@@ -306,11 +309,8 @@ export function importApo(text: string): ImportResult {
     lines = lines.slice(0, MAX_IMPORT_LINES);
   }
 
+  let limitWarned = false;
   for (const raw of lines) {
-    if (bands.length >= MAX_BANDS) {
-      warnings.push(`Лимит ${MAX_BANDS} полос — остальные фильтры пропущены.`);
-      break;
-    }
     if (raw.length > MAX_LINE_LEN) {
       warnings.push("Слишком длинная строка пропущена.");
       continue;
@@ -324,9 +324,19 @@ export function importApo(text: string): ImportResult {
       if (v === undefined) {
         warnings.push(`Не удалось разобрать Preamp: ${line.slice(0, 40)}`);
       } else {
-        preamp = clampNum(v, -60, 24, 0);
+        // диапазон такой же, как у ползунка и у сохранённых настроек (иначе значение «уезжает» за шкалу)
+        preamp = clampNum(v, PREAMP_MIN, PREAMP_MAX, 0);
+        if (preamp !== v) warnings.push(`Preamp ${v} дБ вне диапазона ${PREAMP_MIN}…${PREAMP_MAX} дБ — ограничен до ${preamp} дБ.`);
         sawPreamp = true;
       }
+      continue;
+    }
+
+    const isBandLine = /^(GraphicEQ\s*:|Filter(\s+\d+)?\s*:)/i.test(line);
+    if (isBandLine && bands.length >= MAX_BANDS) {
+      // Preamp и прочие строки после последней полосы по-прежнему читаются — пропускаем только лишние фильтры
+      if (!limitWarned) warnings.push(`Лимит ${MAX_BANDS} полос — остальные фильтры пропущены.`);
+      limitWarned = true;
       continue;
     }
 

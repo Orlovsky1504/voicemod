@@ -55,6 +55,7 @@ export default function App() {
   const [apoReturnId, setApoReturnId] = useState(initial.apoReturnId);
   const [monitorPost, setMonitorPost] = useState(initial.monitorPost);
   const [virtualOnly, setVirtualOnly] = useState(initial.virtualOnly);
+  const [monitorWarn, setMonitorWarn] = useState("");
   const [, setRouteTick] = useState(0); // принудительная перерисовка после смены устройства на лету
 
   // Equalizer APO считается установленным и работающим вне приложения — встроенного EQ нет
@@ -145,6 +146,7 @@ export default function App() {
       // движок мог сам найти кабель (первый запуск до выдачи прав на метки устройств) — запоминаем его
       if (virtualOnly && eng.virtualMicId && eng.virtualMicId !== outputId) setOutputId(eng.virtualMicId);
       setRunning(true);
+      setMonitorWarn(eng.monitorError);
       await refreshDevices();
     } catch (e: any) {
       await eng.stop();
@@ -196,7 +198,12 @@ export default function App() {
       });
     return () => { cancelled = true; };
   }, [outputId, running, eng]);
-  useEffect(() => { if (running) eng.setMonitorDevice(monitorId); }, [monitorId, running, eng]);
+  useEffect(() => {
+    if (!running) { setMonitorWarn(""); return; }
+    let cancelled = false;
+    eng.setMonitorDevice(monitorId).then(() => { if (!cancelled) setMonitorWarn(eng.monitorError); });
+    return () => { cancelled = true; };
+  }, [monitorId, running, eng]);
 
   useEffect(() => () => { eng.stop(); }, [eng]);
 
@@ -324,13 +331,14 @@ export default function App() {
                 <div>
                   <Toggle checked={monitor} onChange={setMonitor} label="Прослушивание" hint="Только в наушниках! Иначе — обратная связь" />
                   {monitor && (
-                    <Select value={monitorId} onChange={setMonitorId} className="mt-1">
+                    <Select value={devices.outputs.length === 0 || devices.outputs.some((d) => d.deviceId === monitorId) ? monitorId : ""} onChange={setMonitorId} className="mt-1">
                       <option value="">Монитор: по умолчанию</option>
                       {devices.outputs.map((d, i) => (
                         <option key={d.deviceId + i} value={d.deviceId}>{d.label || `Выход ${i + 1}`}</option>
                       ))}
                     </Select>
                   )}
+                  {monitor && monitorWarn && <p className="mt-1 text-[11px] text-amber-300">{monitorWarn}</p>}
                 </div>
                 <Slider label="Усиление микрофона" value={inputGain} min={-12} max={24} step={0.5} digits={1} unit=" дБ" onChange={setInputGain} />
                 <Toggle checked={noiseSuppression} onChange={setNoiseSuppression} label="Шумоподавление браузера" hint="Лучше выключить — шумы и тембр обрабатывает Equalizer APO" />
