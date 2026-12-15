@@ -1,0 +1,262 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  CAPABILITY_LABELS,
+  ExternalEntry,
+  MergedEntry,
+  NoiseDecision,
+  PROCESSORS,
+  ProcessingVerdict,
+  ProcessorInfo,
+  Stage,
+  findPostCapture,
+  getProcessor,
+  isDeviceLevelPre,
+  processingVerdict,
+} from "@/audio/external";
+import { Badge, Card, Meter, Notice, Segmented, Select, Toggle } from "./ui";
+import { cleanLabel } from "@/audio/virtualMic";
+import { cn } from "@/utils/cn";
+
+interface Props {
+  manual: ExternalEntry[];
+  setManual: (e: ExternalEntry[]) => void;
+  merged: MergedEntry[];
+  detected?: ProcessorInfo;
+  noise: NoiseDecision;
+  warnings: string[];
+  running: boolean;
+  inputs: MediaDeviceInfo[];
+  postOn: boolean;
+  setPostOn: (v: boolean) => void;
+  postId: string;
+  setPostId: (v: string) => void;
+  monitorPost: boolean;
+  setMonitorPost: (v: boolean) => void;
+  getLevels: () => { input: number; output: number; post: number };
+  isPostActive: () => boolean;
+  getPostError: () => string;
+  openHelp: () => void;
+}
+
+const STAGE_LABEL: Record<Stage, string> = { pre: "До приложения", post: "После приложения" };
+
+const toDb = (e: number) => (e > 0 ? 10 * Math.log10(e) : -Infinity);
+
+const VERDICT_TONE: Record<ProcessingVerdict["state"], "ok" | "warn" | "bad" | "neutral"> = {
+  applied: "ok",
+  unchanged: "warn",
+  nosignal: "bad",
+  silent: "neutral",
+  waiting: "neutral",
+};
+
+/**
+ * Проверка результата: CABLE Output открывается вторым входом, поэтому приложение видит то, что реально
+ * получают Discord/OBS после сторонней обработки. Сравнение долгосрочных уровней «выход приложения» и «после кабеля»
+ * показывает, применяется ли обработка (не зависит от задержки кабеля).
+ */
+function PostCheck(p: Props) {
+  const [verdict, setVerdict] = useState<ProcessingVerdict>({ state: "waiting", text: "Запустите приложение" });
+  const [active, setActive] = useState(false);
+  const [err, setErr] = useState("");
+  const getRef = useRef(p.getLevels);
+  getRef.current = p.getLevels;
+  const activeRef = useRef(p.isPostActive);
+  activeRef.current = p.isPostActive;
+  const errRef = useRef(p.getPostError);
+  errRef.current = p.getPostError;
+
+  const auto = findPostCapture(p.inputs);
+
+  useEffect(() => {
+    let eOut = 0;
+    let ePost = 0;
+    let tick = 0;
+    const id = setInterval(() => {
+      const act = activeRef.current();
+      setActive((v) => (v === act ? v : act));
+      if (!p.running || !act) {
+        eOut = ePost = 0;
+        return;
+      }
+      const l = getRef.current();
+      // экспоненциальное усреднение энергии (~1.5 с): задержка кабеля не искажает сравнение
+      eOut = eOut * 0.94 + l.output * l.output * 0.06;
+      ePost = ePost * 0.94 + l.post * l.post * 0.06;
+      if (++tick % 5 === 0) setVerdict(processingVerdict(toDb(eOut), toDb(ePost)));
+    }, 100);
+    return () => clearInterval(id);
+  }, [p.running]);
+
+  useEffect(() => {
+    if (!p.running) { setErr(""); return; }
+    const t = setTimeout(() => setErr(errRef.current()), 400);
+    return () => clearTimeout(t);
+  }, [p.running, p.postOn, p.postId]);
+
+  return (
+    <Card
+      title="Проверка результата"
+      subtitle="Приложение слушает виртуальный микрофон «после кабеля» и показывает, что в итоге получают Discord и OBS"
+    >
+      <Toggle checked={p.postOn} onChange={p.setPostOn} label="Читать сигнал после кабеля" hint="Открывает CABLE Output вторым входом — видно действие программ, стоящих «после»" />
+      {p.postOn && (
+        <div className="mt-3 space-y-3">
+          <Select value={p.postId} onChange={p.setPostId}>
+            <option value="">Устройство «после обработки»…</option>
+            {p.inputs.map((d, i) => (
+              <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Вход ${i + 1}`}</option>
+            ))}
+          </Select>
+          {auto && p.postId !== auto.deviceId && (
+            <button onClick={() => p.setPostId(auto.deviceId)} className="text-xs text-accent-2 hover:underline">
+              Найден «{cleanLabel(auto.label)}» — выбрать
+            </button>
+          )}
+          <Toggle checked={p.monitorPost} onChange={p.setMonitorPost} label="Слушать после обработки" hint="В наушниках — результат внешней обработки, а не выход приложения" />
+          {p.running && active && (
+            <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/20 p-3">
+              <Meter label="После кабеля" getValue={() => getRef.current().post} />
+              <Notice tone={VERDICT_TONE[verdict.state]}>{verdict.text}</Notice>
+            </div>
+          )}
+          {p.running && !active && (
+            <Notice tone="bad">{err || (p.postId ? "Чтение сигнала после кабеля не активно." : "Выберите устройство «после обработки».")}</Notice>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function ExternalPanel(p: Props) {
+  const isOn = (id: string) => p.merged.some((e) => e.id === id);
+  const entry = (id: string) => p.merged.find((e) => e.id === id);
+
+  const toggle = (info: ProcessorInfo, on: boolean) => {
+    if (on) p.setManual([...p.manual.filter((e) => e.id !== info.id), { id: info.id, stage: info.defaultStage }]);
+    else p.setManual(p.manual.filter((e) => e.id !== info.id));
+  };
+  const setStage = (id: ExternalEntry["id"], stage: Stage) => p.setManual(p.manual.map((e) => (e.id === id ? { ...e, stage } : e)));
+
+  const deviceLevel = p.merged.filter(isDeviceLevelPre);
+
+  return (
+    <div className="space-y-5">
+      <Card
+        title="Сторонняя обработка микрофона"
+        subtitle="Отметьте программы, которые уже обрабатывают ваш голос. Приложение подстроится: не станет дублировать шумоподавление и покажет полную схему тракта"
+      >
+        {p.detected && (
+          <Notice tone="info" className="mb-4">
+            По названию микрофона найдено: <b>{p.detected.name}</b> — добавлено автоматически (до приложения).
+          </Notice>
+        )}
+        <div className="grid gap-3 md:grid-cols-2">
+          {PROCESSORS.map((info) => {
+            const e = entry(info.id);
+            const on = isOn(info.id);
+            const auto = !!e?.auto;
+            return (
+              <div
+                key={info.id}
+                className={cn("rounded-xl border p-3.5 transition", on ? "border-accent/40 bg-accent/[0.07]" : "border-white/[0.08] bg-white/[0.02]")}
+              >
+                <div className="flex items-start gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-lg">{info.emoji}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-sm font-semibold text-zinc-100">{info.name}</span>
+                      {auto && <Badge tone="info">авто</Badge>}
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500">{info.hint}</p>
+                    {info.caps.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {info.caps.map((c) => (
+                          <Badge key={c}>{CAPABILITY_LABELS[c]}</Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={on}
+                    aria-label={info.name}
+                    disabled={auto}
+                    onClick={() => toggle(info, !on)}
+                    className={cn("relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition disabled:cursor-not-allowed", on ? "bg-gradient-to-r from-accent to-accent-2" : "bg-zinc-700", auto && "opacity-70")}
+                  >
+                    <span className={cn("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all", on ? "left-[22px]" : "left-0.5")} />
+                  </button>
+                </div>
+                {on && e && !auto && info.stages.length > 1 && (
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+                    <span className="text-xs text-zinc-500">Где стоит</span>
+                    <Segmented
+                      size="sm"
+                      value={e.stage}
+                      onChange={(s) => setStage(info.id, s)}
+                      options={info.stages.map((s) => ({ id: s, label: STAGE_LABEL[s] }))}
+                    />
+                  </div>
+                )}
+                {on && e && (auto || info.stages.length === 1) && (
+                  <div className="mt-3 border-t border-white/[0.06] pt-3 text-xs text-zinc-500">Стоит {e.stage === "pre" ? "до" : "после"} приложения</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card title="Что приложение учитывает" subtitle="Автоматические решения на основе вашего списка">
+          <ul className="space-y-3 text-sm">
+            <li className="flex gap-3">
+              <span className="mt-0.5">{p.noise.suppressedByExternal ? "🛑" : "✅"}</span>
+              <span className="text-zinc-300">
+                Шумоподавление браузера:{" "}
+                {p.noise.by.length > 0 ? (
+                  <>
+                    <b className="text-emerald-300">выключено</b> — шумы убирает {p.noise.by.join(", ")}.
+                  </>
+                ) : (
+                  <>управляется вами в разделе «Маршрут».</>
+                )}
+              </span>
+            </li>
+            <li className="flex gap-3">
+              <span className="mt-0.5">✅</span>
+              <span className="text-zinc-300">Автоусиление и эхоподавление браузера всегда выключены — их делают внешние программы или вы вручную.</span>
+            </li>
+            <li className="flex gap-3">
+              <span className="mt-0.5">{p.merged.length ? "✅" : "➖"}</span>
+              <span className="text-zinc-300">
+                {p.merged.length
+                  ? `В схеме тракта показано программ: ${p.merged.length} (до: ${p.merged.filter((e) => e.stage === "pre").length}, после: ${p.merged.filter((e) => e.stage === "post").length}).`
+                  : "Внешняя обработка не указана — приложение считает микрофон «сырым»."}
+              </span>
+            </li>
+          </ul>
+          {p.warnings.length > 0 && (
+            <div className="mt-4 space-y-2">
+              {p.warnings.map((w) => (
+                <Notice key={w} tone="warn">{w}</Notice>
+              ))}
+            </div>
+          )}
+          {deviceLevel.length > 0 && (
+            <Notice tone="neutral" className="mt-4">
+              {deviceLevel.map((e) => getProcessor(e.id).name).join(", ")} — обработка прямо на устройстве. Chromium иногда открывает микрофон в «raw»-режиме и обходит такие эффекты.
+              Проверьте, меняется ли индикатор «Микрофон», и при необходимости прочтите{" "}
+              <button onClick={p.openHelp} className="font-medium text-accent-2 hover:underline">справку</button>.
+            </Notice>
+          )}
+        </Card>
+
+        <PostCheck {...p} />
+      </div>
+    </div>
+  );
+}

@@ -1,31 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VoiceEngine, listDevices, DeviceLists } from "@/audio/engine";
 import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "@/audio/presets";
-import { APO_MODES, ApoMode, defaultApoDevice } from "@/audio/apo";
-import { EQ_PROFILES, EqState, flatTenBand, profileToState } from "@/audio/eq";
+import {
+  ExternalEntry,
+  decideNoiseSuppression,
+  detectProcessor,
+  mergeExternal,
+  processingWarnings,
+} from "@/audio/external";
 import { SavedState, sanitizeSaved } from "@/audio/sanitize";
 import { readJson, writeJson } from "@/utils/safe";
 import { VoicePanel } from "@/components/VoicePanel";
-import { EqPanel } from "@/components/EqPanel";
+import { RoutePanel } from "@/components/RoutePanel";
+import { ExternalPanel } from "@/components/ExternalPanel";
 import { HelpPanel } from "@/components/HelpPanel";
-import { ApoCapture } from "@/components/ApoCapture";
-import { VirtualMicCard } from "@/components/VirtualMicCard";
-import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, physicalInputs } from "@/audio/virtualMic";
-import { Btn, Card, Meter, Select, Slider, Spectrum, Toggle } from "@/components/ui";
+import { LivePanel } from "@/components/LivePanel";
+import { SignalChain } from "@/components/SignalChain";
+import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, pairedMicName, physicalInputs } from "@/audio/virtualMic";
+import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
 
 const STORE_KEY = "voicemod-studio-v1";
-
-function defaultEq(): EqState {
-  return { preamp: 0, autoPreamp: true, bands: flatTenBand() };
-}
 
 /** Загрузка настроек: всё, что пришло из localStorage, проходит валидацию. */
 function load(): SavedState {
   return sanitizeSaved(readJson(STORE_KEY));
 }
 
-type Tab = "voice" | "eq" | "help";
+type Tab = "voice" | "route" | "external" | "help";
+
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: "voice", label: "Голос", icon: "🎭" },
+  { id: "route", label: "Маршрут", icon: "🔌" },
+  { id: "external", label: "Обработка", icon: "🧩" },
+  { id: "help", label: "Справка", icon: "❓" },
+];
 
 export default function App() {
   const initial = useMemo(load, []);
@@ -39,7 +48,6 @@ export default function App() {
   const [error, setError] = useState("");
   const [params, setParams] = useState<VoiceParams>(initial.params);
   const [presetId, setPresetId] = useState<string | null>(initial.presetId);
-  const [eq, setEq] = useState<EqState>(initial.eq);
   const [bypass, setBypass] = useState(false);
   const [muted, setMuted] = useState(false);
   const [monitor, setMonitor] = useState(false);
@@ -49,17 +57,13 @@ export default function App() {
   const [monitorId, setMonitorId] = useState(initial.monitorId);
   const [noiseSuppression, setNoiseSuppression] = useState(initial.noiseSuppression);
   const [inputGain, setInputGain] = useState(initial.inputGain);
-  const [apoDevice, setApoDevice] = useState(initial.apoDevice);
-  const [apoMode, setApoMode] = useState<ApoMode>(initial.apoMode);
-  const [apoReturnOn, setApoReturnOn] = useState(initial.apoReturnOn);
-  const [apoReturnId, setApoReturnId] = useState(initial.apoReturnId);
+  const [external, setExternal] = useState<ExternalEntry[]>(initial.external);
+  const [postOn, setPostOn] = useState(initial.postCaptureOn);
+  const [postId, setPostId] = useState(initial.postCaptureId);
   const [monitorPost, setMonitorPost] = useState(initial.monitorPost);
   const [virtualOnly, setVirtualOnly] = useState(initial.virtualOnly);
   const [monitorWarn, setMonitorWarn] = useState("");
   const [, setRouteTick] = useState(0); // принудительная перерисовка после смены устройства на лету
-
-  // Equalizer APO считается установленным и работающим вне приложения — встроенного EQ нет
-  const apoDeviceEff = apoDevice || defaultApoDevice(apoMode);
 
   const supported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== "undefined";
 
@@ -104,7 +108,7 @@ export default function App() {
     if (f && f.deviceId !== outputId) setOutputId(f.deviceId);
   }, [devices.outputs, outputId, virtualOnly]);
 
-  // физические микрофоны (без кабеля) и «по умолчанию», которое указывает на кабель
+  // микрофоны для выбора: без кабелей, «Стерео микшера» и системных алиасов; обработанные другими программами — разрешены
   const mics = useMemo(() => physicalInputs(devices.inputs).filter((d) => !isAliasDevice(d)), [devices.inputs]);
   const inputIdEff = useMemo(() => {
     if (inputId && inputId !== "default" && inputId !== "communications") {
@@ -115,11 +119,29 @@ export default function App() {
     return def && isUnsuitableMicLabel(def.label) ? firstPhysicalInput(devices.inputs)?.deviceId ?? "" : inputId;
   }, [inputId, devices.inputs]);
 
+  // --- Сторонняя обработка -------------------------------------------------------------------------------------
+  // Какой программой уже обработан выбранный (или захваченный) микрофон — определяется по названию устройства
+  const pickedMic = useMemo(
+    () => devices.inputs.find((d) => d.deviceId === (inputIdEff || "default")) ?? devices.inputs.find((d) => d.deviceId === "default"),
+    [devices.inputs, inputIdEff]
+  );
+  const micName = running && eng.micLabel ? eng.micLabel : cleanLabel(pickedMic?.label ?? "");
+  const detected = detectProcessor(running && eng.micLabel ? eng.micLabel : pickedMic?.label ?? "");
+  const merged = useMemo(() => mergeExternal(external, detected), [external, detected]);
+  const pre = merged.filter((e) => e.stage === "pre");
+  const post = merged.filter((e) => e.stage === "post");
+  const noise = useMemo(() => decideNoiseSuppression(noiseSuppression, merged), [noiseSuppression, merged]);
+  const nsEff = noise.effective;
+  const warnings = useMemo(() => processingWarnings(merged, { micGainDb: inputGain }), [merged, inputGain]);
+
   // сохранение настроек
   useEffect(() => {
-    const data: SavedState = { params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode, apoReturnOn, apoReturnId, monitorPost, virtualOnly };
+    const data: SavedState = {
+      params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain,
+      external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly,
+    };
     writeJson(STORE_KEY, data);
-  }, [params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode, apoReturnOn, apoReturnId, monitorPost, virtualOnly]);
+  }, [params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly]);
 
   // синхронизация с аудио-движком
   useEffect(() => { eng.setParams(params); }, [params, eng, running]);
@@ -142,7 +164,7 @@ export default function App() {
     setBusy(true);
     setError("");
     try {
-      await eng.start({ inputId: inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression, apoReturnId: apoReturnOn ? apoReturnId : "" });
+      await eng.start({ inputId: inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression: nsEff, postCaptureId: postOn ? postId : "" });
       // движок мог сам найти кабель (первый запуск до выдачи прав на метки устройств) — запоминаем его
       if (virtualOnly && eng.virtualMicId && eng.virtualMicId !== outputId) setOutputId(eng.virtualMicId);
       setRunning(true);
@@ -163,7 +185,7 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }, [eng, inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression, apoReturnOn, apoReturnId, refreshDevices]);
+  }, [eng, inputIdEff, outputId, virtualOnly, monitorId, nsEff, postOn, postId, refreshDevices]);
 
   const stop = useCallback(async () => {
     await eng.stop();
@@ -176,7 +198,7 @@ export default function App() {
     if (first.current) { first.current = false; return; }
     if (running) (async () => { await eng.stop(); await start(); })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inputId, noiseSuppression, apoReturnOn, apoReturnId, virtualOnly]);
+  }, [inputId, nsEff, postOn, postId, virtualOnly]);
   useEffect(() => {
     if (!running) return;
     let cancelled = false;
@@ -211,45 +233,62 @@ export default function App() {
     const p = PRESETS.find((x) => x.id === id)!;
     setPresetId(id);
     setParams({ ...DEFAULT_PARAMS, ...p.params, outGain: params.outGain });
-    if (p.eq) {
-      const prof = EQ_PROFILES.find((e) => e.name === p.eq);
-      if (prof) setEq(profileToState(prof));
-    } else if (id === "original") {
-      setEq(defaultEq());
-    }
   };
 
   const onParams = (p: VoiceParams) => { setParams(p); setPresetId(null); };
 
   const getSpectrum = useCallback(() => eng.getSpectrum(), [eng]);
-  // на графике профиля — реальный сигнал после APO, если включён захват CABLE Output
-  const getEqSpectrum = useCallback(() => eng.getApoSpectrum() ?? eng.getSpectrum(), [eng]);
   const getIn = useCallback(() => eng.getLevels().input, [eng]);
   const getOut = useCallback(() => eng.getLevels().output, [eng]);
   const getLevels = useCallback(() => eng.getLevels(), [eng]);
-  const apoIsActive = useCallback(() => eng.apoActive, [eng]);
-  const apoGetError = useCallback(() => eng.apoReturnError, [eng]);
+  const isPostActive = useCallback(() => eng.postActive, [eng]);
+  const getPostError = useCallback(() => eng.postError, [eng]);
 
   const latency = running ? Math.round(eng.baseLatencyMs + (params.pitch < -5 ? 70 : 50) / 2 + 10) : 0;
 
+  const sinkSelected = devices.outputs.find((d) => d.deviceId === outputId);
+  const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel((sinkSelected ?? findVirtualSink(devices.outputs))?.label ?? "");
+  const appMicLabel = pairedMicName(sinkName);
+
   return (
-    <div className="min-h-screen bg-[#0a0813] text-zinc-100">
-      <div className="pointer-events-none fixed inset-0 -z-0 overflow-hidden">
-        <div className="absolute -left-40 -top-40 h-[480px] w-[480px] rounded-full bg-violet-600/20 blur-[120px]" />
-        <div className="absolute -right-40 top-1/3 h-[420px] w-[420px] rounded-full bg-fuchsia-600/15 blur-[120px]" />
+    <div className="min-h-screen bg-ink-950 text-zinc-100">
+      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+        <div className="absolute -left-32 -top-40 h-[420px] w-[520px] rounded-full bg-accent/[0.12] blur-[130px]" />
+        <div className="absolute -right-32 top-1/2 h-[380px] w-[420px] rounded-full bg-accent-2/[0.07] blur-[130px]" />
       </div>
 
-      <div className="relative z-10 mx-auto max-w-7xl px-4 pb-16 pt-5">
-        {/* Header */}
-        <header className="mb-5 flex flex-wrap items-center justify-between gap-4">
+      {/* Шапка */}
+      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-2xl shadow-lg shadow-fuchsia-500/30">🎛️</div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight">Voicemod Studio</h1>
-              <p className="text-xs text-zinc-400">Изменение голоса в реальном времени · через отдельный виртуальный микрофон · Equalizer APO учтён</p>
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent-2 text-xl shadow-lg shadow-accent/25">🎛️</div>
+            <div className="leading-tight">
+              <h1 className="text-base font-bold tracking-tight">Voicemod Studio</h1>
+              <p className="text-[11px] text-zinc-500">голос в реальном времени</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+
+          <nav className="order-3 -mb-1 flex w-full gap-1 overflow-x-auto md:order-none md:mb-0 md:w-auto" aria-label="Разделы">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                aria-current={tab === t.id ? "page" : undefined}
+                className={cn(
+                  "flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition",
+                  tab === t.id ? "bg-white/[0.1] text-white" : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+                )}
+              >
+                <span className="text-base leading-none">{t.icon}</span>
+                {t.label}
+                {t.id === "external" && merged.length > 0 && (
+                  <span className="rounded-full bg-accent/25 px-1.5 text-[10px] font-semibold text-indigo-200">{merged.length}</span>
+                )}
+              </button>
+            ))}
+          </nav>
+
+          <div className="ml-auto flex items-center gap-2">
             {running && (
               <>
                 <Btn onClick={() => setBypass(!bypass)} className={cn(bypass && "!border-amber-400/60 !bg-amber-400/15 !text-amber-200")} title="Пропустить сигнал без эффектов">
@@ -264,177 +303,116 @@ export default function App() {
               disabled={busy || !supported}
               onClick={running ? stop : start}
               className={cn(
-                "rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition disabled:opacity-50",
-                running ? "bg-red-500/80 hover:bg-red-500" : "bg-gradient-to-r from-violet-500 to-fuchsia-500 shadow-lg shadow-fuchsia-500/30 hover:brightness-110"
+                "flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition disabled:opacity-50",
+                running ? "bg-red-500/85 text-white hover:bg-red-500" : "bg-gradient-to-r from-accent to-accent-2 text-ink-950 shadow-lg shadow-accent/25 hover:brightness-110"
               )}
             >
-              {busy ? "Запуск…" : running ? "■ Остановить" : "▶ Запустить"}
+              {running ? <span className="h-2.5 w-2.5 rounded-sm bg-white" /> : <StatusDot on={false} />}
+              {busy ? "Запуск…" : running ? "Остановить" : "Запустить"}
             </button>
           </div>
-        </header>
+        </div>
+      </header>
 
+      <div className="relative z-10 mx-auto max-w-[1400px] px-4 pb-14 pt-5">
         {!supported && (
           <div className="mb-4 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">
             Ваш браузер не поддерживает необходимые API (getUserMedia / AudioWorklet). Откройте приложение в Chrome или Edge.
           </div>
         )}
-        {error && <div className="mb-4 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">{error}</div>}
+        {error && (
+          <div role="alert" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">
+            <span>{error}</span>
+            <button onClick={() => setError("")} className="shrink-0 text-red-300 hover:text-white" aria-label="Закрыть">✕</button>
+          </div>
+        )}
 
-        <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
-          {/* Студия */}
-          <aside className="space-y-4">
-            <Card
-              title="Студия"
-              right={
-                <span className={cn("flex items-center gap-1.5 text-xs", running ? "text-emerald-300" : "text-zinc-500")}>
-                  <span className={cn("h-2 w-2 rounded-full", running ? "animate-pulse bg-emerald-400" : "bg-zinc-600")} />
-                  {running ? (bypass ? "Оригинал" : "В эфире") : "Остановлено"}
-                </span>
-              }
-            >
-              <Spectrum getData={getSpectrum} active={running} />
-              <div className="mt-3 space-y-2">
-                <Meter label="Микрофон" getValue={getIn} />
-                <Meter label="В кабель" getValue={getOut} />
-              </div>
-              {running && (
-                <p className="mt-2 text-[11px] text-zinc-500">
-                  {Math.round(eng.actualSampleRate / 1000)} кГц · задержка ≈ {latency} мс
-                </p>
-              )}
-            </Card>
+        <SignalChain
+          running={running}
+          bypass={bypass}
+          micLabel={micName}
+          appMicLabel={appMicLabel}
+          pre={pre}
+          post={post}
+          onOpenExternal={() => setTab("external")}
+        />
 
-            <VirtualMicCard
-              running={running}
-              bypass={bypass}
-              outputs={devices.outputs}
-              outputId={outputId}
-              setOutputId={setOutputId}
-              virtualOnly={virtualOnly}
-              setVirtualOnly={setVirtualOnly}
-              micLabel={running ? eng.micLabel : cleanLabel(mics.find((d) => d.deviceId === inputIdEff)?.label ?? "")}
-              sinkLabel={running ? eng.virtualMicLabel : ""}
-            />
-
-            <Card title="Устройства">
-              <div className="space-y-3">
-                <div>
-                  <div className="mb-1 text-xs text-zinc-400">Основной микрофон (физический — захватывается приложением)</div>
-                  <Select value={mics.length === 0 || mics.some((d) => d.deviceId === inputId) ? inputId : ""} onChange={setInputId}>
-                    <option value="">По умолчанию</option>
-                    {mics.map((d, i) => (
-                      <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Микрофон ${i + 1}`}</option>
-                    ))}
-                  </Select>
-                  <p className="mt-1 text-[11px] text-zinc-500">Виртуальные кабели в списке скрыты: их нельзя брать микрофоном (будет петля).</p>
-                </div>
-                <div>
-                  <Toggle checked={monitor} onChange={setMonitor} label="Прослушивание" hint="Только в наушниках! Иначе — обратная связь" />
-                  {monitor && (
-                    <Select value={devices.outputs.length === 0 || devices.outputs.some((d) => d.deviceId === monitorId) ? monitorId : ""} onChange={setMonitorId} className="mt-1">
-                      <option value="">Монитор: по умолчанию</option>
-                      {devices.outputs.map((d, i) => (
-                        <option key={d.deviceId + i} value={d.deviceId}>{d.label || `Выход ${i + 1}`}</option>
-                      ))}
-                    </Select>
-                  )}
-                  {monitor && monitorWarn && <p className="mt-1 text-[11px] text-amber-300">{monitorWarn}</p>}
-                </div>
-                <Slider label="Усиление микрофона" value={inputGain} min={-12} max={24} step={0.5} digits={1} unit=" дБ" onChange={setInputGain} />
-                <Toggle checked={noiseSuppression} onChange={setNoiseSuppression} label="Шумоподавление браузера" hint="Лучше выключить — шумы и тембр обрабатывает Equalizer APO" />
-              </div>
-            </Card>
-
-            <Card
-              title="Equalizer APO"
-              right={
-                <span className="flex items-center gap-1.5 text-xs text-emerald-300">
-                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                  учтён
-                </span>
-              }
-            >
-              <div className="space-y-1.5">
-                {APO_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setApoMode(m.id)}
-                    className={cn(
-                      "block w-full rounded-xl border px-3 py-2 text-left transition",
-                      apoMode === m.id ? "border-violet-400/60 bg-violet-500/15" : "border-white/10 bg-white/5 hover:border-white/20"
-                    )}
-                  >
-                    <span className="block text-sm text-zinc-100">{m.title}</span>
-                    <span className="block text-[11px] text-zinc-500">{m.hint}</span>
-                  </button>
-                ))}
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-                Эквалайзер работает <b className="text-emerald-300">только в Equalizer APO</b>, внутри приложения его нет — двойной обработки быть не может.
-                Профиль для APO готовится на вкладке «Профиль APO».
-              </p>
-              <ApoCapture
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <main className="min-w-0">
+            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} />}
+            {tab === "route" && (
+              <RoutePanel
                 running={running}
-                apoMode={apoMode}
-                apoDevice={apoDeviceEff}
+                mics={mics}
+                outputs={devices.outputs}
+                inputId={inputId}
+                setInputId={setInputId}
+                outputId={outputId}
+                setOutputId={setOutputId}
+                virtualOnly={virtualOnly}
+                setVirtualOnly={setVirtualOnly}
+                monitor={monitor}
+                setMonitor={setMonitor}
+                monitorId={monitorId}
+                setMonitorId={setMonitorId}
+                monitorWarn={monitorWarn}
+                inputGain={inputGain}
+                setInputGain={setInputGain}
+                noiseSuppression={noiseSuppression}
+                setNoiseSuppression={setNoiseSuppression}
+                noise={noise}
+                detected={detected}
+                micProcessing={running ? eng.micProcessing : {}}
+                sinkLabel={running ? eng.virtualMicLabel : ""}
+                onOpenExternal={() => setTab("external")}
+              />
+            )}
+            {tab === "external" && (
+              <ExternalPanel
+                manual={external}
+                setManual={setExternal}
+                merged={merged}
+                detected={detected}
+                noise={noise}
+                warnings={warnings}
+                running={running}
                 inputs={devices.inputs}
-                returnOn={apoReturnOn}
-                setReturnOn={setApoReturnOn}
-                returnId={apoReturnId}
-                setReturnId={setApoReturnId}
+                postOn={postOn}
+                setPostOn={setPostOn}
+                postId={postId}
+                setPostId={setPostId}
                 monitorPost={monitorPost}
                 setMonitorPost={setMonitorPost}
                 getLevels={getLevels}
-                isActive={apoIsActive}
-                getError={apoGetError}
-              />
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <Btn onClick={() => setTab("eq")}>Профиль APO</Btn>
-                <Btn onClick={() => setTab("help")}>APO не работает?</Btn>
-              </div>
-            </Card>
-          </aside>
-
-          {/* Основная область */}
-          <main>
-            <nav className="mb-4 inline-flex rounded-xl border border-white/10 bg-white/5 p-1">
-              {([
-                ["voice", "🎭 Голос"],
-                ["eq", "📈 Профиль APO"],
-                ["help", "❓ Подключение"],
-              ] as [Tab, string][]).map(([k, label]) => (
-                <button
-                  key={k}
-                  onClick={() => setTab(k)}
-                  className={cn("rounded-lg px-4 py-2 text-sm transition", tab === k ? "bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white shadow" : "text-zinc-400 hover:text-white")}
-                >
-                  {label}
-                </button>
-              ))}
-            </nav>
-
-            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} />}
-            {tab === "eq" && (
-              <EqPanel
-                eq={eq}
-                setEq={setEq}
-                apoMode={apoMode}
-                apoDevice={apoDeviceEff}
-                setApoDevice={setApoDevice}
-                getSpectrum={getEqSpectrum}
-                sampleRate={eng.actualSampleRate}
+                isPostActive={isPostActive}
+                getPostError={getPostError}
+                openHelp={() => setTab("help")}
               />
             )}
-            {tab === "help" && <HelpPanel apoMode={apoMode} />}
+            {tab === "help" && <HelpPanel />}
           </main>
+
+          <aside className="lg:sticky lg:top-[84px] lg:self-start">
+            <LivePanel
+              running={running}
+              bypass={bypass}
+              muted={muted}
+              getSpectrum={getSpectrum}
+              getIn={getIn}
+              getOut={getOut}
+              sampleRateKHz={Math.round(eng.actualSampleRate / 1000)}
+              latencyMs={latency}
+              externalCount={merged.length}
+              noiseOn={nsEff}
+            />
+            {monitor && !running && <p className="mt-3 px-1 text-[11px] text-zinc-500">Прослушивание включено — звук появится после запуска.</p>}
+          </aside>
         </div>
 
-        <footer className="mt-10 text-center text-xs text-zinc-600">
-          Voicemod Studio · открытый проект · аудио обрабатывается локально в браузере, ничего не отправляется на сервер
+        <footer className="mt-12 text-center text-xs text-zinc-600">
+          Voicemod Studio · открытый проект · звук обрабатывается локально, ничего не отправляется на сервер
         </footer>
       </div>
     </div>
   );
 }
-

@@ -11,6 +11,7 @@ import {
   isSpeakerCaptureLabel,
   isUnsuitableMicLabel,
   isVirtualLabel,
+  wouldLoop,
 } from "./virtualMic";
 
 export interface DeviceLists {
@@ -39,8 +40,8 @@ export interface StartOptions {
   virtualOnly?: boolean;
   monitorId: string;
   noiseSuppression: boolean;
-  /** Устройство записи «после APO» (например CABLE Output). Пусто — не захватывать. */
-  apoReturnId?: string;
+  /** Устройство записи «после внешней обработки» (например CABLE Output). Пусто — не захватывать. */
+  postCaptureId?: string;
 }
 
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
@@ -76,10 +77,10 @@ export class VoiceEngine {
   running = false;
   /** Вызывается, если входное устройство пропало/отключено во время работы. */
   onEnded: (() => void) | null = null;
-  /** Захватывается ли сейчас сигнал после APO (второй вход — CABLE Output). */
-  apoActive = false;
-  /** Причина, по которой захват после APO не включился (для показа в интерфейсе). */
-  apoReturnError = "";
+  /** Захватывается ли сейчас сигнал после внешней обработки (второй вход — CABLE Output). */
+  postActive = false;
+  /** Причина, по которой захват «после обработки» не включился (для показа в интерфейсе). */
+  postError = "";
   actualSampleRate = 48000;
   baseLatencyMs = 0;
   /** Реальный id устройства виртуального микрофона, в которое идёт голос ("" — системный выход по умолчанию). */
@@ -87,6 +88,11 @@ export class VoiceEngine {
   virtualMicLabel = "";
   /** Название физического микрофона, который захвачен. */
   micLabel = "";
+  /**
+   * Что браузер реально применил к микрофону (MediaTrackSettings). Нужно, чтобы поймать двойную обработку:
+   * если WebView/браузер всё равно включил своё шумоподавление или АРУ поверх внешней программы.
+   */
+  micProcessing: { noiseSuppression?: boolean; autoGainControl?: boolean; echoCancellation?: boolean } = {};
   /** Почему мониторинг заблокирован (устройство для прослушивания недоступно). Пусто — всё в порядке. */
   monitorError = "";
 
@@ -120,10 +126,10 @@ export class VoiceEngine {
   private monitorEl: SinkAudio | null = null;
   private fallbackDest: MediaStreamAudioDestinationNode | null = null;
   private fallbackEl: SinkAudio | null = null;
-  private apoStream: MediaStream | null = null;
-  private apoSource: MediaStreamAudioSourceNode | null = null;
-  private apoAnalyser: AnalyserNode | null = null;
-  private apoMonGain: GainNode | null = null;
+  private postStream: MediaStream | null = null;
+  private postSource: MediaStreamAudioSourceNode | null = null;
+  private postAnalyser: AnalyserNode | null = null;
+  private postMonGain: GainNode | null = null;
   private monitorOn = false;
   /** Устройство мониторинга не удалось выбрать — мониторинг молчит, чтобы звук не ушёл в динамики по умолчанию. */
   private monitorBlocked = false;
@@ -182,8 +188,13 @@ export class VoiceEngine {
   private async openPhysicalMic(opts: StartOptions): Promise<MediaStream> {
     let stream = await this.openMic(opts);
     const label = () => stream.getAudioTracks()[0]?.label ?? "";
+    const remember = () => {
+      const st = stream.getAudioTracks()[0]?.getSettings?.() ?? {};
+      this.micProcessing = { noiseSuppression: st.noiseSuppression, autoGainControl: st.autoGainControl, echoCancellation: st.echoCancellation };
+    };
     if (!isUnsuitableMicLabel(label())) {
       this.micLabel = cleanLabel(label());
+      remember();
       return stream;
     }
     // Открылось не то: кабель (петля) либо «Стерео микшер» (звук динамиков вместо голоса).
@@ -201,6 +212,7 @@ export class VoiceEngine {
       throw new VirtualMicError(isSpeakerCaptureLabel(label()) && !isVirtualLabel(label()) ? "speaker" : "loop");
     }
     this.micLabel = cleanLabel(label());
+    remember();
     return stream;
   }
 
@@ -225,6 +237,8 @@ export class VoiceEngine {
     const stream = await this.openPhysicalMic(opts);
     this.stream = stream; // сразу запоминаем — stop() освободит микрофон, даже если проверка маршрута упадёт
     this.virtualMicId = await this.resolveVirtualMic(opts);
+    // обработанный микрофон программы (VoiceMeeter Output и т. п.) + выход в ту же программу = петля
+    if (wouldLoop(this.micLabel, this.virtualMicLabel)) throw new VirtualMicError("loop");
     stream.getAudioTracks().forEach((t) =>
       t.addEventListener("ended", () => {
         if (!this.running || this.stream !== stream) return;
@@ -326,7 +340,7 @@ export class VoiceEngine {
     this.reverb.connect(this.revWet);
     this.revDry.connect(this.revSum);
     this.revWet.connect(this.revSum);
-    // Эквалайзера здесь нет намеренно: EQ делает Equalizer APO вне приложения
+    // Эквалайзера здесь нет намеренно: тембр и шумы обрабатывают внешние программы
     this.revSum.connect(this.wetGain);
     this.wetGain.connect(this.master);
     // чистый сигнал (bypass)
@@ -382,9 +396,9 @@ export class VoiceEngine {
     if (opts.monitorId) await this.routeMonitor(mEl, opts.monitorId);
     await mEl.play().catch(() => undefined);
 
-    // Захват результата APO: отдельный вход на CABLE Output (читается в обычном, не raw-режиме)
-    this.apoReturnError = "";
-    if (opts.apoReturnId) await this.openApoReturn(ctx, opts);
+    // Захват результата внешней обработки: отдельный вход на CABLE Output (читается в обычном, не raw-режиме)
+    this.postError = "";
+    if (opts.postCaptureId) await this.openPostCapture(ctx, opts);
 
     this.running = true;
     this.applyParams();
@@ -394,14 +408,14 @@ export class VoiceEngine {
   }
 
   /**
-   * Приложение отдаёт звук в CABLE Input; Equalizer APO обрабатывает его на CABLE Output.
-   * Чтобы приложение «видело» обработку APO, CABLE Output открывается как второй вход.
+   * Приложение отдаёт звук в CABLE Input; сторонняя программа (Equalizer APO, VoiceMeeter…) обрабатывает его на CABLE Output.
+   * Чтобы приложение «видело» эту обработку, CABLE Output открывается как второй вход.
    * Сбой не критичен для основного сигнала — просто запоминаем причину.
    */
-  private async openApoReturn(ctx: SinkContext, opts: StartOptions) {
-    const id = opts.apoReturnId!;
+  private async openPostCapture(ctx: SinkContext, opts: StartOptions) {
+    const id = opts.postCaptureId!;
     if (id === opts.inputId || (this.stream?.getAudioTracks()[0]?.getSettings().deviceId === id)) {
-      this.apoReturnError = "Устройство «после APO» совпадает с микрофоном — выберите CABLE Output.";
+      this.postError = "Устройство «после обработки» совпадает с микрофоном — выберите CABLE Output.";
       return;
     }
     try {
@@ -417,32 +431,32 @@ export class VoiceEngine {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
-      this.apoStream = stream;
-      this.apoSource = ctx.createMediaStreamSource(stream);
-      this.apoAnalyser = ctx.createAnalyser();
-      this.apoAnalyser.fftSize = 2048;
-      this.apoAnalyser.smoothingTimeConstant = 0.8;
-      this.apoMonGain = ctx.createGain();
-      this.apoMonGain.gain.value = 0;
-      this.apoSource.connect(this.apoAnalyser);
-      this.apoSource.connect(this.apoMonGain);
-      this.apoMonGain.connect(this.monitorDest);
-      this.apoActive = true;
+      this.postStream = stream;
+      this.postSource = ctx.createMediaStreamSource(stream);
+      this.postAnalyser = ctx.createAnalyser();
+      this.postAnalyser.fftSize = 2048;
+      this.postAnalyser.smoothingTimeConstant = 0.8;
+      this.postMonGain = ctx.createGain();
+      this.postMonGain.gain.value = 0;
+      this.postSource.connect(this.postAnalyser);
+      this.postSource.connect(this.postMonGain);
+      this.postMonGain.connect(this.monitorDest);
+      this.postActive = true;
       stream.getAudioTracks().forEach((t) =>
         t.addEventListener("ended", () => {
-          if (this.apoStream !== stream) return;
-          this.apoActive = false;
+          if (this.postStream !== stream) return;
+          this.postActive = false;
           this.applyMonitor();
         })
       );
     } catch (e) {
       const name = (e as { name?: string })?.name;
-      this.apoReturnError =
+      this.postError =
         name === "NotFoundError" || name === "OverconstrainedError"
-          ? "Устройство «после APO» не найдено."
+          ? "Устройство «после обработки» не найдено."
           : name === "NotAllowedError"
-          ? "Нет доступа к устройству «после APO»."
-          : `Не удалось открыть устройство «после APO»: ${(e as Error)?.message ?? e}`;
+          ? "Нет доступа к устройству «после обработки»."
+          : `Не удалось открыть устройство «после обработки»: ${(e as Error)?.message ?? e}`;
     }
   }
 
@@ -453,18 +467,19 @@ export class VoiceEngine {
   /** Освобождение ресурсов без очереди (вызывается уже изнутри очереди). */
   private async stopNow() {
     this.running = false;
-    this.apoActive = false;
+    this.postActive = false;
     this.virtualMicId = "";
     this.virtualMicLabel = "";
     this.micLabel = "";
+    this.micProcessing = {};
     this.monitorBlocked = false;
     this.monitorError = "";
-    const apoStream = this.apoStream;
-    this.apoStream = null;
-    this.apoSource = null;
-    this.apoAnalyser = null;
-    this.apoMonGain = null;
-    apoStream?.getTracks().forEach((t) => t.stop());
+    const postStream = this.postStream;
+    this.postStream = null;
+    this.postSource = null;
+    this.postAnalyser = null;
+    this.postMonGain = null;
+    postStream?.getTracks().forEach((t) => t.stop());
     const stream = this.stream;
     const ctx = this.ctx;
     const monitorEl = this.monitorEl;
@@ -551,7 +566,7 @@ export class VoiceEngine {
     if (this.running) this.applyMonitor();
   }
 
-  /** Что слушать в наушниках: свой выход (до APO) или результат после APO. */
+  /** Что слушать в наушниках: свой выход или результат после внешней обработки. */
   setMonitorPost(post: boolean) {
     this.monitorPost = post;
     if (this.running) this.applyMonitor();
@@ -560,11 +575,11 @@ export class VoiceEngine {
   private applyMonitor() {
     const ctx = this.ctx;
     if (!ctx || !this.monitorGain) return;
-    const post = this.monitorPost && this.apoActive && !!this.apoMonGain;
+    const post = this.monitorPost && this.postActive && !!this.postMonGain;
     const t = ctx.currentTime;
     const on = this.monitorOn && !this.monitorBlocked;
     this.monitorGain.gain.setTargetAtTime(on && !post ? 1 : 0, t, 0.02);
-    this.apoMonGain?.gain.setTargetAtTime(on && post ? 1 : 0, t, 0.02);
+    this.postMonGain?.gain.setTargetAtTime(on && post ? 1 : 0, t, 0.02);
   }
 
   /**
@@ -610,7 +625,7 @@ export class VoiceEngine {
 
   /** Уровень входа/выхода 0..1 (RMS) */
   getLevels() {
-    if (!this.running) return { input: 0, output: 0, apo: 0 };
+    if (!this.running) return { input: 0, output: 0, post: 0 };
     const rms = (a: AnalyserNode) => {
       a.getFloatTimeDomainData(this.tdBuf as Float32Array<ArrayBuffer>);
       let s = 0;
@@ -620,16 +635,16 @@ export class VoiceEngine {
     return {
       input: rms(this.inAnalyser),
       output: rms(this.outAnalyser),
-      apo: this.apoActive && this.apoAnalyser ? rms(this.apoAnalyser) : 0,
+      post: this.postActive && this.postAnalyser ? rms(this.postAnalyser) : 0,
     };
   }
 
-  /** Спектр сигнала после APO (если захват включён). */
-  getApoSpectrum(): Uint8Array | null {
-    if (!this.running || !this.apoActive || !this.apoAnalyser) return null;
-    const n = this.apoAnalyser.frequencyBinCount;
+  /** Спектр сигнала после внешней обработки (если захват включён). */
+  getPostSpectrum(): Uint8Array | null {
+    if (!this.running || !this.postActive || !this.postAnalyser) return null;
+    const n = this.postAnalyser.frequencyBinCount;
     const buf = new Uint8Array(n);
-    this.apoAnalyser.getByteFrequencyData(buf as Uint8Array<ArrayBuffer>);
+    this.postAnalyser.getByteFrequencyData(buf as Uint8Array<ArrayBuffer>);
     return buf;
   }
 

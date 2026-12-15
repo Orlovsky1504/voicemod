@@ -1,11 +1,9 @@
 // Валидация данных из localStorage: любое значение может быть повреждено или подменено.
-// Нефинитные числа (NaN/Infinity) в AudioParam бросают исключение и «роняют» движок,
-// а неверная структура eq.bands приводит к белому экрану при каждом запуске.
+// Нефинитные числа (NaN/Infinity) в AudioParam бросают исключение и «роняют» движок.
 
 import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "./presets";
-import { ApoMode, DEFAULT_APO_MODE, isApoMode } from "./apo";
-import { Band, EqState, FILTER_LABELS, FilterType, MAX_BANDS, PREAMP_MAX, PREAMP_MIN, SHELF_Q, flatTenBand, makeBand } from "./eq";
-import { clampNum, cleanApoValue, isRecord } from "@/utils/safe";
+import { ExternalEntry, sanitizeExternal } from "./external";
+import { clampNum, isRecord } from "@/utils/safe";
 
 export const PARAM_RANGES: Record<keyof VoiceParams, [number, number]> = {
   pitch: [-12, 12],
@@ -30,52 +28,21 @@ export function sanitizeParams(raw: unknown): VoiceParams {
   return out;
 }
 
-const FILTER_TYPES = Object.keys(FILTER_LABELS) as FilterType[];
-
-export function sanitizeBand(raw: unknown): Band | null {
-  if (!isRecord(raw)) return null;
-  const type = FILTER_TYPES.includes(raw.type as FilterType) ? (raw.type as FilterType) : "PK";
-  const shelf = type === "LSC" || type === "HSC";
-  const hasGain = type === "PK" || shelf;
-  return makeBand({
-    enabled: raw.enabled !== false,
-    type,
-    freq: clampNum(raw.freq, 20, 20000, 1000),
-    gain: hasGain ? clampNum(raw.gain, -24, 24, 0) : 0,
-    q: shelf ? SHELF_Q : clampNum(raw.q, 0.1, 20, 1),
-  });
-}
-
-export function sanitizeEq(raw: unknown): EqState {
-  if (!isRecord(raw) || !Array.isArray(raw.bands)) {
-    return { preamp: 0, autoPreamp: true, bands: flatTenBand() };
-  }
-  const bands = raw.bands
-    .slice(0, MAX_BANDS)
-    .map(sanitizeBand)
-    .filter((b): b is Band => b !== null);
-  return {
-    preamp: clampNum(raw.preamp, PREAMP_MIN, PREAMP_MAX, 0),
-    autoPreamp: raw.autoPreamp !== false,
-    bands,
-  };
-}
-
 export interface SavedState {
   params: VoiceParams;
   presetId: string | null;
-  eq: EqState;
   inputId: string;
   outputId: string;
   monitorId: string;
+  /** Шумоподавление браузера (отключается автоматически, если шумы уже убирает внешняя программа). */
   noiseSuppression: boolean;
   inputGain: number;
-  apoDevice: string;
-  apoMode: ApoMode;
-  /** Захватывать результат APO со второго входа (CABLE Output). */
-  apoReturnOn: boolean;
-  apoReturnId: string;
-  /** Слушать в мониторе сигнал после APO, а не свой выход. */
+  /** Внешние программы, которые обрабатывают микрофон (до или после приложения). */
+  external: ExternalEntry[];
+  /** Захватывать сигнал после внешней обработки со второго входа (CABLE Output). */
+  postCaptureOn: boolean;
+  postCaptureId: string;
+  /** Слушать в мониторе сигнал после внешней обработки, а не свой выход. */
   monitorPost: boolean;
   /** Голос уходит только в виртуальный микрофон (никогда — в динамики по умолчанию). */
   virtualOnly: boolean;
@@ -87,16 +54,14 @@ export function defaultSaved(): SavedState {
   return {
     params: { ...DEFAULT_PARAMS },
     presetId: "original",
-    eq: { preamp: 0, autoPreamp: true, bands: flatTenBand() },
     inputId: "",
     outputId: "",
     monitorId: "",
     noiseSuppression: false,
     inputGain: 0,
-    apoDevice: "",
-    apoMode: DEFAULT_APO_MODE,
-    apoReturnOn: false,
-    apoReturnId: "",
+    external: [],
+    postCaptureOn: false,
+    postCaptureId: "",
     monitorPost: false,
     virtualOnly: true,
   };
@@ -106,19 +71,24 @@ export function sanitizeSaved(raw: unknown): SavedState {
   const base = defaultSaved();
   if (!isRecord(raw)) return base;
   const presetId = typeof raw.presetId === "string" && PRESETS.some((p) => p.id === raw.presetId) ? raw.presetId : null;
+
+  let external = sanitizeExternal(raw.external);
+  // миграция с версий ≤ 1.6: захват результата Equalizer APO → внешняя обработка «APO»
+  if (raw.external === undefined && raw.apoReturnOn === true) {
+    external = [{ id: "apo", stage: raw.apoMode === "before" ? "pre" : "post" }];
+  }
+
   return {
     params: sanitizeParams(raw.params),
     presetId: raw.presetId === undefined ? base.presetId : presetId,
-    eq: sanitizeEq(raw.eq),
     inputId: str(raw.inputId),
     outputId: str(raw.outputId),
     monitorId: str(raw.monitorId),
     noiseSuppression: raw.noiseSuppression === true,
     inputGain: clampNum(raw.inputGain, -12, 24, 0),
-    apoDevice: cleanApoValue(raw.apoDevice),
-    apoMode: isApoMode(raw.apoMode) ? raw.apoMode : DEFAULT_APO_MODE, // в т.ч. старое значение "off"
-    apoReturnOn: raw.apoReturnOn === true,
-    apoReturnId: str(raw.apoReturnId),
+    external,
+    postCaptureOn: raw.postCaptureOn === true || (raw.postCaptureOn === undefined && raw.apoReturnOn === true),
+    postCaptureId: str(raw.postCaptureId ?? raw.apoReturnId),
     monitorPost: raw.monitorPost === true,
     virtualOnly: raw.virtualOnly !== false, // по умолчанию включено
   };

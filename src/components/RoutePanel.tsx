@@ -1,0 +1,219 @@
+import { useMemo } from "react";
+import { Badge, Card, Field, Notice, Select, Slider, Toggle } from "./ui";
+import { NoiseDecision, ProcessorInfo, detectProcessor, getProcessor } from "@/audio/external";
+import { cleanLabel, findVirtualSink, isAliasDevice, isVirtualLabel, pairedMicName } from "@/audio/virtualMic";
+
+interface MicProcessing {
+  noiseSuppression?: boolean;
+  autoGainControl?: boolean;
+  echoCancellation?: boolean;
+}
+
+interface Props {
+  running: boolean;
+  /** Микрофоны для выбора (без кабелей, «Стерео микшера» и системных алиасов). */
+  mics: MediaDeviceInfo[];
+  outputs: MediaDeviceInfo[];
+  inputId: string;
+  setInputId: (v: string) => void;
+  outputId: string;
+  setOutputId: (v: string) => void;
+  virtualOnly: boolean;
+  setVirtualOnly: (v: boolean) => void;
+  monitor: boolean;
+  setMonitor: (v: boolean) => void;
+  monitorId: string;
+  setMonitorId: (v: string) => void;
+  monitorWarn: string;
+  inputGain: number;
+  setInputGain: (v: number) => void;
+  noiseSuppression: boolean;
+  setNoiseSuppression: (v: boolean) => void;
+  noise: NoiseDecision;
+  /** Программа, обработавшая выбранный микрофон (определена по названию устройства). */
+  detected?: ProcessorInfo;
+  /** Что браузер реально применил к микрофону (после запуска). */
+  micProcessing: MicProcessing;
+  /** Название устройства виртуального микрофона, в которое идёт голос (после запуска). */
+  sinkLabel: string;
+  onOpenExternal: () => void;
+}
+
+function BrowserFx({ label, value, expected }: { label: string; value: boolean | undefined; expected: boolean }) {
+  if (value === undefined) return <Badge>{label}: н/д</Badge>;
+  const ok = value === expected;
+  return (
+    <Badge tone={ok ? "ok" : "warn"}>
+      {label}: {value ? "вкл" : "выкл"}
+    </Badge>
+  );
+}
+
+export function RoutePanel(p: Props) {
+  const normal = useMemo(() => p.mics.filter((d) => !detectProcessor(d.label)), [p.mics]);
+  const processed = useMemo(() => p.mics.filter((d) => !!detectProcessor(d.label)), [p.mics]);
+  const suggestion = p.detected ? undefined : processed.find((d) => d.deviceId !== p.inputId && !isAliasDevice(d));
+
+  const sinks = useMemo(() => p.outputs.filter((d) => !isAliasDevice(d)), [p.outputs]);
+  const virtual = useMemo(() => sinks.filter((d) => isVirtualLabel(d.label)), [sinks]);
+  const others = useMemo(() => sinks.filter((d) => !isVirtualLabel(d.label)), [sinks]);
+  const found = findVirtualSink(p.outputs);
+  const selected = p.outputs.find((d) => d.deviceId === p.outputId);
+  const shown = p.running && p.sinkLabel ? p.sinkLabel : selected ? cleanLabel(selected.label) : found ? cleanLabel(found.label) : "";
+  const micForApps = pairedMicName(shown);
+
+  const fx = p.micProcessing;
+  const unexpectedFx = p.running && (fx.noiseSuppression === true && !p.noise.effective || fx.autoGainControl === true);
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-2">
+      <div className="space-y-5">
+        <Card title="Микрофон" subtitle="Источник голоса. Приложение захватывает его само, остальные программы слышат виртуальный микрофон">
+          <div className="space-y-4">
+            <Field label="Устройство записи">
+              <Select value={p.mics.length === 0 || p.mics.some((d) => d.deviceId === p.inputId) ? p.inputId : ""} onChange={p.setInputId}>
+                <option value="">По умолчанию</option>
+                {normal.length > 0 && (
+                  <optgroup label="Микрофоны">
+                    {normal.map((d, i) => (
+                      <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Микрофон ${i + 1}`}</option>
+                    ))}
+                  </optgroup>
+                )}
+                {processed.length > 0 && (
+                  <optgroup label="Уже обработаны другой программой">
+                    {processed.map((d, i) => (
+                      <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Обработанный ${i + 1}`}</option>
+                    ))}
+                  </optgroup>
+                )}
+              </Select>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">
+                Виртуальные кабели и «Стерео микшер» в списке скрыты: их нельзя брать микрофоном (будет петля или звук колонок).
+              </p>
+            </Field>
+
+            {p.detected && (
+              <Notice tone="info">
+                <b>{getProcessor(p.detected.id).name}</b> уже обрабатывает этот микрофон — приложение добавило её в схему и не будет включать своё шумоподавление поверх.{" "}
+                <button onClick={p.onOpenExternal} className="font-medium text-accent-2 hover:underline">Внешняя обработка →</button>
+              </Notice>
+            )}
+
+            {suggestion && (
+              <Notice tone="neutral">
+                Найден обработанный микрофон «{cleanLabel(suggestion.label)}».{" "}
+                <button onClick={() => p.setInputId(suggestion.deviceId)} className="font-medium text-accent-2 hover:underline">Использовать</button>
+              </Notice>
+            )}
+
+            <Slider label="Усиление микрофона" value={p.inputGain} min={-12} max={24} step={0.5} digits={1} unit=" дБ" onChange={p.setInputGain} hint="Двойной клик — сброс" />
+          </div>
+        </Card>
+
+        <Card title="Обработка браузера" subtitle="Встроенные фильтры браузера. Эхоподавление и автоусиление всегда выключены, чтобы не конфликтовать с внешними программами">
+          <Toggle
+            checked={p.noiseSuppression}
+            onChange={p.setNoiseSuppression}
+            label="Шумоподавление браузера"
+            hint={p.noise.suppressedByExternal ? undefined : "Включайте, только если шумы больше нечем убрать"}
+          />
+          {p.noise.suppressedByExternal && (
+            <Notice tone="warn" className="mt-2">
+              Включено в настройках, но <b>не применяется</b>: шумы уже подавляет {p.noise.by.join(", ")}. Двойное шумоподавление искажает голос.
+            </Notice>
+          )}
+          {p.running && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] text-zinc-500">Фактически применено:</span>
+              <BrowserFx label="Шумоподавление" value={fx.noiseSuppression} expected={p.noise.effective} />
+              <BrowserFx label="Автоусиление" value={fx.autoGainControl} expected={false} />
+              <BrowserFx label="Эхоподавление" value={fx.echoCancellation} expected={false} />
+            </div>
+          )}
+          {unexpectedFx && (
+            <Notice tone="warn" className="mt-2">
+              Браузер применил обработку, которую приложение не просило, — поверх внешних программ получится двойная обработка. Отключите улучшения звука в настройках устройства Windows.
+            </Notice>
+          )}
+        </Card>
+      </div>
+
+      <div className="space-y-5">
+        <Card
+          title="Виртуальный микрофон"
+          subtitle="Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда"
+          right={
+            <Badge tone={p.running ? "ok" : found ? "neutral" : "warn"}>
+              {p.running ? "голос идёт в кабель" : found ? "кабель найден" : "кабель не найден"}
+            </Badge>
+          }
+        >
+          <div className="space-y-4">
+            <Field label="Куда отдавать голос (воспроизведение кабеля)">
+              <Select value={p.outputId} onChange={p.setOutputId}>
+                {!p.virtualOnly && <option value="">Системный выход по умолчанию</option>}
+                {p.virtualOnly && !selected && <option value="">{found ? "Выберите устройство…" : "Кабель не найден"}</option>}
+                {virtual.length > 0 && (
+                  <optgroup label="Виртуальные кабели">
+                    {virtual.map((d, i) => (
+                      <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Кабель ${i + 1}`}</option>
+                    ))}
+                  </optgroup>
+                )}
+                {others.length > 0 && (
+                  <optgroup label="Другие устройства (не виртуальный микрофон)">
+                    {others.map((d, i) => (
+                      <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Выход ${i + 1}`}</option>
+                    ))}
+                  </optgroup>
+                )}
+              </Select>
+              {found && p.outputId !== found.deviceId && (
+                <button onClick={() => p.setOutputId(found.deviceId)} className="mt-1.5 text-xs text-accent-2 hover:underline">
+                  Найден «{cleanLabel(found.label)}» — выбрать
+                </button>
+              )}
+              {selected && !isVirtualLabel(selected.label) && (
+                <p className="mt-1.5 text-[11px] text-amber-300">Это не похоже на виртуальный кабель — другие приложения не смогут «услышать» этот выход как микрофон.</p>
+              )}
+            </Field>
+
+            <div className="rounded-xl border border-white/10 bg-black/20 px-3.5 py-3">
+              <div className="text-[11px] uppercase tracking-wider text-zinc-500">В Discord / OBS / игре выберите микрофон</div>
+              <div className="mt-0.5 truncate text-sm font-semibold text-cyan-300">{micForApps || "CABLE Output"}</div>
+            </div>
+
+            <Toggle
+              checked={p.virtualOnly}
+              onChange={p.setVirtualOnly}
+              label="Только через виртуальный микрофон"
+              hint="Голос никогда не играет в динамики по умолчанию; без кабеля запуск не начнётся"
+            />
+
+            {!found && (
+              <Notice tone="warn">
+                Виртуальное устройство не найдено. Приложение не может создать его само (нужен драйвер) — установите бесплатный <b>VB-CABLE</b> (vb-audio.com/Cable) и перезагрузите компьютер.
+              </Notice>
+            )}
+          </div>
+        </Card>
+
+        <Card title="Прослушивание" subtitle="Услышать себя в наушниках">
+          <Toggle checked={p.monitor} onChange={p.setMonitor} label="Слушать свой голос" hint="Только в наушниках — иначе будет обратная связь" />
+          {p.monitor && (
+            <div className="mt-3">
+              <Select value={p.outputs.length === 0 || p.outputs.some((d) => d.deviceId === p.monitorId) ? p.monitorId : ""} onChange={p.setMonitorId}>
+                <option value="">Монитор: по умолчанию</option>
+                {p.outputs.map((d, i) => (
+                  <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Выход ${i + 1}`}</option>
+                ))}
+              </Select>
+              {p.monitorWarn && <p className="mt-1.5 text-[11px] text-amber-300">{p.monitorWarn}</p>}
+            </div>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}

@@ -1,27 +1,51 @@
 @import "tailwindcss";
 
+@theme {
+  --color-ink-950: #07080c;
+  --color-ink-900: #0c0e14;
+  --color-ink-800: #12151d;
+  --color-ink-700: #1a1e29;
+  --color-accent: #6d7cff;
+  --color-accent-2: #22d3ee;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
 :root {
   color-scheme: dark;
 }
 
 html,
+body,
+#root {
+  min-height: 100%;
+}
+
+html,
 body {
-  background: #0a0813;
-  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: #07080c;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
 }
 
 code {
-  border-radius: 4px;
+  border-radius: 6px;
   background: rgba(255, 255, 255, 0.07);
-  padding: 0 4px;
+  padding: 1px 5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.92em;
-  color: #e9d5ff;
+  font-size: 0.9em;
+  color: #c7d2fe;
 }
 
 select option {
-  background: #18152a;
+  background: #12151d;
   color: #f4f4f5;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid rgba(109, 124, 255, 0.8);
+  outline-offset: 2px;
 }
 
 /* Слайдер */
@@ -33,7 +57,7 @@ select option {
   border-radius: 999px;
   outline: none;
   cursor: pointer;
-  background: linear-gradient(90deg, #8b5cf6 0, #d946ef var(--pct, 50%), rgba(255, 255, 255, 0.1) var(--pct, 50%));
+  background: linear-gradient(90deg, #6d7cff 0, #22d3ee var(--pct, 50%), rgba(255, 255, 255, 0.09) var(--pct, 50%));
 }
 .vm-range::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -41,7 +65,7 @@ select option {
   width: 16px;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 0 0 3px rgba(217, 70, 239, 0.45), 0 2px 6px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 0 0 3px rgba(109, 124, 255, 0.45), 0 2px 6px rgba(0, 0, 0, 0.5);
   transition: transform 0.1s;
 }
 .vm-range::-webkit-slider-thumb:hover {
@@ -53,11 +77,7 @@ select option {
   border: none;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 0 0 3px rgba(217, 70, 239, 0.45);
-}
-
-input[type="number"]::-webkit-inner-spin-button {
-  opacity: 0.3;
+  box-shadow: 0 0 0 3px rgba(109, 124, 255, 0.45);
 }
 
 ::-webkit-scrollbar {
@@ -65,6 +85,24 @@ input[type="number"]::-webkit-inner-spin-button {
   width: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 8px;
+}
+
+@keyframes vm-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(52, 211, 153, 0);
+  }
+}
+.vm-live {
+  animation: vm-pulse-ring 1.6s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vm-live {
+    animation: none;
+  }
 }

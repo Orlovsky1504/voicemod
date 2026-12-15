@@ -1,17 +1,42 @@
 import { ReactNode, useEffect, useRef } from "react";
 import { cn } from "@/utils/cn";
 
-export function Card({ title, right, children, className }: { title?: string; right?: ReactNode; children: ReactNode; className?: string }) {
+export function Card({
+  title,
+  subtitle,
+  right,
+  children,
+  className,
+}: {
+  title?: string;
+  subtitle?: string;
+  right?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <section className={cn("rounded-2xl border border-white/10 bg-white/[0.04] p-4 shadow-xl shadow-black/20 backdrop-blur", className)}>
+    <section className={cn("rounded-2xl border border-white/[0.08] bg-ink-800/70 p-5 shadow-lg shadow-black/20", className)}>
       {(title || right) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-violet-200/80">{title}</h3>
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>
+            {subtitle && <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">{subtitle}</p>}
+          </div>
           {right}
         </div>
       )}
       {children}
     </section>
+  );
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div>
+      <div className="mb-1.5 text-xs font-medium text-zinc-400">{label}</div>
+      {children}
+      {hint && <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">{hint}</p>}
+    </div>
   );
 }
 
@@ -42,9 +67,9 @@ export function Slider({
   const pct = ((value - min) / (max - min)) * 100;
   return (
     <label className="block" title={hint}>
-      <div className="mb-1 flex items-baseline justify-between text-sm">
+      <div className="mb-1.5 flex items-baseline justify-between text-sm">
         <span className="text-zinc-300">{label}</span>
-        <span className="font-mono text-xs text-fuchsia-300">
+        <span className="font-mono text-xs tabular-nums text-cyan-300">
           {value > 0 && min < 0 ? "+" : ""}
           {value.toFixed(digits)}
           {unit}
@@ -65,20 +90,33 @@ export function Slider({
   );
 }
 
-export function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+export function Toggle({
+  checked,
+  onChange,
+  label,
+  hint,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+}) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="group flex w-full items-center justify-between gap-3 rounded-xl px-1 py-1.5 text-left"
+      className="flex w-full items-center justify-between gap-4 rounded-xl py-1.5 text-left disabled:cursor-not-allowed disabled:opacity-50"
     >
       <span>
         <span className="block text-sm text-zinc-200">{label}</span>
-        {hint && <span className="block text-xs text-zinc-500">{hint}</span>}
+        {hint && <span className="mt-0.5 block text-xs leading-relaxed text-zinc-500">{hint}</span>}
       </span>
-      <span className={cn("relative h-6 w-11 shrink-0 rounded-full transition", checked ? "bg-gradient-to-r from-violet-500 to-fuchsia-500" : "bg-zinc-700")}>
+      <span className={cn("relative h-6 w-11 shrink-0 rounded-full transition", checked ? "bg-gradient-to-r from-accent to-accent-2" : "bg-zinc-700")}>
         <span className={cn("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all", checked ? "left-[22px]" : "left-0.5")} />
       </span>
     </button>
@@ -90,7 +128,7 @@ export function Select({ value, onChange, children, className }: { value: string
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className={cn("w-full rounded-lg border border-white/10 bg-zinc-900/80 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-violet-400", className)}
+      className={cn("w-full rounded-xl border border-white/10 bg-ink-900 px-3 py-2.5 text-sm text-zinc-100 outline-none transition hover:border-white/20 focus:border-accent", className)}
     >
       {children}
     </select>
@@ -119,9 +157,9 @@ export function Btn({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "rounded-lg px-3 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40",
-        variant === "primary" && "bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white shadow-lg shadow-fuchsia-500/20 hover:brightness-110",
-        variant === "ghost" && "border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10",
+        "rounded-xl px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40",
+        variant === "primary" && "bg-gradient-to-r from-accent to-accent-2 text-ink-950 shadow-lg shadow-accent/20 hover:brightness-110",
+        variant === "ghost" && "border border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09]",
         variant === "danger" && "border border-red-400/30 bg-red-500/10 text-red-200 hover:bg-red-500/20",
         className
       )}
@@ -129,6 +167,61 @@ export function Btn({
       {children}
     </button>
   );
+}
+
+/** Переключатель из нескольких вариантов («до» / «после» и т. п.). */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  size = "md",
+}: {
+  value: T;
+  options: { id: T; label: string; disabled?: boolean }[];
+  onChange: (v: T) => void;
+  size?: "sm" | "md";
+}) {
+  return (
+    <div className="inline-flex rounded-xl border border-white/10 bg-ink-900 p-0.5">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          disabled={o.disabled}
+          onClick={() => onChange(o.id)}
+          className={cn(
+            "rounded-[10px] font-medium transition disabled:cursor-not-allowed disabled:opacity-30",
+            size === "sm" ? "px-2.5 py-1 text-xs" : "px-3.5 py-1.5 text-sm",
+            value === o.id ? "bg-white/[0.12] text-white shadow" : "text-zinc-400 hover:text-zinc-200"
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+type Tone = "neutral" | "ok" | "warn" | "bad" | "info";
+
+const TONES: Record<Tone, string> = {
+  neutral: "border-white/10 bg-white/[0.04] text-zinc-300",
+  ok: "border-emerald-400/25 bg-emerald-500/10 text-emerald-200",
+  warn: "border-amber-400/30 bg-amber-500/10 text-amber-200",
+  bad: "border-red-400/30 bg-red-500/10 text-red-200",
+  info: "border-accent/30 bg-accent/10 text-indigo-200",
+};
+
+export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
+  return <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium", TONES[tone], className)}>{children}</span>;
+}
+
+export function Notice({ tone = "info", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
+  return <div className={cn("rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed", TONES[tone], className)}>{children}</div>;
+}
+
+export function StatusDot({ on, pulse }: { on: boolean; pulse?: boolean }) {
+  return <span className={cn("inline-block h-2 w-2 rounded-full", on ? "bg-emerald-400" : "bg-zinc-600", on && pulse && "vm-live")} />;
 }
 
 /** Горизонтальный индикатор уровня */
@@ -146,7 +239,6 @@ export function Meter({ label, getValue }: { label: string; getValue: () => numb
       peak.current = Math.max(v, peak.current - 0.01);
       if (bar.current) {
         bar.current.style.width = `${v * 100}%`;
-        bar.current.style.setProperty("--peak", `${peak.current * 100}%`);
       }
       raf = requestAnimationFrame(loop);
     };
@@ -155,17 +247,17 @@ export function Meter({ label, getValue }: { label: string; getValue: () => numb
   }, []);
   return (
     <div className="flex items-center gap-3">
-      <span className="w-16 shrink-0 text-xs text-zinc-400">{label}</span>
-      <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-black/40">
+      <span className="w-20 shrink-0 text-xs text-zinc-400">{label}</span>
+      <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-black/50">
         <div ref={bar} className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-yellow-300 to-rose-500" style={{ width: 0 }} />
-        <div className="absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent_0_calc(10%-1px),rgba(0,0,0,.45)_calc(10%-1px)_10%)]" />
+        <div className="absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent_0_calc(10%-1px),rgba(0,0,0,.5)_calc(10%-1px)_10%)]" />
       </div>
     </div>
   );
 }
 
 /** Спектр выходного сигнала */
-export function Spectrum({ getData, active }: { getData: () => Uint8Array | null; active: boolean }) {
+export function Spectrum({ getData, active, className }: { getData: () => Uint8Array | null; active: boolean; className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const getRef = useRef(getData);
   getRef.current = getData;
@@ -184,7 +276,7 @@ export function Spectrum({ getData, active }: { getData: () => Uint8Array | null
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
       const data = getRef.current();
-      const bars = 56;
+      const bars = 48;
       const bw = w / bars;
       for (let i = 0; i < bars; i++) {
         // логарифмическое распределение полос
@@ -195,11 +287,11 @@ export function Spectrum({ getData, active }: { getData: () => Uint8Array | null
         const v = data ? m / 255 : 0.04 + 0.03 * Math.sin(Date.now() / 600 + i / 3);
         const bh = Math.max(2, v * h);
         const grad = g.createLinearGradient(0, h, 0, h - bh);
-        grad.addColorStop(0, "rgba(139,92,246,0.9)");
-        grad.addColorStop(1, "rgba(232,121,249,0.95)");
-        g.fillStyle = data ? grad : "rgba(255,255,255,0.08)";
+        grad.addColorStop(0, "rgba(109,124,255,0.9)");
+        grad.addColorStop(1, "rgba(34,211,238,0.95)");
+        g.fillStyle = data ? grad : "rgba(255,255,255,0.07)";
         g.beginPath();
-        g.roundRect(i * bw + 1, h - bh, bw - 2, bh, 2);
+        g.roundRect(i * bw + 1, h - bh, Math.max(1, bw - 2), bh, 2);
         g.fill();
       }
       raf = requestAnimationFrame(loop);
@@ -207,5 +299,5 @@ export function Spectrum({ getData, active }: { getData: () => Uint8Array | null
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [active]);
-  return <canvas ref={ref} className="h-24 w-full" />;
+  return <canvas ref={ref} className={cn("h-24 w-full", className)} />;
 }

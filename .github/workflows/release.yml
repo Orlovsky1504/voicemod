@@ -33,7 +33,7 @@ jobs:
         run: |
           mkdir -p release/Voicemod-Studio
           cp dist/index.html release/Voicemod-Studio/Voicemod-Studio.html
-          cp tools/install-apo-profile.ps1 README.md LICENSE release/Voicemod-Studio/
+          cp README.md LICENSE release/Voicemod-Studio/
           cp dist/index.html release/Voicemod-Studio.html
           (cd release && zip -r Voicemod-Studio.zip Voicemod-Studio)
       - uses: actions/upload-artifact@v4

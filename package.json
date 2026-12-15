@@ -1,7 +1,7 @@
 {
   "name": "voicemod-studio",
   "private": true,
-  "version": "1.6.3",
+  "version": "1.7.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -32,7 +32,7 @@
     "vite-plugin-singlefile": "2.3.0",
     "vitest": "^4.1.12"
   },
-  "description": "Voicemod Studio — изменение голоса в реальном времени с профилями Equalizer APO",
+  "description": "Voicemod Studio — изменение голоса в реальном времени с учётом сторонней обработки микрофона",
   "license": "MIT",
   "author": "Orlovsky1504",
   "homepage": "https://github.com/Orlovsky1504/voicemod",

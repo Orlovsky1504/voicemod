@@ -1,0 +1,83 @@
+import { ReactNode } from "react";
+import { MergedEntry, getProcessor } from "@/audio/external";
+import { cn } from "@/utils/cn";
+
+interface Props {
+  running: boolean;
+  bypass: boolean;
+  /** Название захваченного (или выбранного) микрофона. */
+  micLabel: string;
+  /** Что выбирать микрофоном в Discord/OBS (парное устройство кабеля). */
+  appMicLabel: string;
+  pre: MergedEntry[];
+  post: MergedEntry[];
+  onOpenExternal: () => void;
+}
+
+function Node({ icon, title, sub, tone = "idle", wide }: { icon: ReactNode; title: string; sub: string; tone?: "idle" | "on" | "ext"; wide?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-2.5 rounded-xl border px-3 py-2",
+        wide ? "min-w-[150px] max-w-[210px]" : "min-w-[120px] max-w-[190px]",
+        tone === "on" && "border-emerald-400/30 bg-emerald-500/[0.08]",
+        tone === "ext" && "border-accent/30 bg-accent/[0.08]",
+        tone === "idle" && "border-white/10 bg-white/[0.03]"
+      )}
+    >
+      <span className="text-lg leading-none">{icon}</span>
+      <span className="min-w-0">
+        <span className="block truncate text-xs font-medium text-zinc-100" title={title}>{title}</span>
+        <span className="block truncate text-[11px] text-zinc-500" title={sub}>{sub}</span>
+      </span>
+    </div>
+  );
+}
+
+const Arrow = ({ on }: { on: boolean }) => (
+  <svg className={cn("h-4 w-4 shrink-0", on ? "text-emerald-400" : "text-zinc-700")} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </svg>
+);
+
+/** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
+export function SignalChain({ running, bypass, micLabel, appMicLabel, pre, post, onOpenExternal }: Props) {
+  const ext = (e: MergedEntry) => {
+    const p = getProcessor(e.id);
+    return <Node key={e.id} icon={p.emoji} title={p.name} sub={e.auto ? "найдено автоматически" : "внешняя обработка"} tone="ext" />;
+  };
+  return (
+    <div className="mb-5 rounded-2xl border border-white/[0.08] bg-ink-800/60 p-3">
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <Node icon="🎙" title={micLabel || "Микрофон"} sub="источник" tone={running ? "on" : "idle"} wide />
+        {pre.map((e) => (
+          <div key={e.id} className="flex items-center gap-2">
+            <Arrow on={running} />
+            {ext(e)}
+          </div>
+        ))}
+        <Arrow on={running} />
+        <Node icon="🎛️" title="Voicemod Studio" sub={bypass ? "эффекты выключены" : "эффекты голоса"} tone={running ? "on" : "idle"} />
+        <Arrow on={running} />
+        <Node icon="🔌" title={appMicLabel || "CABLE Output"} sub="виртуальный микрофон" tone={running ? "on" : "idle"} wide />
+        {post.map((e) => (
+          <div key={e.id} className="flex items-center gap-2">
+            <Arrow on={running} />
+            {ext(e)}
+          </div>
+        ))}
+        <Arrow on={running} />
+        <Node icon="💬" title="Discord · OBS · игра" sub="получают голос" tone="idle" />
+      </div>
+      {pre.length + post.length === 0 && (
+        <p className="mt-2 px-1 text-[11px] text-zinc-500">
+          Сторонняя обработка не указана.{" "}
+          <button onClick={onOpenExternal} className="text-accent-2 hover:underline">
+            Добавить программу
+          </button>
+          , если микрофон обрабатывают NVIDIA Broadcast, Krisp, Equalizer APO и т. п.
+        </p>
+      )}
+    </div>
+  );
+}

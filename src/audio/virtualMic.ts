@@ -11,6 +11,8 @@
 // Здесь — чистые функции для распознавания этих устройств по названию (без доступа к Web Audio),
 // чтобы их можно было покрыть тестами.
 
+import { isProcessedSourceLabel } from "./external";
+
 export interface DeviceLike {
   deviceId: string;
   label: string;
@@ -59,9 +61,25 @@ export function isSpeakerCaptureLabel(label: string): boolean {
   return SPEAKER_CAPTURE_RE.test(String(label ?? ""));
 }
 
-/** Не подходит на роль микрофона: виртуальный кабель (петля) или запись звука динамиков. */
+/**
+ * Не подходит на роль микрофона: виртуальный кабель (петля) или запись звука динамиков.
+ * Исключение — «обработанные» микрофоны сторонних программ (NVIDIA Broadcast, Krisp, выходы VoiceMeeter,
+ * Wave Link, Sonar…): это законный источник уже обработанного голоса, а не петля.
+ */
 export function isUnsuitableMicLabel(label: string): boolean {
-  return isVirtualLabel(label) || isSpeakerCaptureLabel(label);
+  if (isSpeakerCaptureLabel(label) && !isProcessedSourceLabel(label)) return true;
+  return isVirtualLabel(label) && !isProcessedSourceLabel(label);
+}
+
+const FAMILIES = [/voicemeeter/i, /wave\s*link|elgato/i, /sonar|steelseries/i, /goxlr/i, /\bcable\b|vb-audio\s*(hi-?fi|virtual\s*cable)/i];
+
+/**
+ * Петля: обработанный виртуальный микрофон (например, «VoiceMeeter Output») и виртуальный микрофон приложения
+ * (например, «VoiceMeeter Input») принадлежат одной программе — звук пошёл бы по кругу.
+ */
+export function wouldLoop(micLabel: string, sinkLabel: string): boolean {
+  if (!isVirtualLabel(micLabel) || !sinkLabel) return false;
+  return FAMILIES.some((re) => re.test(micLabel) && re.test(sinkLabel));
 }
 
 const MIC_WORD_RE = /микрофон|microphone|\bmic\b|headset|гарнитур|webcam|камер|array|usb audio/i;
@@ -132,7 +150,7 @@ export const VIRTUAL_MIC_MESSAGES: Record<VirtualMicProblem, string> = {
   "not-selected":
     "Не выбрано устройство виртуального микрофона. Выберите «CABLE Input» в карточке «Виртуальный микрофон».",
   loop:
-    "Выбранный микрофон — это сам виртуальный кабель (CABLE Output): получилась бы петля. Выберите физический микрофон.",
+    "Выбранный микрофон — это сам виртуальный кабель (CABLE Output) или выход той же программы, в которую приложение отдаёт голос: получилась бы петля. Выберите физический микрофон или микрофон другой программы.",
   speaker:
     "Выбранный вход записывает звук динамиков («Стерео микшер» / loopback), а не микрофон, и другого микрофона не найдено. Подключите микрофон или выберите его в списке «Основной микрофон».",
 };

@@ -1,0 +1,269 @@
+/**
+ * Сторонняя обработка микрофона.
+ *
+ * Голос часто обрабатывают другие программы: Equalizer APO, NVIDIA Broadcast / RTX Voice, Krisp,
+ * VoiceMeeter, Elgato Wave Link / SteelSeries Sonar, эффекты драйвера звуковой карты и т. д.
+ * Voicemod Studio их не заменяет, а учитывает:
+ *
+ *  - находит «обработанные» микрофоны по названию устройства (NVIDIA Broadcast, Krisp…) и не считает
+ *    их виртуальным кабелем;
+ *  - знает, что именно делает каждая программа (шумоподавление, эквалайзер, АРУ, эхо…) и стоит ли она
+ *    до или после приложения;
+ *  - не дублирует обработку: если шумы уже убирает внешняя программа, шумоподавление браузера
+ *    отключается автоматически;
+ *  - проверяет результат — сравнивает уровень на выходе приложения и на выходе кабеля («после»).
+ */
+
+/** Что умеет делать программа с голосом. */
+export type Capability = "noise" | "eq" | "agc" | "echo" | "gate";
+
+/** Где обработка стоит относительно приложения. */
+export type Stage = "pre" | "post";
+
+export type ProcessorId = "apo" | "nvidia" | "krisp" | "denoise" | "voicemeeter" | "mixer" | "driver" | "other";
+
+export interface ProcessorInfo {
+  id: ProcessorId;
+  name: string;
+  /** Короткое описание для интерфейса. */
+  hint: string;
+  emoji: string;
+  caps: Capability[];
+  /** Допустимые положения. */
+  stages: Stage[];
+  defaultStage: Stage;
+  /** Узнаётся по названию устройства записи (программа создаёт своё «обработанное» устройство). */
+  deviceRe?: RegExp;
+}
+
+export const CAPABILITY_LABELS: Record<Capability, string> = {
+  noise: "шумоподавление",
+  eq: "эквалайзер",
+  agc: "автоусиление",
+  echo: "эхоподавление",
+  gate: "шумовой гейт",
+};
+
+export const PROCESSORS: ProcessorInfo[] = [
+  {
+    id: "apo",
+    name: "Equalizer APO",
+    emoji: "📈",
+    hint: "Системный эквалайзер. На CABLE Output работает после приложения, на микрофоне — до него.",
+    caps: ["eq"],
+    stages: ["pre", "post"],
+    defaultStage: "post",
+  },
+  {
+    id: "nvidia",
+    name: "NVIDIA Broadcast / RTX Voice",
+    emoji: "🟢",
+    hint: "Нейросетевое шумо- и эхоподавление. Создаёт свой микрофон «Microphone (NVIDIA Broadcast)».",
+    caps: ["noise", "echo"],
+    stages: ["pre"],
+    defaultStage: "pre",
+    deviceRe: /nvidia\s*broadcast|rtx\s*voice/i,
+  },
+  {
+    id: "krisp",
+    name: "Krisp",
+    emoji: "🔇",
+    hint: "Шумоподавление. Создаёт виртуальный микрофон «Krisp Microphone».",
+    caps: ["noise", "echo"],
+    stages: ["pre"],
+    defaultStage: "pre",
+    deviceRe: /krisp/i,
+  },
+  {
+    id: "denoise",
+    name: "Другой шумодав (NoiseTorch, RNNoise…)",
+    emoji: "🧹",
+    hint: "Любая программа, которая убирает шум до приложения.",
+    caps: ["noise"],
+    stages: ["pre"],
+    defaultStage: "pre",
+    deviceRe: /noisetorch|rnnoise|nvafx|clean\s*mic|noise\s*(cancel|suppress)/i,
+  },
+  {
+    id: "voicemeeter",
+    name: "VoiceMeeter",
+    emoji: "🎚️",
+    hint: "Микшер с эквалайзером, гейтом и компрессором. Подходит и до, и после приложения.",
+    caps: ["eq", "gate", "noise"],
+    stages: ["pre", "post"],
+    defaultStage: "pre",
+    deviceRe: /voicemeeter.*\b(out|output|aux)\b/i,
+  },
+  {
+    id: "mixer",
+    name: "Микшер (Wave Link, Sonar, GoXLR)",
+    emoji: "🎛️",
+    hint: "Программные и аппаратные микшеры с обработкой микрофона. Создают свой виртуальный микрофон.",
+    caps: ["eq", "gate"],
+    stages: ["pre", "post"],
+    defaultStage: "pre",
+    deviceRe: /wave\s*link|elgato|sonar|steelseries|goxlr|streamlabs\s*(mic|audio)/i,
+  },
+  {
+    id: "driver",
+    name: "Эффекты драйвера / Windows",
+    emoji: "🔧",
+    hint: "Realtek / Waves MaxxAudio, «Улучшения» и «Улучшение речи» Windows — часто включают своё шумоподавление и АРУ.",
+    caps: ["noise", "agc", "echo"],
+    stages: ["pre"],
+    defaultStage: "pre",
+  },
+  {
+    id: "other",
+    name: "Другая программа",
+    emoji: "🧩",
+    hint: "Любая обработка, о которой приложению стоит знать. Настройки приложения она не меняет.",
+    caps: [],
+    stages: ["pre", "post"],
+    defaultStage: "pre",
+  },
+];
+
+export const PROCESSOR_IDS = PROCESSORS.map((p) => p.id) as ProcessorId[];
+
+export function getProcessor(id: ProcessorId): ProcessorInfo {
+  return PROCESSORS.find((p) => p.id === id) ?? PROCESSORS[PROCESSORS.length - 1];
+}
+
+export function isProcessorId(v: unknown): v is ProcessorId {
+  return typeof v === "string" && (PROCESSOR_IDS as string[]).includes(v);
+}
+
+export interface ExternalEntry {
+  id: ProcessorId;
+  stage: Stage;
+}
+
+export type MergedEntry = ExternalEntry & { auto: boolean };
+
+/** Программа, которая создаёт «обработанный» микрофон, определяется по названию устройства записи. */
+export function detectProcessor(label: string): ProcessorInfo | undefined {
+  const l = String(label ?? "");
+  if (!l) return undefined;
+  return PROCESSORS.find((p) => p.deviceRe?.test(l));
+}
+
+/** Это микрофон, который программа уже обработала (а не «сырой» и не кабель). */
+export function isProcessedSourceLabel(label: string): boolean {
+  return !!detectProcessor(label);
+}
+
+/** Очистка списка из localStorage: неизвестные id, дубли, неверные положения. */
+export function sanitizeExternal(raw: unknown): ExternalEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ExternalEntry[] = [];
+  for (const r of raw.slice(0, 32)) {
+    if (typeof r !== "object" || r === null) continue;
+    const id = (r as { id?: unknown }).id;
+    if (!isProcessorId(id) || out.some((e) => e.id === id)) continue;
+    const info = getProcessor(id);
+    const st = (r as { stage?: unknown }).stage;
+    const stage: Stage = (st === "pre" || st === "post") && info.stages.includes(st) ? st : info.defaultStage;
+    out.push({ id, stage });
+  }
+  return out;
+}
+
+/**
+ * Итоговый список: то, что отметил пользователь, плюс найденное автоматически по названию микрофона
+ * (автоматически найденное всегда стоит «до» приложения).
+ */
+export function mergeExternal(manual: readonly ExternalEntry[], detected?: ProcessorInfo): MergedEntry[] {
+  const list: MergedEntry[] = manual.map((e) => ({ ...e, auto: false }));
+  if (detected) {
+    const i = list.findIndex((e) => e.id === detected.id);
+    const auto: MergedEntry = { id: detected.id, stage: "pre", auto: true };
+    if (i >= 0) list[i] = auto;
+    else list.push(auto);
+  }
+  return list;
+}
+
+/** Что уже делают внешние программы. */
+export function externalCaps(entries: readonly ExternalEntry[], stage?: Stage): Set<Capability> {
+  const set = new Set<Capability>();
+  for (const e of entries) {
+    if (stage && e.stage !== stage) continue;
+    for (const c of getProcessor(e.id).caps) set.add(c);
+  }
+  return set;
+}
+
+export interface NoiseDecision {
+  /** Что реально передаётся браузеру (getUserMedia). */
+  effective: boolean;
+  /** Пользователь включил, но внешняя программа уже делает то же самое — отключено, чтобы не обрабатывать дважды. */
+  suppressedByExternal: boolean;
+  /** Кто именно подавляет шум. */
+  by: string[];
+}
+
+/** Шумоподавление браузера не включается, если шумы уже убирает внешняя программа (двойная обработка портит голос). */
+export function decideNoiseSuppression(userWants: boolean, entries: readonly ExternalEntry[]): NoiseDecision {
+  const by = entries.filter((e) => getProcessor(e.id).caps.includes("noise")).map((e) => getProcessor(e.id).name);
+  const external = by.length > 0;
+  return { effective: userWants && !external, suppressedByExternal: userWants && external, by };
+}
+
+/** Предупреждения о возможной двойной обработке. */
+export function processingWarnings(entries: readonly ExternalEntry[], opts: { micGainDb: number }): string[] {
+  const w: string[] = [];
+  const names = (cap: Capability) => entries.filter((e) => getProcessor(e.id).caps.includes(cap)).map((e) => getProcessor(e.id).name);
+  const noisy = names("noise");
+  if (noisy.length > 1) {
+    w.push(`Шумы подавляют сразу несколько программ (${noisy.join(", ")}) — голос может звучать «в бочке». Оставьте одну.`);
+  }
+  const agc = names("agc");
+  if (agc.length > 0 && opts.micGainDb > 6) {
+    w.push(`Автоусиление уже включено во внешней обработке (${agc.join(", ")}), а усиление микрофона в приложении +${opts.micGainDb.toFixed(0)} дБ — уровень может «качаться» и клиппировать.`);
+  }
+  const eq = names("eq");
+  if (eq.length > 1) {
+    w.push(`Тембр правят сразу несколько программ (${eq.join(", ")}) — следите, чтобы эквалайзеры не усиливали одни и те же частоты.`);
+  }
+  return w;
+}
+
+/** Обработка «до» прямо на устройстве (не отдельный виртуальный микрофон) может быть обойдена raw-захватом Chromium. */
+export function isDeviceLevelPre(e: ExternalEntry): boolean {
+  return e.stage === "pre" && (e.id === "apo" || e.id === "driver");
+}
+
+/** Найти среди устройств записи «возврат» виртуального кабеля — то, что слышат Discord/OBS после обработки. */
+export function findPostCapture<T extends { label: string }>(inputs: readonly T[]): T | undefined {
+  return inputs.find((d) => /cable output|voicemeeter.*out|vb-audio/i.test(d.label));
+}
+
+export interface ProcessingVerdict {
+  state: "silent" | "waiting" | "unchanged" | "applied" | "nosignal";
+  text: string;
+  /** Разница уровней «после» − «выход приложения», дБ (если измерена). */
+  deltaDb?: number;
+}
+
+/**
+ * Оценка по разнице энергий «выход приложения → CABLE Input» и «CABLE Output после обработки».
+ * outDb / postDb — долгосрочные уровни в дБFS (или -Infinity, если тишина).
+ */
+export function processingVerdict(outDb: number, postDb: number): ProcessingVerdict {
+  if (!Number.isFinite(outDb) || outDb < -55) {
+    return { state: "silent", text: "Говорите в микрофон — нужен сигнал для измерения" };
+  }
+  if (!Number.isFinite(postDb) || postDb < -80) {
+    return { state: "nosignal", text: "В кабеле тишина: выберите устройство «после» — пару к виртуальному микрофону (CABLE Input ⇒ CABLE Output)" };
+  }
+  const delta = postDb - outDb;
+  if (Math.abs(delta) < 0.7) {
+    return { state: "unchanged", text: "После кабеля сигнал не изменился: внешняя обработка там не включена или не влияет на уровень", deltaDb: delta };
+  }
+  return {
+    state: "applied",
+    text: `Внешняя обработка применяется: ${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)} дБ относительно выхода приложения`,
+    deltaDb: delta,
+  };
+}
