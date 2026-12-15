@@ -59,6 +59,32 @@ async function copyText(text: string): Promise<boolean> {
 
 const numCls = "w-full rounded-md border border-white/10 bg-zinc-900/80 px-2 py-1 text-right font-mono text-xs text-zinc-100 outline-none focus:border-violet-400 disabled:opacity-30";
 
+/**
+ * Числовое поле с черновиком: пока оно в фокусе, показывается то, что набирает пользователь
+ * (можно стереть всё и ввести заново), а в профиль уходит значение, ограниченное диапазоном.
+ */
+function NumField({ value, min, max, step, disabled, onCommit }: { value: number; min: number; max: number; step: number; disabled?: boolean; onCommit: (v: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      className={numCls}
+      value={draft ?? value}
+      min={min}
+      max={max}
+      step={step}
+      disabled={disabled}
+      onChange={(e) => {
+        const t = e.target.value;
+        setDraft(t);
+        const n = parseFloat(t);
+        if (Number.isFinite(n)) onCommit(Math.min(max, Math.max(min, n)));
+      }}
+      onBlur={() => setDraft(null)}
+    />
+  );
+}
+
 export function EqPanel({ eq, setEq, apoMode, apoDevice, setApoDevice, getSpectrum, sampleRate }: Props) {
   const [selected, setSelected] = useState<number | null>(eq.bands[0]?.id ?? null);
   const [format, setFormat] = useState<"param" | "graphic">("param");
@@ -177,13 +203,13 @@ export function EqPanel({ eq, setEq, apoMode, apoDevice, setApoDevice, getSpectr
                     </Select>
                   </td>
                   <td className="pr-1">
-                    <input type="number" className={numCls} value={b.freq} min={20} max={20000} step={1} onChange={(e) => update(b.id, { freq: Math.min(20000, Math.max(20, +e.target.value || 20)) })} />
+                    <NumField value={b.freq} min={20} max={20000} step={1} onCommit={(v) => update(b.id, { freq: v })} />
                   </td>
                   <td className="pr-1">
-                    <input type="number" className={numCls} value={b.gain} min={-24} max={24} step={0.5} disabled={!hasGain(b.type)} onChange={(e) => update(b.id, { gain: Math.min(24, Math.max(-24, +e.target.value || 0)) })} />
+                    <NumField value={b.gain} min={-24} max={24} step={0.5} disabled={!hasGain(b.type)} onCommit={(v) => update(b.id, { gain: v })} />
                   </td>
                   <td className="pr-1">
-                    <input type="number" className={numCls} value={Math.round(b.q * 100) / 100} min={0.1} max={20} step={0.1} disabled={!hasQ(b.type)} onChange={(e) => update(b.id, { q: Math.min(20, Math.max(0.1, +e.target.value || 1)) })} />
+                    <NumField value={Math.round(b.q * 100) / 100} min={0.1} max={20} step={0.1} disabled={!hasQ(b.type)} onCommit={(v) => update(b.id, { q: v })} />
                   </td>
                   <td className="rounded-r-lg">
                     <button

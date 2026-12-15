@@ -25,6 +25,7 @@ export function Slider({
   digits = 2,
   onChange,
   hint,
+  defaultValue,
 }: {
   label: string;
   value: number;
@@ -34,6 +35,8 @@ export function Slider({
   unit?: string;
   digits?: number;
   hint?: string;
+  /** Значение, к которому слайдер возвращается по двойному клику (иначе 0, а если 0 вне диапазона — минимум). */
+  defaultValue?: number;
   onChange: (v: number) => void;
 }) {
   const pct = ((value - min) / (max - min)) * 100;
@@ -56,7 +59,7 @@ export function Slider({
         value={value}
         style={{ ["--pct" as string]: `${pct}%` }}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        onDoubleClick={() => onChange(min < 0 && max > 0 ? 0 : min)}
+        onDoubleClick={() => onChange(defaultValue ?? (min < 0 && max > 0 ? 0 : min))}
       />
     </label>
   );

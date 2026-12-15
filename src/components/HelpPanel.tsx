@@ -37,7 +37,7 @@ export function HelpPanel({ apoMode }: { apoMode: ApoMode }) {
           <div className="mb-1 text-sm font-semibold text-fuchsia-200">Проверка за минуту</div>
           <ol className="list-decimal space-y-1 pl-5 text-sm text-zinc-400">
             <li>Скачайте «Тестовый профиль (−20 дБ)» в карточке APO и подключите его через <code>Include:</code> (или впишите в <code>config.txt</code> строку <code>Preamp: -20 dB</code>).</li>
-            <li>CABLE Output: при включённом захвате приложение само покажет «APO применяется: −20 дБ». Микрофон: индикатор «Вход» должен упасть на 20 дБ — если не упал, микрофон открыт в raw-режиме.</li>
+            <li>CABLE Output: при включённом захвате приложение само покажет «APO применяется: −20 дБ». Микрофон: индикатор «Микрофон» должен упасть на 20 дБ — если не упал, микрофон открыт в raw-режиме.</li>
             <li>После проверки уберите тестовую строку.</li>
           </ol>
         </div>

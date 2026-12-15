@@ -1,6 +1,7 @@
 import { DEFAULT_PARAMS, VoiceParams } from "./presets";
 import { WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
 import { sanitizeParams } from "./sanitize";
+import { createSerialQueue } from "@/utils/serial";
 import {
   VirtualMicError,
   assertVirtualRoute,
@@ -126,7 +127,10 @@ export class VoiceEngine {
   private params: VoiceParams = { ...DEFAULT_PARAMS };
   private bypass = false;
   private muted = false;
-  private starting = false;
+  /** Усиление микрофона (дБ) хранится в движке, чтобы пережить перезапуск потока (смена микрофона и т. п.). */
+  private inputGainDb = 0;
+  /** start()/stop() выполняются строго по очереди — иначе быстрый перезапуск «теряет» запуск или оставляет поток открытым. */
+  private readonly enqueue = createSerialQueue();
   private tdBuf = new Float32Array(1024);
   private fdBuf = new Uint8Array(1024);
 
@@ -152,18 +156,17 @@ export class VoiceEngine {
     }
   }
 
-  async start(opts: StartOptions) {
-    if (this.running || this.starting) return;
-    this.starting = true;
-    try {
-      await this.startInner(opts);
-    } catch (e) {
-      // при ошибке освобождаем микрофон и AudioContext — иначе индикатор записи горит до закрытия вкладки
-      await this.stop();
-      throw e;
-    } finally {
-      this.starting = false;
-    }
+  start(opts: StartOptions): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.running) return;
+      try {
+        await this.startInner(opts);
+      } catch (e) {
+        // при ошибке освобождаем микрофон и AudioContext — иначе индикатор записи горит до закрытия вкладки
+        await this.stopNow();
+        throw e;
+      }
+    });
   }
 
   /**
@@ -215,6 +218,7 @@ export class VoiceEngine {
       t.addEventListener("ended", () => {
         if (!this.running || this.stream !== stream) return;
         void this.stop().then(() => this.onEnded?.());
+        // (stop() ставится в очередь — не пересекается с перезапуском)
       })
     );
 
@@ -232,6 +236,7 @@ export class VoiceEngine {
 
     this.source = ctx.createMediaStreamSource(stream);
     this.inputGain = ctx.createGain();
+    this.inputGain.gain.value = Math.pow(10, this.inputGainDb / 20);
     this.inAnalyser = ctx.createAnalyser();
     this.inAnalyser.fftSize = 1024;
 
@@ -428,7 +433,12 @@ export class VoiceEngine {
     }
   }
 
-  async stop() {
+  stop(): Promise<void> {
+    return this.enqueue(() => this.stopNow());
+  }
+
+  /** Освобождение ресурсов без очереди (вызывается уже изнутри очереди). */
+  private async stopNow() {
     this.running = false;
     this.apoActive = false;
     this.virtualMicId = "";
@@ -517,7 +527,8 @@ export class VoiceEngine {
   }
 
   setInputGain(db: number) {
-    if (this.running) this.inputGain.gain.setTargetAtTime(Math.pow(10, db / 20), this.ctx!.currentTime, 0.02);
+    this.inputGainDb = Number.isFinite(db) ? Math.max(-12, Math.min(24, db)) : 0;
+    if (this.running && this.ctx) this.inputGain.gain.setTargetAtTime(Math.pow(10, this.inputGainDb / 20), this.ctx.currentTime, 0.02);
   }
 
   setMonitor(on: boolean) {
@@ -540,11 +551,18 @@ export class VoiceEngine {
     this.apoMonGain?.gain.setTargetAtTime(this.monitorOn && post ? 1 : 0, t, 0.02);
   }
 
+  /**
+   * Переключить устройство виртуального микрофона на лету. Бросает ошибку, если не удалось —
+   * раньше сбой глотался, а в интерфейсе оставалось «выбранное» (но не работающее) устройство.
+   */
   async setOutputDevice(id: string) {
     if (!this.running || !id || id === this.virtualMicId) return;
+    if (this.ctx?.setSinkId && !this.fallbackEl) await this.ctx.setSinkId(id);
+    else if (this.fallbackEl?.setSinkId) await this.fallbackEl.setSinkId(id);
+    else throw new Error("браузер не умеет выбирать устройство вывода");
     this.virtualMicId = id;
-    if (this.ctx?.setSinkId && !this.fallbackEl) await this.ctx.setSinkId(id).catch(() => undefined);
-    else if (this.fallbackEl?.setSinkId) await this.fallbackEl.setSinkId(id).catch(() => undefined);
+    const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
+    this.virtualMicLabel = cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "");
   }
 
   async setMonitorDevice(id: string) {

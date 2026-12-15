@@ -37,21 +37,21 @@ export function VoicePanel({ params, setParams, presetId, onPreset }: Props) {
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="Тон" right={<Btn className="!py-1 text-xs" onClick={() => setParams({ ...DEFAULT_PARAMS })}>Сбросить всё</Btn>}>
           <div className="space-y-4">
-            <Slider label="Высота голоса" value={params.pitch} min={-12} max={12} step={0.1} digits={1} unit=" пт" onChange={(v) => set({ pitch: v })} hint="Полутоны. Двойной клик — сброс" />
-            <Slider label="Робот (кольцевая модуляция)" value={params.robot} min={0} max={1} step={0.01} onChange={(v) => set({ robot: v })} />
-            <Slider label="Частота модуляции" value={params.robotFreq} min={10} max={400} step={1} digits={0} unit=" Гц" onChange={(v) => set({ robotFreq: v })} />
-            <Slider label="Искажение" value={params.distortion} min={0} max={1} step={0.01} onChange={(v) => set({ distortion: v })} />
+            <Slider label="Высота голоса" value={params.pitch} min={-12} max={12} step={0.1} digits={1} unit=" пт" defaultValue={DEFAULT_PARAMS.pitch} onChange={(v) => set({ pitch: v })} hint="Полутоны. Двойной клик — сброс" />
+            <Slider label="Робот (кольцевая модуляция)" value={params.robot} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.robot} onChange={(v) => set({ robot: v })} />
+            <Slider label="Частота модуляции" value={params.robotFreq} min={10} max={400} step={1} digits={0} unit=" Гц" defaultValue={DEFAULT_PARAMS.robotFreq} onChange={(v) => set({ robotFreq: v })} />
+            <Slider label="Искажение" value={params.distortion} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.distortion} onChange={(v) => set({ distortion: v })} />
           </div>
         </Card>
 
         <Card title="Пространство">
           <div className="space-y-4">
-            <Slider label="Эхо — микс" value={params.echoMix} min={0} max={1} step={0.01} onChange={(v) => set({ echoMix: v })} />
-            <Slider label="Эхо — задержка" value={params.echoTime} min={0.05} max={1} step={0.01} unit=" с" onChange={(v) => set({ echoTime: v })} />
-            <Slider label="Эхо — повторы" value={params.echoFeedback} min={0} max={0.9} step={0.01} onChange={(v) => set({ echoFeedback: v })} />
-            <Slider label="Реверб — микс" value={params.reverbMix} min={0} max={1} step={0.01} onChange={(v) => set({ reverbMix: v })} />
-            <Slider label="Реверб — размер" value={params.reverbSize} min={0.3} max={4} step={0.1} digits={1} unit=" с" onChange={(v) => set({ reverbSize: v })} />
-            <Slider label="Выходная громкость" value={params.outGain} min={-24} max={12} step={0.5} digits={1} unit=" дБ" onChange={(v) => set({ outGain: v })} />
+            <Slider label="Эхо — микс" value={params.echoMix} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.echoMix} onChange={(v) => set({ echoMix: v })} />
+            <Slider label="Эхо — задержка" value={params.echoTime} min={0.05} max={1} step={0.01} unit=" с" defaultValue={DEFAULT_PARAMS.echoTime} onChange={(v) => set({ echoTime: v })} />
+            <Slider label="Эхо — повторы" value={params.echoFeedback} min={0} max={0.9} step={0.01} defaultValue={DEFAULT_PARAMS.echoFeedback} onChange={(v) => set({ echoFeedback: v })} />
+            <Slider label="Реверб — микс" value={params.reverbMix} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.reverbMix} onChange={(v) => set({ reverbMix: v })} />
+            <Slider label="Реверб — размер" value={params.reverbSize} min={0.3} max={4} step={0.1} digits={1} unit=" с" defaultValue={DEFAULT_PARAMS.reverbSize} onChange={(v) => set({ reverbSize: v })} />
+            <Slider label="Выходная громкость" value={params.outGain} min={-24} max={12} step={0.5} digits={1} unit=" дБ" defaultValue={DEFAULT_PARAMS.outGain} onChange={(v) => set({ outGain: v })} />
           </div>
         </Card>
       </div>

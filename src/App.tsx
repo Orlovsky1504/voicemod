@@ -55,6 +55,7 @@ export default function App() {
   const [apoReturnId, setApoReturnId] = useState(initial.apoReturnId);
   const [monitorPost, setMonitorPost] = useState(initial.monitorPost);
   const [virtualOnly, setVirtualOnly] = useState(initial.virtualOnly);
+  const [, setRouteTick] = useState(0); // принудительная перерисовка после смены устройства на лету
 
   // Equalizer APO считается установленным и работающим вне приложения — встроенного EQ нет
   const apoDeviceEff = apoDevice || defaultApoDevice(apoMode);
@@ -174,7 +175,27 @@ export default function App() {
     if (running) (async () => { await eng.stop(); await start(); })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputId, noiseSuppression, apoReturnOn, apoReturnId, virtualOnly]);
-  useEffect(() => { if (running) eng.setOutputDevice(outputId); }, [outputId, running, eng]);
+  useEffect(() => {
+    if (!running) return;
+    let cancelled = false;
+    eng
+      .setOutputDevice(outputId)
+      // название устройства лежит в движке, а не в состоянии React — перерисовываем схему маршрута
+      .then(() => { if (!cancelled) setRouteTick((n) => n + 1); })
+      .catch(async (e) => {
+        if (cancelled) return;
+        const msg = `Не удалось переключить виртуальный микрофон: ${e?.message || e}`;
+        if (virtualOnlyRef.current) {
+          // в строгом режиме нельзя продолжать «вслепую» — голос ушёл бы не туда
+          await eng.stop();
+          setRunning(false);
+          setError(`${msg}. Запись остановлена.`);
+        } else {
+          setError(msg);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [outputId, running, eng]);
   useEffect(() => { if (running) eng.setMonitorDevice(monitorId); }, [monitorId, running, eng]);
 
   useEffect(() => () => { eng.stop(); }, [eng]);

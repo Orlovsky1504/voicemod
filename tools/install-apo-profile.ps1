@@ -48,8 +48,12 @@ if (-not (Test-Path $mainConfig)) { Write-Error "config.txt not found in $config
 
 if ($Remove) {
   if (Test-Path $target) { Remove-Item $target -Force; Write-Host "Removed $target" }
-  $lines = Get-Content $mainConfig | Where-Object { $_.Trim() -ne $include }
-  Set-Content -Path $mainConfig -Value $lines -Encoding ASCII
+  # Бэкап + запись в той же кодировке, в которой Get-Content читает файл (раньше -Encoding ASCII
+  # превращал кириллицу в именах устройств в config.txt в «?» и не было резервной копии).
+  Copy-Item $mainConfig "$mainConfig.bak" -Force
+  $lines = @(Get-Content $mainConfig | Where-Object { $_.Trim() -ne $include })
+  Set-Content -Path $mainConfig -Value $lines
+  Write-Host "Backup: $mainConfig.bak"
   Write-Host "Include line removed from config.txt"
   exit 0
 }
