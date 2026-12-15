@@ -1,0 +1,165 @@
+import { ReactNode, useEffect, useState } from "react";
+import { Btn, Notice } from "./ui";
+import { VirtualMicPlan, VIRTUAL_CABLE_URL, cleanLabel } from "@/audio/virtualMic";
+import { cn } from "@/utils/cn";
+
+interface Props {
+  scanning: boolean;
+  /** Ошибка проверки устройств (например, запрещён доступ к микрофону). */
+  scanError: string;
+  plan: VirtualMicPlan;
+  running: boolean;
+  busy: boolean;
+  /** Ошибка запуска обработки голоса. */
+  startError: string;
+  onRescan: () => void;
+  onStart: () => void;
+  onStop: () => void;
+  onClose: () => void;
+}
+
+type StepState = "done" | "active" | "todo" | "fail";
+
+function Step({ state, title, children }: { state: StepState; title: string; children?: ReactNode }) {
+  return (
+    <li className="flex gap-3">
+      <span
+        className={cn(
+          "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-bold",
+          state === "done" && "border-emerald-400/40 bg-emerald-500/15 text-emerald-300",
+          state === "active" && "border-accent/50 bg-accent/15 text-indigo-200",
+          state === "todo" && "border-white/10 bg-white/[0.03] text-zinc-600",
+          state === "fail" && "border-red-400/40 bg-red-500/15 text-red-300"
+        )}
+        aria-hidden
+      >
+        {state === "done" ? "✓" : state === "fail" ? "!" : state === "active" ? <span className="h-2 w-2 animate-pulse rounded-full bg-indigo-300" /> : "·"}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className={cn("text-sm font-medium", state === "todo" ? "text-zinc-500" : "text-zinc-100")}>{title}</div>
+        {children && <div className="mt-0.5 text-xs leading-relaxed text-zinc-400">{children}</div>}
+      </div>
+    </li>
+  );
+}
+
+const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+function CopyLink() {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(t);
+  }, [copied]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(VIRTUAL_CABLE_URL);
+      setCopied(true);
+    } catch {
+      /* буфер обмена недоступен — ссылка выделяется вручную */
+    }
+  };
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <code className="select-all break-all text-[12px]">{VIRTUAL_CABLE_URL}</code>
+      <Btn onClick={copy} className="!px-2.5 !py-1 !text-xs">{copied ? "Скопировано ✓" : "Скопировать ссылку"}</Btn>
+      {!isTauri && (
+        <a href={VIRTUAL_CABLE_URL} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-white/[0.09]">
+          Открыть сайт ↗
+        </a>
+      )}
+    </div>
+  );
+}
+
+/** Мастер «Создать виртуальный микрофон»: найти кабель → настроить маршрут → запустить голос. */
+export function VirtualMicWizard(p: Props) {
+  // Esc закрывает окно
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && p.onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [p.onClose]);
+
+  const ready = p.plan.state === "ready" ? p.plan : null;
+  const missing = !p.scanning && !p.scanError && p.plan.state === "missing";
+  const live = ready && p.running;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
+      <div role="dialog" aria-modal="true" aria-labelledby="vm-wizard-title" className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-white/10 bg-ink-800 p-5 shadow-2xl shadow-black/60">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent-2 text-xl shadow-lg shadow-accent/25">🎙️</div>
+            <div>
+              <h2 id="vm-wizard-title" className="text-base font-bold">Виртуальный микрофон</h2>
+              <p className="text-xs text-zinc-500">Ваш голос с эффектами — как отдельный микрофон для Discord, OBS и игр</p>
+            </div>
+          </div>
+          <button onClick={p.onClose} aria-label="Закрыть" className="rounded-lg px-2 py-1 text-zinc-400 hover:bg-white/[0.08] hover:text-white">✕</button>
+        </div>
+
+        <ol className="mt-5 space-y-4">
+          <Step
+            state={p.scanError ? "fail" : p.scanning ? "active" : p.plan.state === "ready" ? "done" : p.plan.state === "missing" ? "fail" : "todo"}
+            title={p.scanning ? "Проверяю аудио-устройства…" : ready ? "Виртуальный кабель найден" : missing ? "Виртуальный кабель не найден" : "Проверка устройств"}
+          >
+            {p.scanError ? p.scanError : ready ? `Воспроизведение: «${cleanLabel(ready.sink.label)}»` : missing ? "В системе нет виртуального аудио-устройства." : p.scanning ? "Браузер может запросить доступ к микрофону — он нужен, чтобы увидеть названия устройств." : undefined}
+          </Step>
+
+          <Step state={ready ? "done" : "todo"} title="Маршрут настроен">
+            {ready ? "Голос уходит только в виртуальный кабель, а не в динамики («Только через виртуальный микрофон»)." : undefined}
+          </Step>
+
+          <Step
+            state={live ? "done" : ready ? (p.startError ? "fail" : "active") : "todo"}
+            title={live ? "Голос обрабатывается и идёт в виртуальный микрофон" : p.busy ? "Запускаю обработку голоса…" : "Запуск обработки голоса"}
+          >
+            {p.startError || (ready && !live && !p.busy ? "Нажмите «Запустить», чтобы начать." : undefined)}
+          </Step>
+        </ol>
+
+        {ready && (
+          <div className="mt-5 rounded-xl border border-cyan-400/25 bg-cyan-500/[0.07] px-4 py-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-cyan-200/70">В Discord / OBS / игре выберите микрофон</div>
+            <div className="mt-1 break-words text-lg font-bold text-cyan-300">{ready.micForApps}</div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+              Всё, что вы говорите в настоящий микрофон, придёт туда уже с выбранным голосом. Пока приложение запущено — эффект работает во всех программах.
+              {!ready.source && " Если устройства записи нет в списке программы, перезапустите её."}
+            </p>
+          </div>
+        )}
+
+        {missing && (
+          <div className="mt-5 space-y-3">
+            <Notice tone="warn">
+              Приложение не может создать звуковое устройство само — Windows разрешает это только драйверу. Один раз поставьте бесплатный драйвер <b>VB-CABLE</b>: он станет вашим виртуальным микрофоном, а Voicemod Studio будет менять через него голос.
+            </Notice>
+            <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-zinc-300">
+              <li>
+                Скачайте VB-CABLE (бесплатно):
+                <CopyLink />
+              </li>
+              <li>Распакуйте архив и запустите <code>VBCABLE_Setup_x64.exe</code> от имени администратора, нажмите «Install Driver».</li>
+              <li>Перезагрузите компьютер и снова откройте Voicemod Studio.</li>
+              <li>Нажмите «Создать виртуальный микрофон» — всё остальное сделаю я.</li>
+            </ol>
+            <p className="text-[11px] text-zinc-500">Если драйвер уже установлен, но не виден — нажмите «Проверить ещё раз»: окно также само заметит новое устройство.</p>
+          </div>
+        )}
+
+        {p.plan.state === "no-labels" && !p.scanning && !p.scanError && (
+          <Notice tone="warn" className="mt-5">Названия устройств недоступны — разрешите доступ к микрофону и нажмите «Проверить ещё раз».</Notice>
+        )}
+
+        <div className="mt-6 flex flex-wrap justify-end gap-2">
+          {(missing || p.scanError || p.plan.state === "no-labels") && <Btn onClick={p.onRescan} disabled={p.scanning}>{p.scanning ? "Проверяю…" : "Проверить ещё раз"}</Btn>}
+          {ready && !p.running && <Btn variant="primary" onClick={p.onStart} disabled={p.busy}>{p.busy ? "Запуск…" : "Запустить"}</Btn>}
+          {ready && p.running && <Btn variant="danger" onClick={p.onStop}>Остановить</Btn>}
+          <Btn variant={live ? "primary" : "ghost"} onClick={p.onClose}>{live ? "Готово" : "Закрыть"}</Btn>
+        </div>
+      </div>
+    </div>
+  );
+}
