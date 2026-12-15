@@ -20,6 +20,8 @@ export interface StartOptions {
   outputId: string;
   monitorId: string;
   noiseSuppression: boolean;
+  /** Устройство записи «после APO» (например CABLE Output). Пусто — не захватывать. */
+  apoReturnId?: string;
 }
 
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
@@ -55,6 +57,10 @@ export class VoiceEngine {
   running = false;
   /** Вызывается, если входное устройство пропало/отключено во время работы. */
   onEnded: (() => void) | null = null;
+  /** Захватывается ли сейчас сигнал после APO (второй вход — CABLE Output). */
+  apoActive = false;
+  /** Причина, по которой захват после APO не включился (для показа в интерфейсе). */
+  apoReturnError = "";
   actualSampleRate = 48000;
   baseLatencyMs = 0;
 
@@ -88,6 +94,12 @@ export class VoiceEngine {
   private monitorEl: SinkAudio | null = null;
   private fallbackDest: MediaStreamAudioDestinationNode | null = null;
   private fallbackEl: SinkAudio | null = null;
+  private apoStream: MediaStream | null = null;
+  private apoSource: MediaStreamAudioSourceNode | null = null;
+  private apoAnalyser: AnalyserNode | null = null;
+  private apoMonGain: GainNode | null = null;
+  private monitorOn = false;
+  private monitorPost = false;
   private lastReverbSize = -1;
   private lastDistortion = -1;
   private params: VoiceParams = { ...DEFAULT_PARAMS };
@@ -269,14 +281,79 @@ export class VoiceEngine {
     await mEl.play().catch(() => undefined);
     this.monitorEl = mEl;
 
+    // Захват результата APO: отдельный вход на CABLE Output (читается в обычном, не raw-режиме)
+    this.apoReturnError = "";
+    if (opts.apoReturnId) await this.openApoReturn(ctx, opts);
+
     this.running = true;
     this.applyParams();
     this.applyBypass();
+    this.applyMonitor();
     if (ctx.state === "suspended") await ctx.resume();
+  }
+
+  /**
+   * Приложение отдаёт звук в CABLE Input; Equalizer APO обрабатывает его на CABLE Output.
+   * Чтобы приложение «видело» обработку APO, CABLE Output открывается как второй вход.
+   * Сбой не критичен для основного сигнала — просто запоминаем причину.
+   */
+  private async openApoReturn(ctx: SinkContext, opts: StartOptions) {
+    const id = opts.apoReturnId!;
+    if (id === opts.inputId || (this.stream?.getAudioTracks()[0]?.getSettings().deviceId === id)) {
+      this.apoReturnError = "Устройство «после APO» совпадает с микрофоном — выберите CABLE Output.";
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: { exact: id },
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+      if (ctx.state === "closed" || this.ctx !== ctx) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      this.apoStream = stream;
+      this.apoSource = ctx.createMediaStreamSource(stream);
+      this.apoAnalyser = ctx.createAnalyser();
+      this.apoAnalyser.fftSize = 2048;
+      this.apoAnalyser.smoothingTimeConstant = 0.8;
+      this.apoMonGain = ctx.createGain();
+      this.apoMonGain.gain.value = 0;
+      this.apoSource.connect(this.apoAnalyser);
+      this.apoSource.connect(this.apoMonGain);
+      this.apoMonGain.connect(this.monitorDest);
+      this.apoActive = true;
+      stream.getAudioTracks().forEach((t) =>
+        t.addEventListener("ended", () => {
+          if (this.apoStream !== stream) return;
+          this.apoActive = false;
+          this.applyMonitor();
+        })
+      );
+    } catch (e) {
+      const name = (e as { name?: string })?.name;
+      this.apoReturnError =
+        name === "NotFoundError" || name === "OverconstrainedError"
+          ? "Устройство «после APO» не найдено."
+          : name === "NotAllowedError"
+          ? "Нет доступа к устройству «после APO»."
+          : `Не удалось открыть устройство «после APO»: ${(e as Error)?.message ?? e}`;
+    }
   }
 
   async stop() {
     this.running = false;
+    this.apoActive = false;
+    const apoStream = this.apoStream;
+    this.apoStream = null;
+    this.apoSource = null;
+    this.apoAnalyser = null;
+    this.apoMonGain = null;
+    apoStream?.getTracks().forEach((t) => t.stop());
     const stream = this.stream;
     const ctx = this.ctx;
     const monitorEl = this.monitorEl;
@@ -358,7 +435,23 @@ export class VoiceEngine {
   }
 
   setMonitor(on: boolean) {
-    if (this.running) this.monitorGain.gain.setTargetAtTime(on ? 1 : 0, this.ctx!.currentTime, 0.02);
+    this.monitorOn = on;
+    if (this.running) this.applyMonitor();
+  }
+
+  /** Что слушать в наушниках: свой выход (до APO) или результат после APO. */
+  setMonitorPost(post: boolean) {
+    this.monitorPost = post;
+    if (this.running) this.applyMonitor();
+  }
+
+  private applyMonitor() {
+    const ctx = this.ctx;
+    if (!ctx || !this.monitorGain) return;
+    const post = this.monitorPost && this.apoActive && !!this.apoMonGain;
+    const t = ctx.currentTime;
+    this.monitorGain.gain.setTargetAtTime(this.monitorOn && !post ? 1 : 0, t, 0.02);
+    this.apoMonGain?.gain.setTargetAtTime(this.monitorOn && post ? 1 : 0, t, 0.02);
   }
 
   async setOutputDevice(id: string) {
@@ -373,14 +466,27 @@ export class VoiceEngine {
 
   /** Уровень входа/выхода 0..1 (RMS) */
   getLevels() {
-    if (!this.running) return { input: 0, output: 0 };
+    if (!this.running) return { input: 0, output: 0, apo: 0 };
     const rms = (a: AnalyserNode) => {
       a.getFloatTimeDomainData(this.tdBuf as Float32Array<ArrayBuffer>);
       let s = 0;
       for (let i = 0; i < this.tdBuf.length; i++) s += this.tdBuf[i] * this.tdBuf[i];
       return Math.sqrt(s / this.tdBuf.length);
     };
-    return { input: rms(this.inAnalyser), output: rms(this.outAnalyser) };
+    return {
+      input: rms(this.inAnalyser),
+      output: rms(this.outAnalyser),
+      apo: this.apoActive && this.apoAnalyser ? rms(this.apoAnalyser) : 0,
+    };
+  }
+
+  /** Спектр сигнала после APO (если захват включён). */
+  getApoSpectrum(): Uint8Array | null {
+    if (!this.running || !this.apoActive || !this.apoAnalyser) return null;
+    const n = this.apoAnalyser.frequencyBinCount;
+    const buf = new Uint8Array(n);
+    this.apoAnalyser.getByteFrequencyData(buf as Uint8Array<ArrayBuffer>);
+    return buf;
   }
 
   getSpectrum(): Uint8Array | null {

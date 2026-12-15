@@ -8,6 +8,7 @@ import { readJson, writeJson } from "@/utils/safe";
 import { VoicePanel } from "@/components/VoicePanel";
 import { EqPanel } from "@/components/EqPanel";
 import { HelpPanel } from "@/components/HelpPanel";
+import { ApoCapture } from "@/components/ApoCapture";
 import { Btn, Card, Meter, Select, Slider, Spectrum, Toggle } from "@/components/ui";
 import { cn } from "@/utils/cn";
 
@@ -48,6 +49,9 @@ export default function App() {
   const [inputGain, setInputGain] = useState(initial.inputGain);
   const [apoDevice, setApoDevice] = useState(initial.apoDevice);
   const [apoMode, setApoMode] = useState<ApoMode>(initial.apoMode);
+  const [apoReturnOn, setApoReturnOn] = useState(initial.apoReturnOn);
+  const [apoReturnId, setApoReturnId] = useState(initial.apoReturnId);
+  const [monitorPost, setMonitorPost] = useState(initial.monitorPost);
 
   // Equalizer APO считается установленным и работающим вне приложения — встроенного EQ нет
   const apoDeviceEff = apoDevice || defaultApoDevice(apoMode);
@@ -70,15 +74,16 @@ export default function App() {
 
   // сохранение настроек
   useEffect(() => {
-    const data: SavedState = { params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode };
+    const data: SavedState = { params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode, apoReturnOn, apoReturnId, monitorPost };
     writeJson(STORE_KEY, data);
-  }, [params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode]);
+  }, [params, presetId, eq, inputId, outputId, monitorId, noiseSuppression, inputGain, apoDevice, apoMode, apoReturnOn, apoReturnId, monitorPost]);
 
   // синхронизация с аудио-движком
   useEffect(() => { eng.setParams(params); }, [params, eng, running]);
   useEffect(() => { eng.setBypass(bypass); }, [bypass, eng, running]);
   useEffect(() => { eng.setMuted(muted); }, [muted, eng, running]);
   useEffect(() => { eng.setMonitor(monitor); }, [monitor, eng, running]);
+  useEffect(() => { eng.setMonitorPost(monitorPost); }, [monitorPost, eng, running]);
   useEffect(() => { eng.setInputGain(inputGain); }, [inputGain, eng, running]);
 
   // микрофон отключили / устройство пропало во время работы
@@ -94,7 +99,7 @@ export default function App() {
     setBusy(true);
     setError("");
     try {
-      await eng.start({ inputId, outputId, monitorId, noiseSuppression });
+      await eng.start({ inputId, outputId, monitorId, noiseSuppression, apoReturnId: apoReturnOn ? apoReturnId : "" });
       setRunning(true);
       await refreshDevices();
     } catch (e: any) {
@@ -110,7 +115,7 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }, [eng, inputId, outputId, monitorId, noiseSuppression, refreshDevices]);
+  }, [eng, inputId, outputId, monitorId, noiseSuppression, apoReturnOn, apoReturnId, refreshDevices]);
 
   const stop = useCallback(async () => {
     await eng.stop();
@@ -123,7 +128,7 @@ export default function App() {
     if (first.current) { first.current = false; return; }
     if (running) (async () => { await eng.stop(); await start(); })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inputId, noiseSuppression]);
+  }, [inputId, noiseSuppression, apoReturnOn, apoReturnId]);
   useEffect(() => { if (running) eng.setOutputDevice(outputId); }, [outputId, running, eng]);
   useEffect(() => { if (running) eng.setMonitorDevice(monitorId); }, [monitorId, running, eng]);
 
@@ -144,8 +149,13 @@ export default function App() {
   const onParams = (p: VoiceParams) => { setParams(p); setPresetId(null); };
 
   const getSpectrum = useCallback(() => eng.getSpectrum(), [eng]);
+  // на графике профиля — реальный сигнал после APO, если включён захват CABLE Output
+  const getEqSpectrum = useCallback(() => eng.getApoSpectrum() ?? eng.getSpectrum(), [eng]);
   const getIn = useCallback(() => eng.getLevels().input, [eng]);
   const getOut = useCallback(() => eng.getLevels().output, [eng]);
+  const getLevels = useCallback(() => eng.getLevels(), [eng]);
+  const apoIsActive = useCallback(() => eng.apoActive, [eng]);
+  const apoGetError = useCallback(() => eng.apoReturnError, [eng]);
 
   const cableOut = devices.outputs.find((d) => /cable input|vb-audio|voicemeeter/i.test(d.label));
   const latency = running ? Math.round(eng.baseLatencyMs + (params.pitch < -5 ? 70 : 50) / 2 + 10) : 0;
@@ -292,8 +302,24 @@ export default function App() {
                 Эквалайзер работает <b className="text-emerald-300">только в Equalizer APO</b>, внутри приложения его нет — двойной обработки быть не может.
                 Профиль для APO готовится на вкладке «Профиль APO».
               </p>
-              <div className="mt-2">
-                <Btn className="w-full" onClick={() => setTab("eq")}>Открыть профиль APO</Btn>
+              <ApoCapture
+                running={running}
+                apoMode={apoMode}
+                apoDevice={apoDeviceEff}
+                inputs={devices.inputs}
+                returnOn={apoReturnOn}
+                setReturnOn={setApoReturnOn}
+                returnId={apoReturnId}
+                setReturnId={setApoReturnId}
+                monitorPost={monitorPost}
+                setMonitorPost={setMonitorPost}
+                getLevels={getLevels}
+                isActive={apoIsActive}
+                getError={apoGetError}
+              />
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <Btn onClick={() => setTab("eq")}>Профиль APO</Btn>
+                <Btn onClick={() => setTab("help")}>APO не работает?</Btn>
               </div>
             </Card>
           </aside>
@@ -324,7 +350,7 @@ export default function App() {
                 apoMode={apoMode}
                 apoDevice={apoDeviceEff}
                 setApoDevice={setApoDevice}
-                getSpectrum={getSpectrum}
+                getSpectrum={getEqSpectrum}
                 sampleRate={eng.actualSampleRate}
               />
             )}

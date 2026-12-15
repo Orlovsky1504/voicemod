@@ -72,6 +72,11 @@ export interface SavedState {
   inputGain: number;
   apoDevice: string;
   apoMode: ApoMode;
+  /** Захватывать результат APO со второго входа (CABLE Output). */
+  apoReturnOn: boolean;
+  apoReturnId: string;
+  /** Слушать в мониторе сигнал после APO, а не свой выход. */
+  monitorPost: boolean;
 }
 
 const str = (v: unknown, max = 512) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -88,6 +93,9 @@ export function defaultSaved(): SavedState {
     inputGain: 0,
     apoDevice: "",
     apoMode: DEFAULT_APO_MODE,
+    apoReturnOn: false,
+    apoReturnId: "",
+    monitorPost: false,
   };
 }
 
@@ -106,5 +114,8 @@ export function sanitizeSaved(raw: unknown): SavedState {
     inputGain: clampNum(raw.inputGain, -12, 24, 0),
     apoDevice: cleanApoValue(raw.apoDevice),
     apoMode: isApoMode(raw.apoMode) ? raw.apoMode : DEFAULT_APO_MODE, // в т.ч. старое значение "off"
+    apoReturnOn: raw.apoReturnOn === true,
+    apoReturnId: str(raw.apoReturnId),
+    monitorPost: raw.monitorPost === true,
   };
 }

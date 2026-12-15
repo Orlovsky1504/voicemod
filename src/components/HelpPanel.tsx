@@ -23,6 +23,36 @@ export function HelpPanel({ apoMode }: { apoMode: ApoMode }) {
         </ul>
       </Card>
 
+      <Card title="APO не применяется? Почему приложение «не захватывает» обработку">
+        <p className="text-sm text-zinc-300">
+          Equalizer APO встраивается в Windows как <b>стрим-эффект</b> (SFX/EFX) устройства. Любое приложение, открывшее устройство в <b>raw-режиме</b> (<code>AUDCLNT_STREAMOPTIONS_RAW</code>), эти эффекты обходит.
+          Именно так Chromium (Chrome, Edge, WebView2 — на нём работает это приложение) открывает микрофон, если драйвер поддерживает raw. Поэтому:
+        </p>
+        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-zinc-400">
+          <li><b className="text-amber-200">APO на физическом микрофоне</b> приложение не «слышит» — Chromium читает микрофон в обход APO (у виртуальных кабелей raw обычно не поддерживается, поэтому на CABLE Output APO работает).</li>
+          <li><b className="text-amber-200">APO на CABLE Output</b> обрабатывает звук уже <i>после</i> приложения — внутри приложения результата не видно. Включите в карточке «Equalizer APO» → <b>«Захват результата APO»</b>: CABLE Output откроется вторым входом, появятся индикатор «После APO», спектр на графике и проверка «применяется / не применяется».</li>
+          <li>Нет эффекта вообще — APO стоит не на том устройстве: микрофон ищите в <b>Capture devices</b>, а не в Playback; у каждого устройства (и у CABLE Output) отдельная галочка.</li>
+        </ul>
+        <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
+          <div className="mb-1 text-sm font-semibold text-fuchsia-200">Проверка за минуту</div>
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-zinc-400">
+            <li>Скачайте «Тестовый профиль (−20 дБ)» в карточке APO и подключите его через <code>Include:</code> (или впишите в <code>config.txt</code> строку <code>Preamp: -20 dB</code>).</li>
+            <li>CABLE Output: при включённом захвате приложение само покажет «APO применяется: −20 дБ». Микрофон: индикатор «Вход» должен упасть на 20 дБ — если не упал, микрофон открыт в raw-режиме.</li>
+            <li>После проверки уберите тестовую строку.</li>
+          </ol>
+        </div>
+        <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
+          <div className="mb-1 text-sm font-semibold text-violet-200">Как заставить работать APO на микрофоне</div>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-zinc-400">
+            <li><b>Через кабель (надёжно):</b> Win+R → <code>mmsys.cpl</code> → Запись → микрофон → Свойства → Прослушать → «Прослушивать с данного устройства» → выберите <code>CABLE-A Input</code> (второй VB-Cable) или Hi-Fi Cable. Включите APO на микрофоне в Capture devices, а в приложении выберите входом <code>CABLE-A Output</code>. Системное «прослушивание» читает микрофон без raw — APO применяется.</li>
+            <li><b>Проще:</b> ставьте APO на <b>CABLE Output</b> (режим «после») — это работает без обходов.</li>
+            <li>В Equalizer APO → Device Selector → Troubleshooting options попробуйте другой режим установки: <code>SFX/EFX</code> → <code>SFX/MFX</code> → <code>LFX/GFX</code> (после смены — перезапуск службы Windows Audio).</li>
+            <li>Отключите «Монопольный режим» у микрофона (Свойства → Дополнительно) и убедитесь, что «Отключить все звуковые эффекты» не отмечено.</li>
+            <li>Только для старых браузеров/WebView2: запуск с <code>--disable-features=WASAPIRawAudioCapture</code> (в новых версиях Chromium этого флага уже нет). В .exe версии аргумент уже добавлен.</li>
+          </ul>
+        </div>
+      </Card>
+
       <Card title="Как использовать голос в Discord / OBS / играх">
         <ol className="space-y-3">
           <Step n={1}>Установите виртуальный аудиокабель, например <b>VB-CABLE</b> (vb-audio.com/Cable). Он создаст пару устройств: <code>CABLE Input</code> (воспроизведение) и <code>CABLE Output</code> (запись).</Step>

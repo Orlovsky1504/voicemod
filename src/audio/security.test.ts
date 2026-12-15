@@ -110,3 +110,41 @@ describe("Валидация localStorage", () => {
     expect(sanitizeSaved(undefined).presetId).toBe("original");
   });
 });
+
+describe("APO: диагностика и тестовый профиль", () => {
+  it("тестовый профиль не пропускает инъекцию через Device:", async () => {
+    const { buildApoTestProfile } = await import("./apo");
+    const out = buildApoTestProfile("CABLE Output\nInclude: evil.txt");
+    expect(out.split("\n").some((l) => /^Include:/i.test(l))).toBe(false);
+    expect(out).toContain("Preamp: -20 dB");
+  });
+
+  it("тестовый профиль ограничивает преамп", async () => {
+    const { buildApoTestProfile } = await import("./apo");
+    expect(buildApoTestProfile("", -999)).toContain("Preamp: -40 dB");
+    expect(buildApoTestProfile("", NaN)).toContain("Preamp: -20 dB");
+    expect(buildApoTestProfile("")).not.toContain("Device:");
+  });
+
+  it("apoVerdict различает «применяется», «обход», «нет сигнала», «тишина»", async () => {
+    const { apoVerdict } = await import("./apo");
+    expect(apoVerdict(-30, -50).state).toBe("applied");
+    expect(apoVerdict(-30, -30.2).state).toBe("bypassed");
+    expect(apoVerdict(-30, -Infinity).state).toBe("nosignal");
+    expect(apoVerdict(-Infinity, -Infinity).state).toBe("silent");
+  });
+
+  it("findApoReturn находит CABLE Output", async () => {
+    const { findApoReturn } = await import("./apo");
+    const list = [{ label: "Микрофон (USB)" }, { label: "CABLE Output (VB-Audio Virtual Cable)" }];
+    expect(findApoReturn(list)?.label).toMatch(/CABLE Output/);
+    expect(findApoReturn([{ label: "Mic" }])).toBeUndefined();
+  });
+
+  it("сохранённые настройки захвата APO валидируются", () => {
+    const s = sanitizeSaved({ apoReturnOn: "yes", apoReturnId: 42, monitorPost: 1 });
+    expect(s.apoReturnOn).toBe(false);
+    expect(s.apoReturnId).toBe("");
+    expect(s.monitorPost).toBe(false);
+  });
+});
