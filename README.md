@@ -33,6 +33,8 @@
 > `.exe` не подписан сертификатом, поэтому SmartScreen может показать «Неизвестный издатель» — нажмите «Подробнее» → «Выполнить в любом случае».
 > Целостность файлов можно проверить по `SHA256SUMS.txt` из релиза.
 
+> Десктопная версия написана на **Rust (Tauri 2)** и использует системный WebView2 (есть в Windows 11 и обновлённой Windows 10; установщик при необходимости скачает его сам). Поэтому `.exe` весит единицы мегабайт вместо ~100 МБ у Electron.
+
 ### Вариант 2 — в браузере
 
 1. Скачайте `Voicemod-Studio.html` из [Releases](../../releases/latest) и откройте в **Chrome / Edge**.
@@ -89,8 +91,8 @@ npm run dev      # http://localhost:5173
 npm run build    # dist/index.html — один самодостаточный файл
 npm run typecheck
 npm test         # юнит-тесты (валидация, импорт/экспорт APO)
-npm run electron # запуск десктопной версии (Electron) локально
-npm run dist:win # сборка .exe в release-exe/ (лучше запускать на Windows)
+npm run desktop  # запуск десктопной версии (Rust/Tauri) локально; нужен Rust: https://rustup.rs
+npm run dist:win # сборка .exe (Tauri) в src-tauri/target/release/ — запускать на Windows
 ```
 
 Структура:
@@ -102,8 +104,8 @@ src/audio/eq.ts        биквады RBJ (для графика), экспор�
 src/audio/presets.ts   пресеты голоса
 src/audio/sanitize.ts  валидация данных из localStorage
 src/components/*       интерфейс
-electron/main.cjs      оболочка Electron (изоляция, CSP, схема app://, права только на микрофон)
-electron-builder.yml   конфигурация сборки .exe (NSIS + portable)
+src-tauri/src/main.rs  оболочка на Rust (Tauri 2): один экземпляр, блок внешней навигации, строгий CSP
+src-tauri/tauri.conf.json  конфигурация окна, CSP и установщика (NSIS)
 tools/                 скрипт установки профиля в Equalizer APO
 ```
 
@@ -113,7 +115,7 @@ tools/                 скрипт установки профиля в Equaliz
 
 ## Безопасность
 
-Всё обрабатывается локально, сетевых запросов нет. Приложение работает под строгим CSP; в Electron-версии включены `contextIsolation` и `sandbox`, разрешён только доступ к микрофону. Импортируемые конфиги APO и сохранённые настройки валидируются. Подробности аудита — в [CHANGELOG.md](CHANGELOG.md).
+Всё обрабатывается локально, сетевых запросов нет. Приложение работает под строгим CSP; десктопная версия — оболочка на Rust (Tauri 2) без IPC-команд и плагинов с доступом к файлам/сети, внешняя навигация заблокирована, запускается один экземпляр. Импортируемые конфиги APO и сохранённые настройки валидируются. Подробности аудита — в [CHANGELOG.md](CHANGELOG.md).
 
 ## Ограничения
 

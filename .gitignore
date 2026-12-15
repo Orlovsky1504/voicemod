@@ -7,4 +7,5 @@ release
 .env.*
 .vscode
 .idea
-release-exe
+src-tauri/target
+src-tauri/gen

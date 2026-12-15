@@ -45,7 +45,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows .exe (installer + portable)
+    name: Windows .exe (Rust / Tauri — installer + portable)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,18 +53,25 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
       - run: npm ci
-      - run: npm run build
-      - name: Build .exe
-        run: npx electron-builder --win --x64 --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Build .exe (Tauri)
+        run: npx tauri build --ci
+      - name: Collect artifacts
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          mkdir -p out
+          cp src-tauri/target/release/voicemod-studio.exe "out/Voicemod-Studio-${VERSION}-portable.exe"
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "out/Voicemod-Studio-Setup-${VERSION}.exe"
+          ls -l out
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: |
-            release-exe/Voicemod-Studio-Setup-*.exe
-            release-exe/Voicemod-Studio-*-portable.exe
+          path: out/*.exe
           if-no-files-found: error
 
   release:
