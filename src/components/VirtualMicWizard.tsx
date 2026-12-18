@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { Btn, Notice } from "./ui";
 import { VirtualMicPlan, VIRTUAL_CABLE_URL, cleanLabel } from "@/audio/virtualMic";
 import { cn } from "@/utils/cn";
@@ -74,21 +74,64 @@ function CopyLink() {
 }
 
 /** Мастер «Создать виртуальный микрофон»: найти кабель → настроить маршрут → запустить голос. */
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function VirtualMicWizard(p: Props) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(p.onClose);
+  onCloseRef.current = p.onClose;
+
+  // Фокус: при открытии уходит в диалог, Tab не выходит за его пределы, при закрытии возвращается на кнопку, открывшую окно
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    return () => {
+      if (prev && prev.isConnected) prev.focus();
+    };
+  }, []);
+
   // Esc закрывает окно
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && p.onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCloseRef.current();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [p.onClose]);
+  }, []);
+
+  const trapTab = (e: React.KeyboardEvent) => {
+    if (e.key !== "Tab") return;
+    const root = dialogRef.current;
+    if (!root) return;
+    const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (items.length === 0) {
+      e.preventDefault();
+      root.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (!active || !root.contains(active)) {
+      // фокус потерян (например, нажатая кнопка стала недоступной) — возвращаем его в диалог
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+      return;
+    }
+    if (e.shiftKey && (active === first || active === root)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   const ready = p.plan.state === "ready" ? p.plan : null;
   const missing = !p.scanning && !p.scanError && p.plan.state === "missing";
   const live = ready && p.running;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
-      <div role="dialog" aria-modal="true" aria-labelledby="vm-wizard-title" className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-white/10 bg-ink-800 p-5 shadow-2xl shadow-black/60">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()} onKeyDown={trapTab}>
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="vm-wizard-title" className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-white/10 bg-ink-800 p-5 shadow-2xl shadow-black/60 outline-none">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent-2 text-xl shadow-lg shadow-accent/25">🎙️</div>

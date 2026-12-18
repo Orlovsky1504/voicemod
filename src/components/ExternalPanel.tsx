@@ -116,7 +116,7 @@ function PostCheck(p: Props) {
           <Toggle checked={p.monitorPost} onChange={p.setMonitorPost} label="Слушать после обработки" hint="В наушниках — результат внешней обработки, а не выход приложения" />
           {p.running && active && (
             <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/20 p-3">
-              <Meter label="После кабеля" getValue={() => getRef.current().post} />
+              <Meter label="После кабеля" getValue={() => getRef.current().post} active={p.running} />
               <Notice tone={VERDICT_TONE[verdict.state]}>{verdict.text}</Notice>
             </div>
           )}

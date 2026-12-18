@@ -1,3 +1,5 @@
+import { isAliasLike } from "./deviceAlias";
+
 /**
  * Сторонняя обработка микрофона.
  *
@@ -240,9 +242,29 @@ export function isDeviceLevelPre(e: ExternalEntry): boolean {
   return e.stage === "pre" && (e.id === "apo" || e.id === "driver");
 }
 
-/** Найти среди устройств записи «возврат» виртуального кабеля — то, что слышат Discord/OBS после обработки. */
-export function findPostCapture<T extends { label: string }>(inputs: readonly T[]): T | undefined {
-  return inputs.find((d) => /cable output|voicemeeter.*out|vb-audio/i.test(d.label));
+/**
+ * Найти среди устройств записи «возврат» виртуального кабеля — то, что слышат Discord/OBS после обработки.
+ * Алиасы «Default - …» никогда не выбираются: они могут указывать на сам микрофон. Предпочитается «CABLE Output».
+ */
+export function findPostCapture<T extends { label: string; deviceId?: string }>(inputs: readonly T[]): T | undefined {
+  const score = (d: T) => {
+    const l = d.label ?? "";
+    let s = 0;
+    if (/cable output/i.test(l)) s += 10;
+    else if (/voicemeeter.*\bout/i.test(l)) s += 6;
+    else if (/vb-audio/i.test(l)) s += 2;
+    else return -1;
+    if (/cable-[a-z]/i.test(l)) s -= 1; // «CABLE-A/B» — дополнительные кабели, основной стоит первым
+    return s;
+  };
+  let best: T | undefined;
+  let bestScore = -1;
+  for (const d of inputs) {
+    if (isAliasLike(d)) continue;
+    const sc = score(d);
+    if (sc > bestScore) { best = d; bestScore = sc; }
+  }
+  return best;
 }
 
 export interface ProcessingVerdict {

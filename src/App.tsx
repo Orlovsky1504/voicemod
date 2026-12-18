@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { VoiceEngine, listDevices, ensureDeviceLabels, DeviceLists } from "@/audio/engine";
 import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "@/audio/presets";
 import {
@@ -67,6 +67,8 @@ export default function App() {
   const [wizard, setWizard] = useState({ open: false, scanning: false, error: "" });
   const [autoStart, setAutoStart] = useState(false);
   const wizardApplied = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const [, setRouteTick] = useState(0); // принудительная перерисовка после смены устройства на лету
 
   const supported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== "undefined";
@@ -77,6 +79,22 @@ export default function App() {
     } catch {
       /* ignore */
     }
+  }, []);
+
+  // Высота шапки меняется (кнопки и вкладки переносятся на вторую строку) — боковая панель «Студия» липнет прямо под ней
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    const root = rootRef.current;
+    if (!header || !root) return;
+    const apply = () => root.style.setProperty("--header-h", `${Math.ceil(header.getBoundingClientRect().height)}px`);
+    apply();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", apply);
+      return () => window.removeEventListener("resize", apply);
+    }
+    const ro = new ResizeObserver(apply);
+    ro.observe(header);
+    return () => ro.disconnect();
   }, []);
 
   const virtualOnlyRef = useRef(virtualOnly);
@@ -191,7 +209,16 @@ export default function App() {
     }
   }, [eng, inputIdEff, outputId, virtualOnly, monitorId, nsEff, postOn, postId, refreshDevices]);
 
+  // Перезапуск потока (смена микрофона, шумодава…) выполняется «последним выигрывает»: у каждого перезапуска свой номер,
+  // и устаревший не стартует со старыми настройками (раньше при быстрой смене оставался прежний микрофон).
+  const restartSeq = useRef(0);
+  const startRef = useRef(start);
+  startRef.current = start;
+  const runningRef = useRef(running);
+  runningRef.current = running;
+
   const stop = useCallback(async () => {
+    restartSeq.current++; // отменяет ещё не начатый перезапуск — иначе он запустил бы голос после «Остановить»
     await eng.stop();
     setRunning(false);
   }, [eng]);
@@ -240,9 +267,14 @@ export default function App() {
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    if (running) (async () => { await eng.stop(); await start(); })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inputId, nsEff, postOn, postId, virtualOnly]);
+    if (!runningRef.current) return;
+    const seq = ++restartSeq.current;
+    (async () => {
+      await eng.stop();
+      if (seq !== restartSeq.current) return; // пока останавливались, настройки сменились снова (или нажали «Остановить»)
+      await startRef.current(); // всегда свежая версия start() — с актуальными настройками
+    })();
+  }, [inputId, nsEff, postOn, postId, virtualOnly, eng]);
   useEffect(() => {
     if (!running) return;
     let cancelled = false;
@@ -289,7 +321,9 @@ export default function App() {
   const isPostActive = useCallback(() => eng.postActive, [eng]);
   const getPostError = useCallback(() => eng.postError, [eng]);
 
-  const latency = running ? Math.round(eng.baseLatencyMs + (params.pitch < -5 ? 70 : 50) / 2 + 10) : 0;
+  // питч-шифтер вносит задержку только при ненулевом сдвиге тона (и если эффекты не обойдены)
+  const pitchActive = !bypass && Math.abs(params.pitch) >= 0.01;
+  const latency = running ? Math.round(eng.baseLatencyMs + (pitchActive ? (params.pitch < -5 ? 70 : 50) / 2 : 0) + 10) : 0;
 
   const sinkSelected = devices.outputs.find((d) => d.deviceId === outputId);
   const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel((sinkSelected ?? findVirtualSink(devices.outputs))?.label ?? "");
@@ -298,14 +332,14 @@ export default function App() {
   const virtualMicActive = running && virtualOnly && !!eng.virtualMicLabel;
 
   return (
-    <div className="min-h-screen bg-ink-950 text-zinc-100">
+    <div ref={rootRef} className="min-h-screen bg-ink-950 text-zinc-100">
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
         <div className="absolute -left-32 -top-40 h-[420px] w-[520px] rounded-full bg-accent/[0.12] blur-[130px]" />
         <div className="absolute -right-32 top-1/2 h-[380px] w-[420px] rounded-full bg-accent-2/[0.07] blur-[130px]" />
       </div>
 
       {/* Шапка */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur-xl">
+      <header ref={headerRef} className="sticky top-0 z-30 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur-xl">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent-2 text-xl shadow-lg shadow-accent/25">🎛️</div>
@@ -454,7 +488,7 @@ export default function App() {
             {tab === "help" && <HelpPanel />}
           </main>
 
-          <aside className="lg:sticky lg:top-[84px] lg:self-start">
+          <aside className="lg:sticky lg:top-[calc(var(--header-h,68px)+16px)] lg:self-start">
             <LivePanel
               running={running}
               bypass={bypass}

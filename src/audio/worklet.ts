@@ -18,6 +18,8 @@ class PitchShifter extends AudioWorkletProcessor {
     this.buf = new Float32Array(this.size);
     this.w = 0;
     this.phase = 0;
+    // доля «прямого» сигнала: 1 — звук идёт напрямую без задержки (нулевой сдвиг тона), 0 — через питч-шифтер
+    this.dry = 1;
   }
   read(pos) {
     const i0 = Math.floor(pos);
@@ -35,8 +37,19 @@ class PitchShifter extends AudioWorkletProcessor {
     const win = Math.min(this.size / 2 - 4, Math.max(256, Math.round(sampleRate * parameters.window[0])));
     const step = (1 - ratio) / win;
     const TWO_PI = Math.PI * 2;
+    // при нулевом сдвиге тон не меняется — шифтер не нужен, а его линия задержки добавляла бы ~25 мс на ровном месте
+    const target = Math.abs(ratio - 1) < 0.001 ? 1 : 0;
+    const dStep = 1 / Math.max(1, sampleRate * 0.02); // плавный переход 20 мс, без щелчков
     for (let i = 0; i < o.length; i++) {
-      this.buf[this.w] = inp ? inp[i] : 0;
+      const x = inp ? inp[i] : 0;
+      this.buf[this.w] = x;
+      if (this.dry < target) this.dry = Math.min(target, this.dry + dStep);
+      else if (this.dry > target) this.dry = Math.max(target, this.dry - dStep);
+      if (this.dry >= 1) {
+        o[i] = x;
+        this.w = (this.w + 1) & this.mask;
+        continue;
+      }
       let p1 = this.phase;
       let p2 = p1 + 0.5;
       if (p2 >= 1) p2 -= 1;
@@ -44,7 +57,8 @@ class PitchShifter extends AudioWorkletProcessor {
       const g2 = 0.5 - 0.5 * Math.cos(TWO_PI * p2);
       const s1 = this.read(this.w - (p1 * win + 2));
       const s2 = this.read(this.w - (p2 * win + 2));
-      o[i] = s1 * g1 + s2 * g2;
+      const wet = s1 * g1 + s2 * g2;
+      o[i] = this.dry > 0 ? x * this.dry + wet * (1 - this.dry) : wet;
       this.w = (this.w + 1) & this.mask;
       this.phase += step;
       if (this.phase >= 1) this.phase -= 1;

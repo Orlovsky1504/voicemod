@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Badge, Card, Field, Notice, Select, Slider, Toggle } from "./ui";
 import { NoiseDecision, ProcessorInfo, detectProcessor, getProcessor } from "@/audio/external";
-import { cleanLabel, findVirtualSink, isAliasDevice, isVirtualLabel, pairedMicName } from "@/audio/virtualMic";
+import { cleanLabel, findVirtualSink, isAliasDevice, isVirtualLabel, monitorHitsVirtualMic, pairedMicName } from "@/audio/virtualMic";
 
 interface MicProcessing {
   noiseSuppression?: boolean;
@@ -55,6 +55,9 @@ export function RoutePanel(p: Props) {
   const normal = useMemo(() => p.mics.filter((d) => !detectProcessor(d.label)), [p.mics]);
   const processed = useMemo(() => p.mics.filter((d) => !!detectProcessor(d.label)), [p.mics]);
   const suggestion = p.detected ? undefined : processed.find((d) => d.deviceId !== p.inputId && !isAliasDevice(d));
+
+  // прослушивание попадает в тот же кабель, что и голос (в том числе через «Default - …») — это петля
+  const monitorLoop = p.virtualOnly || !!p.outputId ? monitorHitsVirtualMic(p.monitorId, p.outputId, p.outputs) : false;
 
   const sinks = useMemo(() => p.outputs.filter((d) => !isAliasDevice(d)), [p.outputs]);
   const virtual = useMemo(() => sinks.filter((d) => isVirtualLabel(d.label)), [sinks]);
@@ -217,9 +220,18 @@ export function RoutePanel(p: Props) {
               <Select value={p.outputs.length === 0 || p.outputs.some((d) => d.deviceId === p.monitorId) ? p.monitorId : ""} onChange={p.setMonitorId}>
                 <option value="">Монитор: по умолчанию</option>
                 {p.outputs.map((d, i) => (
-                  <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Выход ${i + 1}`}</option>
+                  // сам виртуальный кабель выбрать нельзя: ваш голос в «наушниках» превратился бы в петлю, которую слышит Discord
+                  <option key={d.deviceId + i} value={d.deviceId} disabled={monitorHitsVirtualMic(d.deviceId, p.outputId, p.outputs)}>
+                    {cleanLabel(d.label) || `Выход ${i + 1}`}
+                    {monitorHitsVirtualMic(d.deviceId, p.outputId, p.outputs) ? " — виртуальный микрофон" : ""}
+                  </option>
                 ))}
               </Select>
+              {monitorLoop && !p.monitorWarn && (
+                <p className="mt-1.5 text-[11px] text-amber-300">
+                  Это устройство играет в виртуальный микрофон — вас услышат в Discord. Выберите наушники в списке выше, иначе мониторинг будет отключён.
+                </p>
+              )}
               {p.monitorWarn && <p className="mt-1.5 text-[11px] text-amber-300">{p.monitorWarn}</p>}
             </div>
           )}

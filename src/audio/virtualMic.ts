@@ -12,15 +12,14 @@
 // чтобы их можно было покрыть тестами.
 
 import { isProcessedSourceLabel } from "./external";
+import { ALIAS_PREFIX_RE, isAliasLike } from "./deviceAlias";
 
 export interface DeviceLike {
   deviceId: string;
   label: string;
 }
 
-const VIRTUAL_RE = /cable|vb-audio|voicemeeter|vac\b|virtual audio|virtual cable|virtual mic|blackhole|loopback|soundflower/i;
-/** Системные псевдо-устройства Chromium: «Default - …», «Communications - …». */
-const ALIAS_PREFIX_RE = /^\s*(default|communications|по умолчанию|связь|стандартное устройство)\s*[-–—:]\s*/i;
+const VIRTUAL_RE = /cable|vb-audio|voicemeeter|\bvac\b|virtual audio|virtual cable|virtual mic|blackhole|loopback|soundflower/i;
 
 /** Название без префикса «Default - » и без хвоста «(046d:0825)». */
 export function cleanLabel(label: string): string {
@@ -31,7 +30,7 @@ export function cleanLabel(label: string): string {
 }
 
 export function isAliasDevice(d: DeviceLike): boolean {
-  return d.deviceId === "default" || d.deviceId === "communications" || ALIAS_PREFIX_RE.test(d.label ?? "");
+  return isAliasLike(d);
 }
 
 /** Похоже ли устройство на виртуальный кабель (по названию). */
@@ -111,6 +110,31 @@ export function findVirtualSink<T extends DeviceLike>(outputs: readonly T[]): T 
     return s;
   };
   return [...cands].sort((a, b) => score(b) - score(a))[0];
+}
+
+/**
+ * Прослушивание направлено в тот же виртуальный кабель, в который уходит голос? Тогда ваш голос в «наушниках»
+ * превращается в петлю: его слышит Discord. Учитывается и «Default - …», если системный выход по умолчанию — сам кабель.
+ * `monitorId` пустой — «устройство по умолчанию».
+ */
+export function monitorHitsVirtualMic(
+  monitorId: string,
+  virtualMicId: string,
+  outputs: readonly (DeviceLike & { groupId?: string })[]
+): boolean {
+  if (!virtualMicId) return false;
+  const virt = outputs.find((d) => d.deviceId === virtualMicId);
+  const target = monitorId ? outputs.find((d) => d.deviceId === monitorId) : outputs.find((d) => d.deviceId === "default");
+  if (monitorId && monitorId === virtualMicId) return true;
+  if (!virt || !target) return false;
+  if (target.deviceId === virt.deviceId) return true;
+  // алиасы указывают на реальное устройство: сравниваем его группу и название
+  if (isAliasDevice(target) && !isAliasDevice(virt)) {
+    if (target.groupId && virt.groupId && target.groupId === virt.groupId) return true;
+    const a = cleanLabel(target.label).toLowerCase();
+    return !!a && a === cleanLabel(virt.label).toLowerCase();
+  }
+  return false;
 }
 
 /** Физические микрофоны: без виртуальных кабелей и без «Стерео микшера» (записи динамиков). */

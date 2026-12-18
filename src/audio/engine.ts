@@ -11,6 +11,7 @@ import {
   isSpeakerCaptureLabel,
   isUnsuitableMicLabel,
   isVirtualLabel,
+  monitorHitsVirtualMic,
   wouldLoop,
 } from "./virtualMic";
 
@@ -58,6 +59,9 @@ export interface StartOptions {
 
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
+
+/** Единый размер окна всех анализаторов (вход, выход, «после кабеля»). */
+const ANALYSER_FFT = 2048;
 
 function makeDistortionCurve(amount: number) {
   const n = 2048;
@@ -156,8 +160,12 @@ export class VoiceEngine {
   private inputGainDb = 0;
   /** start()/stop() выполняются строго по очереди — иначе быстрый перезапуск «теряет» запуск или оставляет поток открытым. */
   private readonly enqueue = createSerialQueue();
-  private tdBuf = new Float32Array(1024);
-  private fdBuf = new Uint8Array(1024);
+  /** Размер буфера подгоняется под fftSize анализатора (раньше был 1024 при анализаторе 2048 — читалась только старая половина окна). */
+  private tdBuf = new Float32Array(ANALYSER_FFT);
+  private fdBuf = new Uint8Array(ANALYSER_FFT / 2);
+  private postFdBuf = new Uint8Array(ANALYSER_FFT / 2);
+  /** Устройство прослушивания, выбранное пользователем ("" — по умолчанию). */
+  private monitorDeviceId = "";
 
   private async openMic(opts: StartOptions, idOverride?: string): Promise<MediaStream> {
     const inputId = idOverride ?? opts.inputId;
@@ -276,7 +284,7 @@ export class VoiceEngine {
     this.inputGain = ctx.createGain();
     this.inputGain.gain.value = Math.pow(10, this.inputGainDb / 20);
     this.inAnalyser = ctx.createAnalyser();
-    this.inAnalyser.fftSize = 1024;
+    this.inAnalyser.fftSize = ANALYSER_FFT;
 
     this.pitch = new AudioWorkletNode(ctx, WORKLET_NAME, {
       numberOfInputs: 1,
@@ -324,7 +332,7 @@ export class VoiceEngine {
     this.limiter.attack.value = 0.003;
     this.limiter.release.value = 0.1;
     this.outAnalyser = ctx.createAnalyser();
-    this.outAnalyser.fftSize = 2048;
+    this.outAnalyser.fftSize = ANALYSER_FFT;
     this.outAnalyser.smoothingTimeConstant = 0.8;
 
     // Граф
@@ -406,7 +414,8 @@ export class VoiceEngine {
     this.monitorEl = mEl;
     this.monitorBlocked = false;
     this.monitorError = "";
-    if (opts.monitorId) await this.routeMonitor(mEl, opts.monitorId);
+    this.monitorDeviceId = opts.monitorId;
+    await this.routeMonitor(mEl, opts.monitorId);
     await mEl.play().catch(() => undefined);
 
     // Захват результата внешней обработки: отдельный вход на CABLE Output (читается в обычном, не raw-режиме)
@@ -455,7 +464,7 @@ export class VoiceEngine {
       this.postStream = stream;
       this.postSource = ctx.createMediaStreamSource(stream);
       this.postAnalyser = ctx.createAnalyser();
-      this.postAnalyser.fftSize = 2048;
+      this.postAnalyser.fftSize = ANALYSER_FFT;
       this.postAnalyser.smoothingTimeConstant = 0.8;
       this.postMonGain = ctx.createGain();
       this.postMonGain.gain.value = 0;
@@ -632,6 +641,12 @@ export class VoiceEngine {
     this.virtualMicId = id;
     const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
     this.virtualMicLabel = cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "");
+    // кабель сменился — прослушивание могло оказаться на нём (или, наоборот, освободиться)
+    const el = this.monitorEl;
+    if (el && this.running) {
+      await this.routeMonitor(el, this.monitorDeviceId);
+      if (this.running && this.monitorEl === el) this.applyMonitor();
+    }
   }
 
   /**
@@ -639,6 +654,23 @@ export class VoiceEngine {
    * (обратная связь с микрофоном). Теперь при сбое мониторинг блокируется, а причина попадает в `monitorError`.
    */
   private async routeMonitor(el: SinkAudio, id: string) {
+    this.monitorDeviceId = id;
+    // Прослушивание на сам виртуальный кабель = петля: голос в «наушниках» слышит Discord. Блокируем до setSinkId.
+    if (this.virtualMicId) {
+      const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
+      if (monitorHitsVirtualMic(id, this.virtualMicId, outputs)) {
+        this.monitorBlocked = true;
+        this.monitorError = "Прослушивание направлено в виртуальный микрофон — вас услышат в Discord. Выберите наушники или динамики — мониторинг отключён.";
+        return;
+      }
+    }
+    if (!id) {
+      // «по умолчанию»: setSinkId не нужен, но и сбрасывать прежний выбор надо
+      if (el.setSinkId) await el.setSinkId("").catch(() => undefined);
+      this.monitorBlocked = false;
+      this.monitorError = "";
+      return;
+    }
     if (!el.setSinkId) {
       this.monitorBlocked = true;
       this.monitorError = "Браузер не умеет выбирать устройство для прослушивания — мониторинг отключён.";
@@ -665,10 +697,13 @@ export class VoiceEngine {
   getLevels() {
     if (!this.running) return { input: 0, output: 0, post: 0 };
     const rms = (a: AnalyserNode) => {
+      // буфер ровно под окно анализатора: иначе читается только часть окна (старейшие отсчёты)
+      const n = a.fftSize;
+      if (this.tdBuf.length < n) this.tdBuf = new Float32Array(n);
       a.getFloatTimeDomainData(this.tdBuf as Float32Array<ArrayBuffer>);
       let s = 0;
-      for (let i = 0; i < this.tdBuf.length; i++) s += this.tdBuf[i] * this.tdBuf[i];
-      return Math.sqrt(s / this.tdBuf.length);
+      for (let i = 0; i < n; i++) s += this.tdBuf[i] * this.tdBuf[i];
+      return Math.sqrt(s / n);
     };
     return {
       input: rms(this.inAnalyser),
@@ -681,9 +716,9 @@ export class VoiceEngine {
   getPostSpectrum(): Uint8Array | null {
     if (!this.running || !this.postActive || !this.postAnalyser) return null;
     const n = this.postAnalyser.frequencyBinCount;
-    const buf = new Uint8Array(n);
-    this.postAnalyser.getByteFrequencyData(buf as Uint8Array<ArrayBuffer>);
-    return buf;
+    if (this.postFdBuf.length !== n) this.postFdBuf = new Uint8Array(n);
+    this.postAnalyser.getByteFrequencyData(this.postFdBuf as Uint8Array<ArrayBuffer>);
+    return this.postFdBuf;
   }
 
   getSpectrum(): Uint8Array | null {

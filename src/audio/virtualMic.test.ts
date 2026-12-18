@@ -10,6 +10,7 @@ import {
   isSpeakerCaptureLabel,
   isUnsuitableMicLabel,
   isVirtualLabel,
+  monitorHitsVirtualMic,
   pairedMicName,
   physicalInputs,
 } from "./virtualMic";
@@ -176,5 +177,45 @@ describe("мастер «Создать виртуальный микрофон�
   it("ready без записи кабеля — имя выводится из названия CABLE Input", () => {
     const plan = planVirtualMicSetup(OUTPUTS, [d("mic", "Микрофон")]);
     expect(plan.state === "ready" && plan.micForApps).toBe("CABLE Output (VB-Audio Virtual Cable)");
+  });
+});
+
+describe("распознавание кабеля: ложные срабатывания", () => {
+  it("«vac» срабатывает только как отдельное слово", () => {
+    expect(isVirtualLabel("Line 1 (Virtual Audio Cable)")).toBe(true);
+    expect(isVirtualLabel("Speakers (VAC)")).toBe(true);
+    expect(isVirtualLabel("Vivac Pro Headset")).toBe(false);
+    expect(isVirtualLabel("Microphone (Evac Studio)")).toBe(false);
+    expect(isVirtualLabel("Vacuum Gaming Mic")).toBe(false);
+  });
+});
+
+describe("прослушивание не должно попадать в виртуальный кабель", () => {
+  const outs = [
+    { deviceId: "default", label: "Default - CABLE Input (VB-Audio Virtual Cable)", groupId: "g-cable" },
+    { deviceId: "cable", label: "CABLE Input (VB-Audio Virtual Cable)", groupId: "g-cable" },
+    { deviceId: "hp", label: "Наушники (Realtek)", groupId: "g-hp" },
+  ];
+  it("тот же id — петля", () => {
+    expect(monitorHitsVirtualMic("cable", "cable", outs)).toBe(true);
+  });
+  it("наушники — нормально", () => {
+    expect(monitorHitsVirtualMic("hp", "cable", outs)).toBe(false);
+  });
+  it("«по умолчанию» указывает на кабель — петля", () => {
+    expect(monitorHitsVirtualMic("", "cable", outs)).toBe(true);
+    expect(monitorHitsVirtualMic("default", "cable", outs)).toBe(true);
+  });
+  it("«по умолчанию» указывает на наушники — нормально", () => {
+    const o = [
+      { deviceId: "default", label: "Default - Наушники (Realtek)", groupId: "g-hp" },
+      { deviceId: "cable", label: "CABLE Input (VB-Audio Virtual Cable)", groupId: "g-cable" },
+      { deviceId: "hp", label: "Наушники (Realtek)", groupId: "g-hp" },
+    ];
+    expect(monitorHitsVirtualMic("", "cable", o)).toBe(false);
+  });
+  it("без выбранного кабеля или без меток — не блокирует", () => {
+    expect(monitorHitsVirtualMic("hp", "", outs)).toBe(false);
+    expect(monitorHitsVirtualMic("", "cable", [])).toBe(false);
   });
 });

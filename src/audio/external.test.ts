@@ -104,4 +104,17 @@ describe("учёт внешней обработки", () => {
     expect(findPostCapture([{ label: "Микрофон (USB)" }, { label: "CABLE Output (VB-Audio Virtual Cable)" }])?.label).toMatch(/CABLE Output/);
     expect(findPostCapture([{ label: "Mic" }])).toBeUndefined();
   });
+
+  it("findPostCapture не выбирает алиас «Default - …» вместо настоящего CABLE Output", () => {
+    const list = [
+      { deviceId: "default", label: "Default - CABLE Output (VB-Audio Virtual Cable)" },
+      { deviceId: "mic", label: "Микрофон (USB)" },
+      { deviceId: "cable", label: "CABLE Output (VB-Audio Virtual Cable)" },
+    ];
+    expect(findPostCapture(list)?.deviceId).toBe("cable");
+    // только алиас — не берём: он может указывать на сам микрофон
+    expect(findPostCapture([list[0], list[1]])).toBeUndefined();
+    // основной кабель предпочитается дополнительным
+    expect(findPostCapture([{ deviceId: "a", label: "CABLE-A Output (VB-Audio Cable A)" }, list[2]])?.deviceId).toBe("cable");
+  });
 });

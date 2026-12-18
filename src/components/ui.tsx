@@ -17,12 +17,12 @@ export function Card({
   return (
     <section className={cn("rounded-2xl border border-white/[0.08] bg-ink-800/70 p-5 shadow-lg shadow-black/20", className)}>
       {(title || right) && (
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div>
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0 flex-1 basis-40">
             <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>
             {subtitle && <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">{subtitle}</p>}
           </div>
-          {right}
+          {right && <div className="shrink-0 whitespace-nowrap">{right}</div>}
         </div>
       )}
       {children}
@@ -160,7 +160,7 @@ export function Btn({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "rounded-xl px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40",
+        "whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40",
         variant === "primary" && "bg-gradient-to-r from-accent to-accent-2 text-ink-950 shadow-lg shadow-accent/20 hover:brightness-110",
         variant === "ghost" && "border border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09]",
         variant === "danger" && "border border-red-400/30 bg-red-500/10 text-red-200 hover:bg-red-500/20",
@@ -185,7 +185,7 @@ export function Segmented<T extends string>({
   size?: "sm" | "md";
 }) {
   return (
-    <div className="inline-flex rounded-xl border border-white/10 bg-ink-900 p-0.5">
+    <div className="inline-flex max-w-full flex-wrap rounded-xl border border-white/10 bg-ink-900 p-0.5">
       {options.map((o) => (
         <button
           key={o.id}
@@ -193,7 +193,7 @@ export function Segmented<T extends string>({
           disabled={o.disabled}
           onClick={() => onChange(o.id)}
           className={cn(
-            "rounded-[10px] font-medium transition disabled:cursor-not-allowed disabled:opacity-30",
+            "whitespace-nowrap rounded-[10px] font-medium transition disabled:cursor-not-allowed disabled:opacity-30",
             size === "sm" ? "px-2.5 py-1 text-xs" : "px-3.5 py-1.5 text-sm",
             value === o.id ? "bg-white/[0.12] text-white shadow" : "text-zinc-400 hover:text-zinc-200"
           )}
@@ -216,7 +216,7 @@ const TONES: Record<Tone, string> = {
 };
 
 export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
-  return <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium", TONES[tone], className)}>{children}</span>;
+  return <span className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", TONES[tone], className)}>{children}</span>;
 }
 
 export function Notice({ tone = "info", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
@@ -228,47 +228,55 @@ export function StatusDot({ on, pulse }: { on: boolean; pulse?: boolean }) {
 }
 
 /** Горизонтальный индикатор уровня */
-export function Meter({ label, getValue }: { label: string; getValue: () => number }) {
+export function Meter({ label, getValue, active = true }: { label: string; getValue: () => number; active?: boolean }) {
   const bar = useRef<HTMLDivElement>(null);
-  const peak = useRef(0);
   const getRef = useRef(getValue);
   getRef.current = getValue;
   useEffect(() => {
     let raf = 0;
+    let last = -1;
+    // Градиент лежит на полной ширине дорожки, а уровень лишь «открывает» её часть (clip-path).
+    // Раньше менялась ширина самой полоски, и градиент сжимался: тихий сигнал сразу был красным.
+    const paint = (v: number) => {
+      if (Math.abs(v - last) < 0.002 && !(v === 0 && last !== 0)) return;
+      last = v;
+      if (bar.current) bar.current.style.clipPath = `inset(0 ${((1 - v) * 100).toFixed(2)}% 0 0)`;
+    };
     const loop = () => {
       const rms = getRef.current();
       const db = 20 * Math.log10(Math.max(rms, 1e-5));
-      const v = Math.min(1, Math.max(0, (db + 60) / 60));
-      peak.current = Math.max(v, peak.current - 0.01);
-      if (bar.current) {
-        bar.current.style.width = `${v * 100}%`;
-      }
+      paint(Math.min(1, Math.max(0, (db + 60) / 60)));
       raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
+    if (active) raf = requestAnimationFrame(loop);
+    else paint(0); // остановлено — рисуем «тишину» один раз, без цикла 60 раз в секунду
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [active]);
   return (
     <div className="flex items-center gap-3">
-      <span className="w-20 shrink-0 text-xs text-zinc-400">{label}</span>
+      <span className="w-20 shrink-0 whitespace-nowrap text-xs text-zinc-400">{label}</span>
       <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-black/50">
-        <div ref={bar} className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-yellow-300 to-rose-500" style={{ width: 0 }} />
+        <div
+          ref={bar}
+          className="h-full w-full bg-gradient-to-r from-emerald-400 via-yellow-300 to-rose-500"
+          style={{ clipPath: "inset(0 100% 0 0)" }}
+        />
         <div className="absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent_0_calc(10%-1px),rgba(0,0,0,.5)_calc(10%-1px)_10%)]" />
       </div>
     </div>
   );
 }
 
-/** Спектр выходного сигнала */
+/** Спектр выходного сигнала. Пока приложение остановлено, рисуется один раз (без цикла анимации). */
 export function Spectrum({ getData, active, className }: { getData: () => Uint8Array | null; active: boolean; className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const getRef = useRef(getData);
   getRef.current = getData;
   useEffect(() => {
     const cv = ref.current!;
-    const g = cv.getContext("2d")!;
-    let raf = 0;
-    const loop = () => {
+    const g = cv.getContext("2d");
+    if (!g) return;
+    const draw = () => {
       const dpr = window.devicePixelRatio || 1;
       const w = cv.clientWidth, h = cv.clientHeight;
       const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
@@ -278,7 +286,7 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
       }
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
-      const data = getRef.current();
+      const data = active ? getRef.current() : null;
       const bars = 48;
       const bw = w / bars;
       for (let i = 0; i < bars; i++) {
@@ -287,7 +295,7 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
         const b = Math.max(a + 1, Math.floor(Math.pow((i + 1) / bars, 2.2) * (data ? data.length * 0.75 : 1)));
         let m = 0;
         if (data) for (let k = a; k < b; k++) m = Math.max(m, data[k]);
-        const v = data ? m / 255 : 0.04 + 0.03 * Math.sin(Date.now() / 600 + i / 3);
+        const v = data ? m / 255 : 0.04 + 0.03 * Math.sin(i / 3);
         const bh = Math.max(2, v * h);
         const grad = g.createLinearGradient(0, h, 0, h - bh);
         grad.addColorStop(0, "rgba(109,124,255,0.9)");
@@ -297,10 +305,22 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
         g.roundRect(i * bw + 1, h - bh, Math.max(1, bw - 2), bh, 2);
         g.fill();
       }
-      raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    if (active) {
+      let raf = 0;
+      const loop = () => {
+        draw();
+        raf = requestAnimationFrame(loop);
+      };
+      raf = requestAnimationFrame(loop);
+      return () => cancelAnimationFrame(raf);
+    }
+    // остановлено: один кадр + перерисовка только при изменении размера
+    draw();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(draw);
+    ro.observe(cv);
+    return () => ro.disconnect();
   }, [active]);
   return <canvas ref={ref} className={cn("h-24 w-full", className)} />;
 }

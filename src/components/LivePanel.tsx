@@ -20,7 +20,7 @@ export function LivePanel(p: Props) {
     <Card
       title="Студия"
       right={
-        <span className="flex items-center gap-2 text-xs text-zinc-300">
+        <span className="flex items-center gap-2 whitespace-nowrap text-xs text-zinc-300">
           <StatusDot on={p.running && !p.muted} pulse />
           {state}
         </span>
@@ -30,8 +30,8 @@ export function LivePanel(p: Props) {
         <Spectrum getData={p.getSpectrum} active={p.running} className="h-28" />
       </div>
       <div className="mt-4 space-y-2.5">
-        <Meter label="Микрофон" getValue={p.getIn} />
-        <Meter label="В кабель" getValue={p.getOut} />
+        <Meter label="Микрофон" getValue={p.getIn} active={p.running} />
+        <Meter label="В кабель" getValue={p.getOut} active={p.running} />
       </div>
       <div className="mt-4 flex flex-wrap gap-1.5">
         {p.running ? (
