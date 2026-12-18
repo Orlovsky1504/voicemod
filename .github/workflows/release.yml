@@ -24,6 +24,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Verify bundled VB-CABLE package is unmodified
+        run: cd vendor/vb-cable && sha256sum -c SHA256SUMS
       - run: npm run typecheck
       - run: npm test
       - name: Audit production dependencies
@@ -58,6 +60,12 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - name: Verify bundled VB-CABLE package is unmodified
+        shell: bash
+        run: cd vendor/vb-cable && sha256sum -c SHA256SUMS
+      - name: Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --release
       - name: Build .exe (Tauri)
         run: npx tauri build --ci
       - name: Collect artifacts
@@ -74,10 +82,31 @@ jobs:
           path: out/*.exe
           if-no-files-found: error
 
+  portable:
+    name: Portable package (exe + VB-CABLE)
+    needs: [windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: win
+      - name: Package
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          scripts/package-portable.sh "win/Voicemod-Studio-${VERSION}-portable.exe" "$VERSION" out
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable
+          path: out/*
+          if-no-files-found: error
+
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [web, windows]
+    needs: [web, windows, portable]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -94,8 +123,23 @@ jobs:
       - name: Release notes from CHANGELOG
         run: |
           TAG="${GITHUB_REF_NAME#v}"
-          awk -v t="## v${TAG} " 'index($0,t)==1{f=1;next} /^## v/{f=0} f' CHANGELOG.md > notes.md
-          [ -s notes.md ] || echo "Release ${GITHUB_REF_NAME}" > notes.md
+          awk -v t="## v${TAG} " 'index($0,t)==1{f=1;next} /^## v/{f=0} f' CHANGELOG.md > changes.md
+          [ -s changes.md ] || echo "Release ${GITHUB_REF_NAME}" > changes.md
+          {
+            echo "## Скачать"
+            echo
+            echo "| Файл | Что это |"
+            echo "|---|---|"
+            echo "| **Voicemod-Studio-Portable-${TAG}.zip** | ⭐ **Портативная версия (рекомендуется)**: программа + оригинальный VB-CABLE, ничего не устанавливается, данные рядом с .exe |"
+            echo "| **Voicemod-Studio-${TAG}-portable.exe** | ⭐ Портативная версия одним файлом (VB-CABLE встроен, ставится кнопкой в программе) |"
+            echo "| Voicemod-Studio-Setup-${TAG}.exe | Установщик (без прав администратора) |"
+            echo "| Voicemod-Studio.html / .zip | Версия для браузера (Chrome / Edge) |"
+            echo "| SHA256SUMS.txt | Контрольные суммы |"
+            echo
+            echo "> VB-CABLE © VB-Audio Software (www.vb-cable.com) — donationware, пакет встроен без изменений. Поддержать автора: https://vb-audio.com/Cable/"
+            echo
+            cat changes.md
+          } > notes.md
           cat notes.md
       - name: Publish
         uses: softprops/action-gh-release@v2

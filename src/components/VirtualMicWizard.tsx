@@ -3,6 +3,17 @@ import { Btn, Notice } from "./ui";
 import { VirtualMicPlan, VIRTUAL_CABLE_URL, cleanLabel } from "@/audio/virtualMic";
 import { cn } from "@/utils/cn";
 
+export type CableInstallStatus = "idle" | "installing" | "verifying" | "done" | "error";
+
+/** Встроенный в приложение VB-CABLE (только Windows-приложение; в браузере его нет). */
+export interface CableInstaller {
+  available: boolean;
+  version: string;
+  status: CableInstallStatus;
+  error: string;
+  onInstall: () => void;
+}
+
 interface Props {
   scanning: boolean;
   /** Ошибка проверки устройств (например, запрещён доступ к микрофону). */
@@ -12,6 +23,8 @@ interface Props {
   busy: boolean;
   /** Ошибка запуска обработки голоса. */
   startError: string;
+  /** Установщик встроенного VB-CABLE; не передан в браузере. */
+  cable?: CableInstaller;
   onRescan: () => void;
   onStart: () => void;
   onStop: () => void;
@@ -43,6 +56,20 @@ function Step({ state, title, children }: { state: StepState; title: string; chi
   );
 }
 
+function ManualSteps() {
+  return (
+    <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-zinc-300">
+      <li>
+        Скачайте VB-CABLE (бесплатно):
+        <CopyLink />
+      </li>
+      <li>Распакуйте архив и запустите <code>VBCABLE_Setup_x64.exe</code> от имени администратора, нажмите «Install Driver».</li>
+      <li>Перезагрузите компьютер и снова откройте Voicemod Studio.</li>
+      <li>Нажмите «Создать виртуальный микрофон» — всё остальное сделаю я.</li>
+    </ol>
+  );
+}
+
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 function CopyLink() {
@@ -69,6 +96,50 @@ function CopyLink() {
           Открыть сайт ↗
         </a>
       )}
+    </div>
+  );
+}
+
+/** Обязательная по лицензии VB-Audio пометка: происхождение драйвера и возможность его поддержать. */
+export function CableCredit({ version }: { version?: string }) {
+  return (
+    <p className="mt-4 border-t border-white/[0.06] pt-3 text-[11px] leading-relaxed text-zinc-500">
+      Виртуальный кабель — <b className="text-zinc-300">VB-CABLE{version ? ` ${version}` : ""}</b> © Vincent Burel / VB-Audio Software, <code>www.vb-cable.com</code>.
+      VB-CABLE — <b className="text-zinc-300">donationware</b>: любое участие приветствуется. Если драйвер вам полезен, поддержите автора: <code>vb-audio.com/Cable</code>.
+    </p>
+  );
+}
+
+function CableInstall({ cable }: { cable: CableInstaller }) {
+  const busy = cable.status === "installing" || cable.status === "verifying";
+  return (
+    <div className="space-y-2.5 rounded-xl border border-accent/30 bg-accent/[0.07] px-4 py-3.5" data-testid="cable-installer">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-zinc-100">VB-CABLE {cable.version} встроен в приложение</div>
+          <div className="text-[11px] text-zinc-400">Бесплатный драйвер виртуального микрофона. Скачивать ничего не нужно.</div>
+        </div>
+        <Btn variant="primary" onClick={cable.onInstall} disabled={busy}>
+          {cable.status === "installing" ? "Идёт установка…" : cable.status === "verifying" ? "Проверяю устройство…" : cable.status === "done" || cable.status === "error" ? "Установить ещё раз" : "Установить VB-CABLE"}
+        </Btn>
+      </div>
+      {cable.status === "idle" && (
+        <p className="text-[11px] leading-relaxed text-zinc-400">
+          Откроется оригинальный установщик VB-Audio — разрешите запрос администратора (UAC) и нажмите в нём «Install Driver».
+          Когда он закроется, я сам найду устройство и настрою маршрут.
+        </p>
+      )}
+      {cable.status === "installing" && (
+        <Notice tone="info">Окно установщика VB-Audio открыто (оно может быть за этим окном). Нажмите в нём «Install Driver», затем «OK».</Notice>
+      )}
+      {cable.status === "verifying" && <Notice tone="info">Установщик закрыт. Жду, когда Windows покажет новое устройство…</Notice>}
+      {cable.status === "done" && (
+        <Notice tone="warn">
+          Установщик закрыт, но устройство пока не появилось. Драйвер требует <b>перезагрузки компьютера</b> — перезагрузитесь и снова откройте приложение.
+          Если вы отменили установку — нажмите «Установить ещё раз».
+        </Notice>
+      )}
+      {cable.status === "error" && <Notice tone="warn">{cable.error || "Не удалось установить VB-CABLE."}</Notice>}
     </div>
   );
 }
@@ -176,18 +247,22 @@ export function VirtualMicWizard(p: Props) {
 
         {missing && (
           <div className="mt-5 space-y-3">
-            <Notice tone="warn">
-              Приложение не может создать звуковое устройство само — Windows разрешает это только драйверу. Один раз поставьте бесплатный драйвер <b>VB-CABLE</b>: он станет вашим виртуальным микрофоном, а Voicemod Studio будет менять через него голос.
-            </Notice>
-            <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-zinc-300">
-              <li>
-                Скачайте VB-CABLE (бесплатно):
-                <CopyLink />
-              </li>
-              <li>Распакуйте архив и запустите <code>VBCABLE_Setup_x64.exe</code> от имени администратора, нажмите «Install Driver».</li>
-              <li>Перезагрузите компьютер и снова откройте Voicemod Studio.</li>
-              <li>Нажмите «Создать виртуальный микрофон» — всё остальное сделаю я.</li>
-            </ol>
+            {p.cable?.available ? (
+              <>
+                <CableInstall cable={p.cable} />
+                <details className="text-xs text-zinc-400">
+                  <summary className="cursor-pointer select-none text-zinc-300 hover:text-white">Установить вручную</summary>
+                  <ManualSteps />
+                </details>
+              </>
+            ) : (
+              <>
+                <Notice tone="warn">
+                  Приложение не может создать звуковое устройство само — Windows разрешает это только драйверу. Один раз поставьте бесплатный драйвер <b>VB-CABLE</b>: он станет вашим виртуальным микрофоном, а Voicemod Studio будет менять через него голос.
+                </Notice>
+                <ManualSteps />
+              </>
+            )}
             <p className="text-[11px] text-zinc-500">Если драйвер уже установлен, но не виден — нажмите «Проверить ещё раз»: окно также само заметит новое устройство.</p>
           </div>
         )}
@@ -202,6 +277,7 @@ export function VirtualMicWizard(p: Props) {
           {ready && p.running && <Btn variant="danger" onClick={p.onStop}>Остановить</Btn>}
           <Btn variant={live ? "primary" : "ghost"} onClick={p.onClose}>{live ? "Готово" : "Закрыть"}</Btn>
         </div>
+        <CableCredit version={p.cable?.available ? p.cable.version : undefined} />
       </div>
     </div>
   );

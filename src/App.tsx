@@ -16,7 +16,8 @@ import { ExternalPanel } from "@/components/ExternalPanel";
 import { HelpPanel } from "@/components/HelpPanel";
 import { LivePanel } from "@/components/LivePanel";
 import { SignalChain } from "@/components/SignalChain";
-import { VirtualMicWizard } from "@/components/VirtualMicWizard";
+import { CableInstallStatus, VirtualMicWizard } from "@/components/VirtualMicWizard";
+import { AppMode, VbCableInfo, errorText, getAppMode, getVbCableInfo, installVbCable } from "@/utils/desktop";
 import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
@@ -72,6 +73,12 @@ export default function App() {
   const [wizard, setWizard] = useState({ open: false, scanning: false, error: "" });
   const [autoStart, setAutoStart] = useState(false);
   const wizardApplied = useRef(false);
+  // Windows-приложение: встроенный VB-CABLE и портативный режим
+  const [cableInfo, setCableInfo] = useState<VbCableInfo | null>(null);
+  const [cableStatus, setCableStatus] = useState<CableInstallStatus>("idle");
+  const [cableError, setCableError] = useState("");
+  const cableBusy = useRef(false);
+  const [appMode, setAppMode] = useState<AppMode>({ portable: false, dataDir: null });
   const rootRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const [, setRouteTick] = useState(0); // принудительная перерисовка после смены устройства на лету
@@ -273,6 +280,37 @@ export default function App() {
             ? "Доступ к микрофону запрещён. Разрешите его — без этого видны не все устройства."
             : `Не удалось получить список устройств: ${e?.message || e}`,
       });
+    }
+  }, []);
+
+  useEffect(() => {
+    void getVbCableInfo().then(setCableInfo);
+    void getAppMode().then(setAppMode);
+  }, []);
+
+  // «Установить VB-CABLE»: оригинальный установщик (UAC) → ждём появления устройства → мастер сам настроит маршрут
+  const installCable = useCallback(async () => {
+    if (cableBusy.current) return;
+    cableBusy.current = true;
+    setCableError("");
+    setCableStatus("installing");
+    try {
+      await installVbCable();
+      setCableStatus("verifying");
+      for (let i = 0; i < 10; i++) {
+        const list = await listDevices().catch(() => null);
+        if (list) {
+          setDevices(list);
+          if (planVirtualMicSetup(list.outputs, list.inputs).state === "ready") break;
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      setCableStatus("done");
+    } catch (e) {
+      setCableError(errorText(e));
+      setCableStatus("error");
+    } finally {
+      cableBusy.current = false;
     }
   }, []);
 
@@ -580,6 +618,11 @@ export default function App() {
             running={running}
             busy={busy}
             startError={error}
+            cable={
+              cableInfo?.available
+                ? { available: true, version: cableInfo.version, status: cableStatus, error: cableError, onInstall: installCable }
+                : undefined
+            }
             onRescan={openWizard}
             onStart={startNormal}
             onStop={stop}
@@ -589,6 +632,11 @@ export default function App() {
 
         <footer className="mt-12 text-center text-xs text-zinc-600">
           Voicemod Studio · открытый проект · звук обрабатывается локально, ничего не отправляется на сервер
+          {appMode.portable && (
+            <div className="mt-1 text-zinc-500">
+              Портативный режим · настройки хранятся рядом с программой{appMode.dataDir ? `: ${appMode.dataDir}` : ""}
+            </div>
+          )}
         </footer>
       </div>
     </div>

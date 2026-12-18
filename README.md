@@ -24,23 +24,30 @@
 
 ## Быстрый старт
 
-### Вариант 1 — Windows-приложение (.exe)
+### Вариант 1 — портативная версия для Windows ⭐ (рекомендуется)
 
-Скачайте из [Releases](../../releases/latest):
+Скачайте из [Releases](../../releases/latest) **`Voicemod-Studio-Portable-x.y.z.zip`**, распакуйте куда угодно (хоть на флешку) и запустите `Voicemod-Studio-x.y.z-portable.exe`. Установка не нужна, ничего не пишется в реестр и `%LOCALAPPDATA%` — настройки хранятся в папке `Voicemod-Studio-Data` рядом с программой.
 
-- `Voicemod-Studio-Setup-x.y.z.exe` — установщик (без прав администратора);
-- `Voicemod-Studio-x.y.z-portable.exe` — портативная версия.
+В архиве: программа, папка `VB-CABLE` (оригинальный пакет драйвера), `Install-VB-CABLE.cmd` и `README-PORTABLE.txt`. Нужен только один файл? Берите `Voicemod-Studio-x.y.z-portable.exe` — VB-CABLE встроен прямо в него.
+
+**VB-CABLE встроен.** Нет виртуального микрофона? Нажмите **«➕ Создать виртуальный микрофон» → «Установить VB-CABLE»**: откроется оригинальный установщик VB-Audio (разрешите запрос администратора и нажмите «Install Driver»), а дальше приложение само найдёт устройство, настроит маршрут и запустит голос. Драйвер ставится в Windows один раз (при необходимости — перезагрузка) и остаётся после удаления папки программы; удаляется через «Параметры → Приложения».
+
+> VB-CABLE © Vincent Burel / VB-Audio Software, [www.vb-cable.com](https://vb-audio.com/Cable/) — **donationware**: любое участие приветствуется. Пакет лежит в проекте без изменений (`vendor/vb-cable/`), условия — в `vendor/vb-cable/README.md`.
+
+### Вариант 2 — установщик (.exe)
+
+- `Voicemod-Studio-Setup-x.y.z.exe` — установщик (без прав администратора), тот же VB-CABLE встроен.
 
 > `.exe` не подписан сертификатом: SmartScreen может показать «Неизвестный издатель» — «Подробнее» → «Выполнить в любом случае». Целостность — по `SHA256SUMS.txt`.
 > Использует системный WebView2 (есть в Windows 11 и обновлённой Windows 10).
 
-### Вариант 2 — в браузере
+### Вариант 3 — в браузере
 
 Скачайте `Voicemod-Studio.html` из [Releases](../../releases/latest), откройте в **Chrome / Edge**, нажмите **Запустить** и разрешите микрофон.
 
 ### Использование в Discord / OBS / играх
 
-1. Установите [VB-CABLE](https://vb-audio.com/Cable/).
+1. Установите VB-CABLE: в Windows-приложении — кнопкой в мастере (он встроен), в браузере — с [vb-audio.com/Cable](https://vb-audio.com/Cable/).
 2. В приложении: микрофон — ваш, виртуальный микрофон — **CABLE Input** (выбирается автоматически).
 3. В Discord/OBS/игре выберите микрофоном **CABLE Output**.
 4. Чтобы слышать себя, включите «Прослушивание» (только в наушниках).
@@ -89,16 +96,20 @@ src/audio/virtualMic.ts виртуальный микрофон: распозн�
 src/audio/presets.ts    пресеты голоса
 src/audio/sanitize.ts   валидация данных из localStorage (с миграцией старых настроек)
 src/components/*        интерфейс (Голос · Маршрут · Обработка · Справка)
-src-tauri/              оболочка на Rust (Tauri 2): один экземпляр, блок внешней навигации, строгий CSP
+src/utils/desktop.ts    мост к Windows-оболочке (установка VB-CABLE, портативный режим)
+src-tauri/              оболочка на Rust (Tauri 2): один экземпляр, блок внешней навигации, строгий CSP, установка VB-CABLE
+vendor/vb-cable/        оригинальный пакет VB-CABLE (VB-Audio, donationware) + контрольная сумма и условия
+portable/               шаблон портативного пакета (README, Install-VB-CABLE.cmd)
+scripts/                package-portable.sh — сборка Voicemod-Studio-Portable-x.y.z.zip
 ```
 
 ## Релизы
 
-Релиз создаётся по тегу `v*` через GitHub Actions (`.github/workflows/release.yml`): typecheck, тесты, `npm audit`, затем `Voicemod-Studio.html`, `Voicemod-Studio.zip`, Windows `.exe` (установщик + portable) и `SHA256SUMS.txt`. Список изменений — в [CHANGELOG.md](CHANGELOG.md).
+Релиз создаётся по тегу `v*` через GitHub Actions (`.github/workflows/release.yml`): typecheck, тесты, `npm audit`, затем **портативный пакет `Voicemod-Studio-Portable-x.y.z.zip` и `…-portable.exe` (приоритет)**, установщик, `Voicemod-Studio.html`, `Voicemod-Studio.zip` и `SHA256SUMS.txt`; целостность встроенного VB-CABLE проверяется по `vendor/vb-cable/SHA256SUMS`. Список изменений — в [CHANGELOG.md](CHANGELOG.md).
 
 ## Безопасность
 
-Всё обрабатывается локально, сетевых запросов нет. Строгий CSP; десктопная оболочка без IPC-команд и плагинов с доступом к файлам/сети, внешняя навигация заблокирована, запускается один экземпляр. Сохранённые настройки валидируются.
+Всё обрабатывается локально, сетевых запросов нет. Строгий CSP; десктопная оболочка без плагинов с доступом к файлам/сети; единственные IPC-команды — установка встроенного VB-CABLE (оригинальный установщик VB-Audio, с запросом UAC) и режим приложения, внешняя навигация заблокирована, запускается один экземпляр. Сохранённые настройки валидируются.
 
 ## Ограничения
 

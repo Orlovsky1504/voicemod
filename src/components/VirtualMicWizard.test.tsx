@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { VirtualMicWizard } from "./VirtualMicWizard";
+import { CableInstallStatus, VirtualMicWizard } from "./VirtualMicWizard";
 import { planVirtualMicSetup } from "@/audio/virtualMic";
 
 const d = (deviceId: string, label: string) => ({ deviceId, label });
@@ -35,5 +35,41 @@ describe("мастер «Создать виртуальный микрофон�
     const html = renderToStaticMarkup(<VirtualMicWizard {...base} plan={{ state: "no-labels" }} scanError="Доступ к микрофону запрещён." />);
     expect(html).toContain("Доступ к микрофону запрещён.");
     expect(html).toContain("Проверить ещё раз");
+  });
+
+  describe("встроенный VB-CABLE (Windows-приложение)", () => {
+    const missing = planVirtualMicSetup([d("spk", "Динамики")], [d("mic", "Микрофон")]);
+    const cable = (status: CableInstallStatus, error = "") => ({ available: true, version: "4.6", status, error, onInstall: noop });
+    const render = (c?: ReturnType<typeof cable>) => renderToStaticMarkup(<VirtualMicWizard {...base} plan={missing} cable={c} />);
+
+    it("кнопка «Установить VB-CABLE», версия и пометка donationware с источником", () => {
+      const html = render(cable("idle"));
+      expect(html).toContain("Установить VB-CABLE");
+      expect(html).toContain("VB-CABLE 4.6 встроен в приложение");
+      expect(html).toContain("donationware");
+      expect(html).toContain("www.vb-cable.com");
+      expect(html).toContain("Установить вручную"); // запасной путь остаётся
+    });
+
+    it("во время установки кнопка заблокирована и показаны подсказки", () => {
+      const html = render(cable("installing"));
+      expect(html).toContain("Идёт установка…");
+      expect(html).toMatch(/<button[^>]*disabled[^>]*>Идёт установка…/);
+      expect(html).toContain("Install Driver");
+    });
+
+    it("после установки без устройства — просит перезагрузку; ошибка показывается как есть", () => {
+      expect(render(cable("done"))).toContain("перезагрузки компьютера");
+      const html = render(cable("error", "Установка отменена: не получено разрешение администратора (окно UAC)."));
+      expect(html).toContain("Установка отменена");
+      expect(html).toContain("Установить ещё раз");
+    });
+
+    it("в браузере (без cable) — только ручная инструкция, без кнопки установки; пометка об авторе всё равно есть", () => {
+      const html = render(undefined);
+      expect(html).not.toContain("Установить VB-CABLE");
+      expect(html).toContain("VBCABLE_Setup_x64.exe");
+      expect(html).toContain("donationware");
+    });
   });
 });
