@@ -7,8 +7,9 @@
 //!  - строгий CSP (см. tauri.conf.json), IPC-команд и плагинов с доступом к ФС/сети нет;
 //!  - любая навигация за пределы приложения блокируется (внешних ссылок в UI нет);
 //!  - один экземпляр приложения, повторный запуск просто возвращает фокус окну;
-//!  - единственные IPC-команды — `vbcable_info` / `vbcable_install` (встроенный драйвер VB-CABLE, см. `vbcable.rs`)
-//!    и `app_mode`; ничего, что читает или пишет произвольные файлы или ходит в сеть.
+//!  - IPC-команды: `vbcable_info` / `vbcable_install` (встроенный драйвер VB-CABLE, см. `vbcable.rs`), `app_mode`
+//!    и `native_mic_*` (захват микрофона через Windows в обычном, не raw-режиме — чтобы работал Equalizer APO,
+//!    см. `native_mic.rs`); ничего, что читает или пишет произвольные файлы или ходит в сеть.
 //!
 //! Портативный режим: если файл называется `*portable*.exe` или рядом лежит `portable.flag`, всё, что обычно
 //! уходит в `%LOCALAPPDATA%` (настройки, кэш WebView2), хранится в папке `Voicemod-Studio-Data` рядом с `.exe`.
@@ -16,6 +17,7 @@
 // В релизе не показывать консольное окно на Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod native_mic;
 mod vbcable;
 
 use std::path::PathBuf;
@@ -88,7 +90,15 @@ fn main() {
             }
         }))
         .plugin(navigation_guard)
-        .invoke_handler(tauri::generate_handler![app_mode, vbcable::vbcable_info, vbcable::vbcable_install])
+        .invoke_handler(tauri::generate_handler![
+            app_mode,
+            vbcable::vbcable_info,
+            vbcable::vbcable_install,
+            native_mic::native_mic_available,
+            native_mic::native_mic_devices,
+            native_mic::native_mic_start,
+            native_mic::native_mic_stop
+        ])
         // Окно создаётся здесь (а не из конфига), чтобы в портативном режиме подставить папку данных WebView2.
         .setup(|app| {
             let cfg = app.config().app.windows.first().cloned().ok_or("в tauri.conf.json не описано окно")?;

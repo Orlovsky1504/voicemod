@@ -34,6 +34,14 @@ interface Props {
   detected?: ProcessorInfo;
   /** Что браузер реально применил к микрофону (после запуска). */
   micProcessing: MicProcessing;
+  /** Приложение — Windows-версия, где микрофон можно читать в обычном режиме (Equalizer APO работает). */
+  nativeAvail: boolean;
+  nativeCapture: boolean;
+  setNativeCapture: (v: boolean) => void;
+  /** Как микрофон читается сейчас (после запуска). */
+  captureMode: "native" | "browser" | null;
+  captureNote: string;
+  nativeDevice: string;
   /** Название устройства виртуального микрофона, в которое идёт голос (после запуска). */
   sinkLabel: string;
   onOpenExternal: () => void;
@@ -114,6 +122,45 @@ export function RoutePanel(p: Props) {
 
             <Slider label="Усиление микрофона" value={p.inputGain} min={-12} max={24} step={0.5} digits={1} unit=" дБ" onChange={p.setInputGain} hint="Двойной клик — сброс" />
           </div>
+        </Card>
+
+        <Card
+          title="Захват микрофона и Equalizer APO"
+          subtitle="Equalizer APO, «Улучшения» драйвера и другие системные обработчики действуют только на обычный (не raw) захват"
+          right={
+            p.captureMode === "native" ? (
+              <Badge tone="ok">через Windows · APO работает</Badge>
+            ) : p.captureMode === "browser" && p.nativeAvail ? (
+              <Badge tone="warn">raw · APO обходится</Badge>
+            ) : undefined
+          }
+        >
+          {p.nativeAvail ? (
+            <div className="space-y-3">
+              <Toggle
+                checked={p.nativeCapture}
+                onChange={p.setNativeCapture}
+                label="Читать микрофон через Windows (учитывать Equalizer APO)"
+                hint="WebView2 открывает микрофон в raw-режиме, и эквалайзер на нём не работает — голос уходил в VB-CABLE без обработки. Включите, чтобы приложение читало микрофон как обычная программа."
+              />
+              {p.captureMode === "native" && (
+                <Notice tone="info">
+                  Микрофон «{p.nativeDevice || "по умолчанию"}» читается средствами Windows: Equalizer APO и другие обработчики, установленные на этом
+                  устройстве, применяются до приложения — и до VB-CABLE.
+                </Notice>
+              )}
+              {p.captureNote && <Notice tone="warn">{p.captureNote}</Notice>}
+              {!p.running && p.nativeCapture && p.noiseSuppression && (
+                <Notice tone="warn">Шумоподавление браузера включено — при нём микрофон читается напрямую (raw), и Equalizer APO обходится. Выключите его.</Notice>
+              )}
+            </div>
+          ) : (
+            <Notice tone="warn">
+              Браузеры на Chromium (Chrome, Edge) открывают микрофон в raw-режиме, поэтому Equalizer APO на микрофоне <b>не применяется</b> и голос
+              идёт в VB-CABLE без обработки. Варианты: Windows-приложение Voicemod Studio (читает микрофон в обычном режиме), Firefox, либо в
+              Equalizer APO Configurator → «Troubleshooter options» → «Install as LFX/GFX» для микрофона.
+            </Notice>
+          )}
         </Card>
 
         <Card title="Обработка браузера" subtitle="Встроенные фильтры браузера. Эхоподавление и автоусиление всегда выключены, чтобы не конфликтовать с внешними программами">

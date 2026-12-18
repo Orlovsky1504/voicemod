@@ -46,6 +46,8 @@ export interface SavedState {
   monitorPost: boolean;
   /** Голос уходит только в виртуальный микрофон (никогда — в динамики по умолчанию). */
   virtualOnly: boolean;
+  /** Читать микрофон через Windows (обычный режим), чтобы работал Equalizer APO; в браузере не действует. */
+  nativeCapture: boolean;
 }
 
 const str = (v: unknown, max = 512) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -64,6 +66,7 @@ export function defaultSaved(): SavedState {
     postCaptureId: "",
     monitorPost: false,
     virtualOnly: true,
+    nativeCapture: true,
   };
 }
 
@@ -91,5 +94,6 @@ export function sanitizeSaved(raw: unknown): SavedState {
     postCaptureId: str(raw.postCaptureId ?? raw.apoReturnId),
     monitorPost: raw.monitorPost === true,
     virtualOnly: raw.virtualOnly !== false, // по умолчанию включено
+    nativeCapture: raw.nativeCapture !== false, // по умолчанию включено
   };
 }

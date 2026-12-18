@@ -18,6 +18,7 @@ import { LivePanel } from "@/components/LivePanel";
 import { SignalChain } from "@/components/SignalChain";
 import { CableInstallStatus, VirtualMicWizard } from "@/components/VirtualMicWizard";
 import { AppMode, VbCableInfo, errorText, getAppMode, getVbCableInfo, installVbCable } from "@/utils/desktop";
+import { nativeMicAvailable } from "@/utils/nativeMic";
 import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
@@ -69,6 +70,14 @@ export default function App() {
   const [postId, setPostId] = useState(initial.postCaptureId);
   const [monitorPost, setMonitorPost] = useState(initial.monitorPost);
   const [virtualOnly, setVirtualOnly] = useState(initial.virtualOnly);
+  const [nativeCapture, setNativeCapture] = useState(initial.nativeCapture);
+  /** Windows-приложение умеет читать микрофон в обычном режиме (там работает Equalizer APO). */
+  const [nativeAvail, setNativeAvail] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void nativeMicAvailable().then((v) => alive && setNativeAvail(v));
+    return () => { alive = false; };
+  }, []);
   const [monitorWarn, setMonitorWarn] = useState("");
   const [wizard, setWizard] = useState({ open: false, scanning: false, error: "" });
   const [autoStart, setAutoStart] = useState(false);
@@ -172,10 +181,10 @@ export default function App() {
   useEffect(() => {
     const data: SavedState = {
       params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain,
-      external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly,
+      external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly, nativeCapture,
     };
     writeJson(STORE_KEY, data);
-  }, [params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly]);
+  }, [params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture]);
 
   // синхронизация с аудио-движком
   useEffect(() => { eng.setParams(params); }, [params, eng, running]);
@@ -200,7 +209,7 @@ export default function App() {
     setNoCable(false);
     const wantPreview = previewRef.current;
     try {
-      await eng.start({ inputId: inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression: nsEff, postCaptureId: postOn ? postId : "", preview: wantPreview });
+      await eng.start({ inputId: inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression: nsEff, nativeCapture, postCaptureId: postOn ? postId : "", preview: wantPreview });
       // движок мог сам найти кабель (первый запуск до выдачи прав на метки устройств) — запоминаем его
       if (virtualOnly && eng.virtualMicId && eng.virtualMicId !== outputId) setOutputId(eng.virtualMicId);
       setPreview(wantPreview);
@@ -225,7 +234,7 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }, [eng, inputIdEff, outputId, virtualOnly, monitorId, nsEff, postOn, postId, refreshDevices]);
+  }, [eng, inputIdEff, outputId, virtualOnly, monitorId, nsEff, nativeCapture, postOn, postId, refreshDevices]);
 
   // Перезапуск потока (смена микрофона, шумодава…) выполняется «последним выигрывает»: у каждого перезапуска свой номер,
   // и устаревший не стартует со старыми настройками (раньше при быстрой смене оставался прежний микрофон).
@@ -343,7 +352,7 @@ export default function App() {
       if (seq !== restartSeq.current) return; // пока останавливались, настройки сменились снова (или нажали «Остановить»)
       await startRef.current(); // всегда свежая версия start() — с актуальными настройками
     })();
-  }, [inputId, nsEff, postOn, postId, virtualOnly, eng]);
+  }, [inputId, nsEff, nativeCapture, postOn, postId, virtualOnly, eng]);
   useEffect(() => {
     if (!running) return;
     let cancelled = false;
@@ -562,6 +571,12 @@ export default function App() {
                 noise={noise}
                 detected={detected}
                 micProcessing={running ? eng.micProcessing : {}}
+                nativeAvail={nativeAvail}
+                nativeCapture={nativeCapture}
+                setNativeCapture={setNativeCapture}
+                captureMode={running ? eng.captureMode : null}
+                captureNote={running ? eng.captureNote : ""}
+                nativeDevice={running ? eng.nativeDevice : ""}
                 sinkLabel={running ? eng.virtualMicLabel : ""}
                 onOpenExternal={() => setTab("external")}
                 onCreateVirtualMic={openWizard}

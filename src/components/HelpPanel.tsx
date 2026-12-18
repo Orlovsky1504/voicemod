@@ -34,17 +34,17 @@ export function HelpPanel() {
         </ul>
       </Card>
 
-      <Card title="Обработка «до» не слышна?" subtitle="Особенность Chromium, на котором работает приложение">
+      <Card title="Equalizer APO на микрофоне" subtitle="Почему голос мог идти в VB-CABLE без обработки — и как это исправлено">
         <p className="text-sm leading-relaxed text-zinc-400">
           Equalizer APO и эффекты драйвера встроены в Windows как стрим-эффекты устройства. Chromium (Chrome, Edge, WebView2) открывает микрофон в <b>raw-режиме</b>
-          (<code>AUDCLNT_STREAMOPTIONS_RAW</code>), если драйвер его поддерживает, а такой поток эффекты обходит. Поэтому:
+          (<code>AUDCLNT_STREAMOPTIONS_RAW</code>), а такой поток эффекты обходит — эквалайзер не действовал, и в VB-CABLE шёл «сырой» голос.
         </p>
         <ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-relaxed text-zinc-400">
-          <li>Обработка в виде <b className="text-zinc-200">отдельного виртуального микрофона</b> (NVIDIA Broadcast, Krisp, VoiceMeeter) работает всегда — выбирайте именно его.</li>
-          <li>Обработка <b className="text-zinc-200">на CABLE Output</b> (APO, VoiceMeeter) работает всегда — у виртуальных кабелей raw обычно нет.</li>
-          <li>Эффекты <b className="text-zinc-200">на физическом микрофоне</b> приложение может не услышать. Проверка: меняйте усиление в программе и смотрите индикатор «Микрофон» — если он не реагирует, эффект обойдён.</li>
-          <li>Надёжный обход: Win+R → <code>mmsys.cpl</code> → Запись → микрофон → Свойства → «Прослушать» → «Прослушивать с данного устройства» → второй кабель (<code>CABLE-A Input</code>). В приложении выберите микрофоном <code>CABLE-A Output</code>. Системное «прослушивание» читает микрофон без raw.</li>
-          <li>В Equalizer APO → Device Selector → Troubleshooting options попробуйте режим установки <code>SFX/EFX</code> → <code>SFX/MFX</code> → <code>LFX/GFX</code> и отключите «Монопольный режим» у микрофона.</li>
+          <li><b className="text-zinc-200">Windows-приложение читает микрофон само</b>, в обычном режиме (как Firefox или Audacity), поэтому Equalizer APO на микрофоне применяется до приложения и до VB-CABLE. Включено по умолчанию: «Маршрут» → «Захват микрофона и Equalizer APO». Значок «через Windows · APO работает» подтверждает режим.</li>
+          <li>Equalizer APO должен быть установлен <b className="text-zinc-200">на этот микрофон</b>: Configurator → Capture devices → ваш микрофон. Если эквалайзер всё равно не слышен, попробуйте режим установки <code>LFX/GFX</code> (Troubleshooter options) и отключите «Монопольный режим» у микрофона.</li>
+          <li>Не работает совместно с «Шумоподавлением браузера»: ему нужен браузерный захват. Если оно включено, приложение читает микрофон по-старому и честно предупреждает об этом.</li>
+          <li>В браузере (не в Windows-приложении) выбора нет: Chromium всегда использует raw. Обходы: Firefox, режим <code>LFX/GFX</code> в Equalizer APO либо «Прослушивать с данного устройства» → второй кабель (<code>CABLE-A Input</code>), а микрофоном выбрать <code>CABLE-A Output</code>.</li>
+          <li>Обработка в виде <b className="text-zinc-200">отдельного виртуального микрофона</b> (NVIDIA Broadcast, Krisp, VoiceMeeter) работает при любом режиме захвата.</li>
         </ul>
       </Card>
 

@@ -1,16 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
+import { NATIVE_FEED_NAME, WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
 
 const SR = 48000;
 
+/** Выполняет код модуля AudioWorklet вне браузера и возвращает зарегистрированные процессоры. */
+function loadProcessors(sampleRateHz = SR) {
+  const registered: Record<string, any> = {};
+  const factory = new Function("AudioWorkletProcessor", "registerProcessor", "sampleRate", WORKLET_SOURCE);
+  factory(
+    class {
+      port: any = {};
+    },
+    (name: string, c: unknown) => {
+      registered[name] = c;
+    },
+    sampleRateHz
+  );
+  return registered;
+}
+
 /** Запускает код AudioWorklet-процессора вне браузера. */
 function makeProcessor() {
-  let Ctor: any;
-  const factory = new Function("AudioWorkletProcessor", "registerProcessor", "sampleRate", WORKLET_SOURCE);
-  factory(class {}, (name: string, c: unknown) => {
-    expect(name).toBe(WORKLET_NAME);
-    Ctor = c;
-  }, SR);
+  const Ctor = loadProcessors()[WORKLET_NAME];
   const proc = new Ctor();
   return (input: Float32Array, ratio: number) => {
     const out = new Float32Array(input.length);
@@ -56,5 +67,97 @@ describe("питч-шифтер (worklet)", () => {
       if (b >= 10) for (let i = 0; i < 128; i++) expect(out[i]).toBe(inp[i]);
     }
     expect(maxJump).toBeLessThan(0.1);
+  });
+});
+
+describe("приёмник звука из Windows-оболочки (worklet)", () => {
+  /** Создаёт приёмник: push() — блок от оболочки, pull() — один квант 128 сэмплов на выходе. */
+  function makeFeed(sourceRate: number, ctxRate = SR) {
+    const reg = loadProcessors(ctxRate);
+    expect(Object.keys(reg).sort()).toEqual([NATIVE_FEED_NAME, WORKLET_NAME].sort());
+    const proc = new reg[NATIVE_FEED_NAME]({ processorOptions: { sourceRate } });
+    return {
+      push: (chunk: Float32Array) => proc.port.onmessage({ data: chunk }),
+      pull: () => {
+        const out = new Float32Array(128);
+        proc.process([], [[out]], {});
+        return out;
+      },
+      proc,
+    };
+  }
+  const tone = (f: number, rate: number, from: number, n: number) =>
+    Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * f * (from + i)) / rate));
+  const zc = (a: Float32Array) => { let n = 0; for (let i = 1; i < a.length; i++) if (a[i - 1] < 0 && a[i] >= 0) n++; return n; };
+
+  it("молчит, пока не накоплен запас, потом отдаёт звук без потерь", () => {
+    const feed = makeFeed(SR);
+    const first = feed.pull();
+    expect(first.every((x) => x === 0)).toBe(true);
+    // 10 мс блоки, как от оболочки; 30 мс — ещё меньше запаса (40 мс)
+    let pos = 0;
+    for (let i = 0; i < 3; i++, pos += 480) feed.push(tone(440, SR, pos, 480));
+    expect(feed.pull().every((x) => x === 0)).toBe(true);
+    feed.push(tone(440, SR, pos, 480)); pos += 480;
+    const out: number[] = [];
+    for (let b = 0; b < 60; b++) {
+      for (let k = 0; k < 480 / 128; k++) feed.push(new Float32Array(0)); // пустые блоки безвредны
+      if (b % 3 === 0) { feed.push(tone(440, SR, pos, 480 * 3)); pos += 480 * 3; }
+      out.push(...feed.pull());
+    }
+    const sig = Float32Array.from(out.slice(2000));
+    expect(Math.max(...sig)).toBeGreaterThan(0.45);
+    // частота сохранилась (440 Гц)
+    const hz = zc(sig) / (sig.length / SR);
+    expect(hz).toBeGreaterThan(430);
+    expect(hz).toBeLessThan(450);
+  });
+
+  it("пересчитывает 44,1 кГц в 48 кГц: высота тона не меняется", () => {
+    const feed = makeFeed(44100, SR);
+    let pos = 0;
+    const out: number[] = [];
+    for (let b = 0; b < 400; b++) {
+      // за 128 сэмплов при 48 кГц приходит 117.6 сэмплов источника — присылаем чуть с запасом блоками по 10 мс
+      if (b % 3 === 0) { feed.push(tone(1000, 44100, pos, 441 * 3)); pos += 441 * 3; }
+      out.push(...feed.pull());
+    }
+    const sig = Float32Array.from(out.slice(8000));
+    const hz = zc(sig) / (sig.length / SR);
+    expect(hz).toBeGreaterThan(985);
+    expect(hz).toBeLessThan(1015);
+  });
+
+  it("при недоборе очереди выдаёт тишину (без NaN) и возобновляется", () => {
+    const feed = makeFeed(SR);
+    feed.push(tone(300, SR, 0, 4800));
+    let pulled = 0;
+    let sawSilenceAfterSound = false;
+    let heard = false;
+    for (let b = 0; b < 80; b++) {
+      const o = feed.pull();
+      pulled += o.length;
+      for (const x of o) expect(Number.isFinite(x)).toBe(true);
+      const loud = o.some((x) => Math.abs(x) > 0.05);
+      if (loud) heard = true;
+      else if (heard) sawSilenceAfterSound = true;
+    }
+    expect(heard).toBe(true);
+    expect(sawSilenceAfterSound).toBe(true); // 100 мс звука закончились — дальше тишина
+    expect(pulled).toBe(80 * 128);
+    feed.push(tone(300, SR, 4800, 4800));
+    let again = false;
+    for (let b = 0; b < 30; b++) if (feed.pull().some((x) => Math.abs(x) > 0.05)) again = true;
+    expect(again).toBe(true);
+  });
+
+  it("если окно зависло и прислало много звука разом, задержка не накапливается", () => {
+    const feed = makeFeed(SR);
+    feed.push(tone(300, SR, 0, SR)); // секунда одним куском
+    // после первого же кванта читаем близко к «голове» очереди: ~40 мс запаса, а не секунда задержки
+    feed.pull();
+    const w = feed.proc.w as number;
+    const r = feed.proc.r as number;
+    expect(w - r).toBeLessThan(SR * 0.1);
   });
 });

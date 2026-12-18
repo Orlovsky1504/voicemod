@@ -1,7 +1,8 @@
 import { DEFAULT_PARAMS, VoiceParams } from "./presets";
-import { WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
+import { NATIVE_FEED_NAME, WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
 import { sanitizeParams } from "./sanitize";
 import { createSerialQueue } from "@/utils/serial";
+import { nativeMicAvailable, startNativeMic, stopNativeMic } from "@/utils/nativeMic";
 import {
   VirtualMicError,
   assertVirtualRoute,
@@ -53,6 +54,12 @@ export interface StartOptions {
   virtualOnly?: boolean;
   monitorId: string;
   noiseSuppression: boolean;
+  /**
+   * Читать микрофон через Windows-оболочку (обычный режим WASAPI), а не через getUserMedia. Только так на голос
+   * действуют Equalizer APO и прочие системные обработчики: WebView2 открывает микрофон в raw-режиме, который их обходит.
+   * По умолчанию включено; работает только в Windows-приложении и не вместе с шумоподавлением браузера.
+   */
+  nativeCapture?: boolean;
   /** Устройство записи «после внешней обработки» (например CABLE Output). Пусто — не захватывать. */
   postCaptureId?: string;
   /**
@@ -116,11 +123,20 @@ export class VoiceEngine {
    * если WebView/браузер всё равно включил своё шумоподавление или АРУ поверх внешней программы.
    */
   micProcessing: { noiseSuppression?: boolean; autoGainControl?: boolean; echoCancellation?: boolean } = {};
+  /**
+   * Как читается микрофон: «native» — через Windows (обычный режим, Equalizer APO и другие обработчики системы применяются),
+   * «browser» — через getUserMedia (WebView2/Chromium открывает его в raw-режиме, который системную обработку обходит).
+   */
+  captureMode: "native" | "browser" = "browser";
+  /** Почему микрофон читается не через Windows (или что нужно знать об этом режиме). Пусто — всё штатно. */
+  captureNote = "";
+  /** Название микрофона, как его открыла Windows (только в режиме «native»). */
+  nativeDevice = "";
   /** Почему мониторинг заблокирован (устройство для прослушивания недоступно). Пусто — всё в порядке. */
   monitorError = "";
 
   private stream: MediaStream | null = null;
-  private source: MediaStreamAudioSourceNode | null = null;
+  private source: AudioNode | null = null;
   private inputGain!: GainNode;
   private inAnalyser!: AnalyserNode;
   private pitch!: AudioWorkletNode;
@@ -289,7 +305,7 @@ export class VoiceEngine {
       URL.revokeObjectURL(url);
     }
 
-    this.source = ctx.createMediaStreamSource(stream);
+    this.source = await this.createMicSource(ctx, stream, opts);
     this.inputGain = ctx.createGain();
     this.inputGain.gain.value = Math.pow(10, this.inputGainDb / 20);
     this.inAnalyser = ctx.createAnalyser();
@@ -446,6 +462,72 @@ export class VoiceEngine {
   }
 
   /**
+   * Источник голоса для графа. Предпочтительно — микрофон, прочитанный Windows-оболочкой в обычном режиме:
+   * тогда на нём работает Equalizer APO (и прочие системные обработчики). Если это невозможно — getUserMedia
+   * (там WebView2 открывает микрофон в raw-режиме, и системная обработка обходится), причина — в `captureNote`.
+   */
+  private async createMicSource(ctx: SinkContext, stream: MediaStream, opts: StartOptions): Promise<AudioNode> {
+    this.captureMode = "browser";
+    this.captureNote = "";
+    this.nativeDevice = "";
+    const viaBrowser = () => ctx.createMediaStreamSource(stream);
+    if (opts.nativeCapture === false) {
+      this.captureNote = "Захват через Windows выключен: микрофон читает браузерная часть (raw-режим) — Equalizer APO на нём не применяется.";
+      return viaBrowser();
+    }
+    if (!(await nativeMicAvailable())) return viaBrowser(); // обычный браузер — выбора нет
+    if (opts.noiseSuppression) {
+      this.captureNote = "Включено шумоподавление браузера — оно работает только при чтении микрофона браузером (raw-режим), поэтому Equalizer APO на микрофоне не применяется. Выключите шумоподавление браузера.";
+      return viaBrowser();
+    }
+
+    let node: AudioWorkletNode | null = null;
+    const pending: Float32Array[] = [];
+    let pendingLen = 0;
+    let gotAudio = false;
+    let onFirst: () => void = () => undefined;
+    const first = new Promise<void>((res) => (onFirst = res));
+    try {
+      const label = stream.getAudioTracks()[0]?.label ?? "";
+      const info = await startNativeMic(label, (chunk) => {
+        gotAudio = true;
+        onFirst();
+        if (node) node.port.postMessage(chunk, [chunk.buffer]);
+        else if (pendingLen < 96000) {
+          pending.push(chunk);
+          pendingLen += chunk.length;
+        }
+      });
+      if (ctx.state === "closed" || this.ctx !== ctx) {
+        await stopNativeMic();
+        return viaBrowser();
+      }
+      node = new AudioWorkletNode(ctx, NATIVE_FEED_NAME, {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+        processorOptions: { sourceRate: info.sampleRate },
+      });
+      for (const c of pending.splice(0)) node.port.postMessage(c, [c.buffer]);
+      await Promise.race([first, new Promise<void>((res) => setTimeout(res, 2500))]);
+      if (!gotAudio) {
+        throw new Error("Windows не отдаёт звук с микрофона. Проверьте «Параметры → Конфиденциальность → Микрофон → Разрешить классическим приложениям доступ к микрофону».");
+      }
+      this.captureMode = "native";
+      this.nativeDevice = info.device;
+      if (info.device) this.micLabel = cleanLabel(info.device);
+      // браузерные фильтры к такому звуку не применяются — их просто нет
+      this.micProcessing = { noiseSuppression: false, autoGainControl: false, echoCancellation: false };
+      return node;
+    } catch (e) {
+      node?.disconnect();
+      await stopNativeMic();
+      this.captureNote = `Не удалось прочитать микрофон средствами Windows (${(e as Error)?.message ?? e}). Микрофон читает браузерная часть (raw-режим) — Equalizer APO на нём не применяется.`;
+      return viaBrowser();
+    }
+  }
+
+  /**
    * Приложение отдаёт звук в CABLE Input; сторонняя программа (Equalizer APO, VoiceMeeter…) обрабатывает его на CABLE Output.
    * Чтобы приложение «видело» эту обработку, CABLE Output открывается как второй вход.
    * Сбой не критичен для основного сигнала — просто запоминаем причину.
@@ -523,6 +605,9 @@ export class VoiceEngine {
     this.virtualMicLabel = "";
     this.micLabel = "";
     this.micProcessing = {};
+    this.captureMode = "browser";
+    this.captureNote = "";
+    this.nativeDevice = "";
     this.monitorBlocked = false;
     this.monitorError = "";
     const postStream = this.postStream;
@@ -541,6 +626,7 @@ export class VoiceEngine {
     this.fallbackEl = null;
     this.fallbackDest = null;
     stream?.getTracks().forEach((t) => t.stop());
+    await stopNativeMic();
     for (const el of [monitorEl, fallbackEl]) {
       if (!el) continue;
       el.pause();
