@@ -4,6 +4,8 @@ import { cn } from "@/utils/cn";
 
 interface Props {
   running: boolean;
+  /** Тестовый режим: голос слышен только в прослушивании, в кабель и приложения не идёт. */
+  preview?: boolean;
   bypass: boolean;
   /** Название захваченного (или выбранного) микрофона. */
   micLabel: string;
@@ -41,7 +43,7 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, bypass, micLabel, appMicLabel, pre, post, onOpenExternal }: Props) {
+export function SignalChain({ running, preview = false, bypass, micLabel, appMicLabel, pre, post, onOpenExternal }: Props) {
   const ext = (e: MergedEntry) => {
     const p = getProcessor(e.id);
     return <Node key={e.id} icon={p.emoji} title={p.name} sub={e.auto ? "найдено автоматически" : "внешняя обработка"} tone="ext" />;
@@ -59,15 +61,23 @@ export function SignalChain({ running, bypass, micLabel, appMicLabel, pre, post,
         <Arrow on={running} />
         <Node icon="🎛️" title="Voicemod Studio" sub={bypass ? "эффекты выключены" : "эффекты голоса"} tone={running ? "on" : "idle"} />
         <Arrow on={running} />
-        <Node icon="🔌" title={appMicLabel || "CABLE Output"} sub="виртуальный микрофон" tone={running ? "on" : "idle"} wide />
-        {post.map((e) => (
+        {preview ? (
+          <Node icon="🎧" title="Наушники" sub="тест: только прослушивание" tone="on" wide />
+        ) : (
+          <Node icon="🔌" title={appMicLabel || "CABLE Output"} sub="виртуальный микрофон" tone={running ? "on" : "idle"} wide />
+        )}
+        {!preview && post.map((e) => (
           <div key={e.id} className="flex items-center gap-2">
             <Arrow on={running} />
             {ext(e)}
           </div>
         ))}
-        <Arrow on={running} />
-        <Node icon="💬" title="Discord · OBS · игра" sub="получают голос" tone="idle" />
+        {!preview && (
+          <>
+            <Arrow on={running} />
+            <Node icon="💬" title="Discord · OBS · игра" sub="получают голос" tone="idle" />
+          </>
+        )}
       </div>
       {pre.length + post.length === 0 && (
         <p className="mt-2 px-1 text-[11px] text-zinc-500">

@@ -47,6 +47,11 @@ export default function App() {
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** Ошибка «нет виртуального микрофона» — для неё предлагаем тестовый запуск без кабеля. */
+  const [noCable, setNoCable] = useState(false);
+  /** Тестовый режим: голос обрабатывается и слышен только в прослушивании, выход в динамики/кабель заглушён. */
+  const [preview, setPreview] = useState(false);
+  const previewRef = useRef(false);
   const [params, setParams] = useState<VoiceParams>(initial.params);
   const [presetId, setPresetId] = useState<string | null>(initial.presetId);
   const [bypass, setBypass] = useState(false);
@@ -185,16 +190,22 @@ export default function App() {
   const start = useCallback(async () => {
     setBusy(true);
     setError("");
+    setNoCable(false);
+    const wantPreview = previewRef.current;
     try {
-      await eng.start({ inputId: inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression: nsEff, postCaptureId: postOn ? postId : "" });
+      await eng.start({ inputId: inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression: nsEff, postCaptureId: postOn ? postId : "", preview: wantPreview });
       // движок мог сам найти кабель (первый запуск до выдачи прав на метки устройств) — запоминаем его
       if (virtualOnly && eng.virtualMicId && eng.virtualMicId !== outputId) setOutputId(eng.virtualMicId);
+      setPreview(wantPreview);
+      if (wantPreview) setMonitor(true); // без кабеля слышно только прослушивание
       setRunning(true);
       setMonitorWarn(eng.monitorError);
       await refreshDevices();
     } catch (e: any) {
       await eng.stop();
       setRunning(false);
+      setPreview(false);
+      setNoCable(e?.name === "VirtualMicError" && e?.problem === "no-virtual" && !wantPreview);
       setError(
         e?.name === "VirtualMicError"
           ? e.message
@@ -221,7 +232,26 @@ export default function App() {
     restartSeq.current++; // отменяет ещё не начатый перезапуск — иначе он запустил бы голос после «Остановить»
     await eng.stop();
     setRunning(false);
+    setPreview(false);
   }, [eng]);
+
+  // обычный запуск (через виртуальный микрофон) и тестовый (без кабеля, только прослушивание)
+  const startNormal = useCallback(() => {
+    previewRef.current = false;
+    return start();
+  }, [start]);
+  const startPreview = useCallback(() => {
+    previewRef.current = true;
+    return start();
+  }, [start]);
+  /** Кабель появился (или установлен), пока шёл тест — перезапуск уже через виртуальный микрофон. */
+  const leavePreview = useCallback(async () => {
+    restartSeq.current++;
+    await eng.stop();
+    setRunning(false);
+    setPreview(false);
+    await startNormal();
+  }, [eng, startNormal]);
 
   // --- Мастер «Создать виртуальный микрофон» ------------------------------------------------------------------
   const plan = useMemo(() => planVirtualMicSetup(devices.outputs, devices.inputs), [devices]);
@@ -260,8 +290,8 @@ export default function App() {
   useEffect(() => {
     if (!autoStart) return;
     setAutoStart(false);
-    if (!running && !busy) start();
-  }, [autoStart, running, busy, start]);
+    if (!running && !busy) void startNormal();
+  }, [autoStart, running, busy, startNormal]);
 
   // смена микрофона/шумоподавления требует перезапуска потока
   const first = useRef(true);
@@ -269,6 +299,7 @@ export default function App() {
     if (first.current) { first.current = false; return; }
     if (!runningRef.current) return;
     const seq = ++restartSeq.current;
+    if (!virtualOnlyRef.current) previewRef.current = false; // строгий режим выключили — тест больше не нужен, голос идёт обычным путём
     (async () => {
       await eng.stop();
       if (seq !== restartSeq.current) return; // пока останавливались, настройки сменились снова (или нажали «Остановить»)
@@ -396,7 +427,7 @@ export default function App() {
             </button>
             <button
               disabled={busy || !supported}
-              onClick={running ? stop : start}
+              onClick={running ? stop : startNormal}
               className={cn(
                 "flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition disabled:opacity-50",
                 running ? "bg-red-500/85 text-white hover:bg-red-500" : "bg-gradient-to-r from-accent to-accent-2 text-ink-950 shadow-lg shadow-accent/25 hover:brightness-110"
@@ -417,13 +448,48 @@ export default function App() {
         )}
         {error && (
           <div role="alert" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">
-            <span>{error}</span>
-            <button onClick={() => setError("")} className="shrink-0 text-red-300 hover:text-white" aria-label="Закрыть">✕</button>
+            <div className="min-w-0">
+              <span>{error}</span>
+              {noCable && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={startPreview}
+                    disabled={busy}
+                    className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-500/25 disabled:opacity-50"
+                  >
+                    🎧 Запустить без виртуального микрофона (тест в наушниках)
+                  </button>
+                  <button
+                    onClick={openWizard}
+                    className="rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/[0.1]"
+                  >
+                    Как установить кабель
+                  </button>
+                </div>
+              )}
+            </div>
+            <button onClick={() => { setError(""); setNoCable(false); }} className="shrink-0 text-red-300 hover:text-white" aria-label="Закрыть">✕</button>
+          </div>
+        )}
+        {running && preview && (
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/30 bg-cyan-500/10 p-3 text-sm text-cyan-100">
+            <span>
+              🎧 Тестовый режим: голос обрабатывается и слышен только в прослушивании — <b>используйте наушники</b>. В Discord / OBS / игры он не попадает.
+              Чтобы отдать голос в другие программы, установите VB-CABLE.
+            </span>
+            <button
+              onClick={leavePreview}
+              disabled={busy}
+              className="shrink-0 rounded-lg border border-cyan-300/40 bg-cyan-400/15 px-3 py-1.5 text-xs font-semibold transition hover:bg-cyan-400/25 disabled:opacity-50"
+            >
+              Запустить через виртуальный микрофон
+            </button>
           </div>
         )}
 
         <SignalChain
           running={running}
+          preview={preview}
           bypass={bypass}
           micLabel={micName}
           appMicLabel={appMicLabel}
@@ -491,6 +557,7 @@ export default function App() {
           <aside className="lg:sticky lg:top-[calc(var(--header-h,68px)+16px)] lg:self-start">
             <LivePanel
               running={running}
+              preview={preview}
               bypass={bypass}
               muted={muted}
               getSpectrum={getSpectrum}
@@ -514,7 +581,7 @@ export default function App() {
             busy={busy}
             startError={error}
             onRescan={openWizard}
-            onStart={start}
+            onStart={startNormal}
             onStop={stop}
             onClose={closeWizard}
           />

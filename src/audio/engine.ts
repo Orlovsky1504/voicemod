@@ -55,6 +55,11 @@ export interface StartOptions {
   noiseSuppression: boolean;
   /** Устройство записи «после внешней обработки» (например CABLE Output). Пусто — не захватывать. */
   postCaptureId?: string;
+  /**
+   * Тестовый режим (без виртуального микрофона): голос обрабатывается, но основной выход молчит —
+   * ни в динамики, ни в приложения он не уходит; слышно только в прослушивании (наушники).
+   */
+  preview?: boolean;
 }
 
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
@@ -102,6 +107,8 @@ export class VoiceEngine {
   /** Реальный id устройства виртуального микрофона, в которое идёт голос ("" — системный выход по умолчанию). */
   virtualMicId = "";
   virtualMicLabel = "";
+  /** Запущен тестовый режим: основной выход заглушен, звук идёт только в прослушивание. */
+  preview = false;
   /** Название физического микрофона, который захвачен. */
   micLabel = "";
   /**
@@ -254,10 +261,12 @@ export class VoiceEngine {
   }
 
   private async startInner(opts: StartOptions) {
-    const virtualOnly = opts.virtualOnly !== false;
+    const preview = opts.preview === true;
+    const virtualOnly = !preview && opts.virtualOnly !== false;
+    this.preview = preview;
     const stream = await this.openPhysicalMic(opts);
     this.stream = stream; // сразу запоминаем — stop() освободит микрофон, даже если проверка маршрута упадёт
-    this.virtualMicId = await this.resolveVirtualMic(opts);
+    this.virtualMicId = preview ? "" : await this.resolveVirtualMic(opts);
     // обработанный микрофон программы (VoiceMeeter Output и т. п.) + выход в ту же программу = петля
     if (wouldLoop(this.micLabel, this.virtualMicLabel)) throw new VirtualMicError("loop");
     stream.getAudioTracks().forEach((t) =>
@@ -374,7 +383,14 @@ export class VoiceEngine {
     // молча играть в динамики по умолчанию нельзя (голос не дошёл бы до приложений, а в колонках был бы слышен).
     const sinkFail = (e: unknown) =>
       new Error(`Не удалось направить звук в виртуальный микрофон «${this.virtualMicLabel || this.virtualMicId}»: ${(e as Error)?.message ?? e}`);
-    if (typeof ctx.setSinkId === "function") {
+    if (preview) {
+      // тестовый режим: граф должен дойти до destination, чтобы часы контекста шли, но громкость нулевая —
+      // голос не уходит ни в динамики по умолчанию, ни в виртуальный кабель
+      const silent = ctx.createGain();
+      silent.gain.value = 0;
+      this.outAnalyser.connect(silent);
+      silent.connect(ctx.destination);
+    } else if (typeof ctx.setSinkId === "function") {
       if (this.virtualMicId) {
         try {
           await ctx.setSinkId(this.virtualMicId);
@@ -497,6 +513,7 @@ export class VoiceEngine {
   /** Освобождение ресурсов без очереди (вызывается уже изнутри очереди). */
   private async stopNow() {
     this.running = false;
+    this.preview = false;
     if (this.reverbTimer) {
       clearTimeout(this.reverbTimer);
       this.reverbTimer = null;
@@ -634,7 +651,7 @@ export class VoiceEngine {
    * раньше сбой глотался, а в интерфейсе оставалось «выбранное» (но не работающее) устройство.
    */
   async setOutputDevice(id: string) {
-    if (!this.running || !id || id === this.virtualMicId) return;
+    if (!this.running || this.preview || !id || id === this.virtualMicId) return;
     if (this.ctx?.setSinkId && !this.fallbackEl) await this.ctx.setSinkId(id);
     else if (this.fallbackEl?.setSinkId) await this.fallbackEl.setSinkId(id);
     else throw new Error("браузер не умеет выбирать устройство вывода");

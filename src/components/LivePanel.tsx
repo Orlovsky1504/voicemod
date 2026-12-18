@@ -2,6 +2,7 @@ import { Badge, Card, Meter, Spectrum, StatusDot } from "./ui";
 
 interface Props {
   running: boolean;
+  preview?: boolean;
   bypass: boolean;
   muted: boolean;
   getSpectrum: () => Uint8Array | null;
@@ -15,7 +16,7 @@ interface Props {
 
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
 export function LivePanel(p: Props) {
-  const state = !p.running ? "Остановлено" : p.muted ? "Микрофон выключен" : p.bypass ? "Оригинал (без эффектов)" : "В эфире";
+  const state = !p.running ? "Остановлено" : p.muted ? "Микрофон выключен" : p.bypass ? "Оригинал (без эффектов)" : p.preview ? "Тест (наушники)" : "В эфире";
   return (
     <Card
       title="Студия"
@@ -31,7 +32,7 @@ export function LivePanel(p: Props) {
       </div>
       <div className="mt-4 space-y-2.5">
         <Meter label="Микрофон" getValue={p.getIn} active={p.running} />
-        <Meter label="В кабель" getValue={p.getOut} active={p.running} />
+        <Meter label={p.preview ? "Результат" : "В кабель"} getValue={p.getOut} active={p.running} />
       </div>
       <div className="mt-4 flex flex-wrap gap-1.5">
         {p.running ? (
