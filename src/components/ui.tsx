@@ -160,7 +160,7 @@ export function Btn({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "rounded-xl px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40",
+        "whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40",
         variant === "primary" && "bg-gradient-to-r from-accent to-accent-2 text-ink-950 shadow-lg shadow-accent/20 hover:brightness-110",
         variant === "ghost" && "border border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09]",
         variant === "danger" && "border border-red-400/30 bg-red-500/10 text-red-200 hover:bg-red-500/20",
@@ -216,7 +216,7 @@ const TONES: Record<Tone, string> = {
 };
 
 export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
-  return <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium", TONES[tone], className)}>{children}</span>;
+  return <span className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", TONES[tone], className)}>{children}</span>;
 }
 
 export function Notice({ tone = "info", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
@@ -230,7 +230,6 @@ export function StatusDot({ on, pulse }: { on: boolean; pulse?: boolean }) {
 /** Горизонтальный индикатор уровня */
 export function Meter({ label, getValue }: { label: string; getValue: () => number }) {
   const bar = useRef<HTMLDivElement>(null);
-  const peak = useRef(0);
   const getRef = useRef(getValue);
   getRef.current = getValue;
   useEffect(() => {
@@ -239,9 +238,9 @@ export function Meter({ label, getValue }: { label: string; getValue: () => numb
       const rms = getRef.current();
       const db = 20 * Math.log10(Math.max(rms, 1e-5));
       const v = Math.min(1, Math.max(0, (db + 60) / 60));
-      peak.current = Math.max(v, peak.current - 0.01);
+      // градиент закреплён на всю шкалу, а уровень лишь «открывает» его — тихий сигнал зелёный, а не красный
       if (bar.current) {
-        bar.current.style.width = `${v * 100}%`;
+        bar.current.style.clipPath = `inset(0 ${(1 - v) * 100}% 0 0)`;
       }
       raf = requestAnimationFrame(loop);
     };
@@ -252,7 +251,7 @@ export function Meter({ label, getValue }: { label: string; getValue: () => numb
     <div className="flex items-center gap-3">
       <span className="w-20 shrink-0 text-xs text-zinc-400">{label}</span>
       <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-black/50">
-        <div ref={bar} className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-yellow-300 to-rose-500" style={{ width: 0 }} />
+        <div ref={bar} className="absolute inset-0 bg-gradient-to-r from-emerald-400 via-yellow-300 to-rose-500" style={{ clipPath: "inset(0 100% 0 0)" }} />
         <div className="absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent_0_calc(10%-1px),rgba(0,0,0,.5)_calc(10%-1px)_10%)]" />
       </div>
     </div>
@@ -268,7 +267,13 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
     const cv = ref.current!;
     const g = cv.getContext("2d")!;
     let raf = 0;
-    const loop = () => {
+    let last = 0;
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      const data = getRef.current();
+      // в простое достаточно редкой перерисовки (нужна лишь для смены размера) — не греем процессор 60 раз в секунду
+      if (!data && now - last < 250) return;
+      last = now;
       const dpr = window.devicePixelRatio || 1;
       const w = cv.clientWidth, h = cv.clientHeight;
       const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
@@ -278,7 +283,6 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
       }
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
-      const data = getRef.current();
       const bars = 48;
       const bw = w / bars;
       for (let i = 0; i < bars; i++) {
@@ -287,17 +291,17 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
         const b = Math.max(a + 1, Math.floor(Math.pow((i + 1) / bars, 2.2) * (data ? data.length * 0.75 : 1)));
         let m = 0;
         if (data) for (let k = a; k < b; k++) m = Math.max(m, data[k]);
-        const v = data ? m / 255 : 0.04 + 0.03 * Math.sin(Date.now() / 600 + i / 3);
+        const v = data ? m / 255 : 0.05;
         const bh = Math.max(2, v * h);
         const grad = g.createLinearGradient(0, h, 0, h - bh);
         grad.addColorStop(0, "rgba(109,124,255,0.9)");
         grad.addColorStop(1, "rgba(34,211,238,0.95)");
         g.fillStyle = data ? grad : "rgba(255,255,255,0.07)";
         g.beginPath();
-        g.roundRect(i * bw + 1, h - bh, Math.max(1, bw - 2), bh, 2);
+        if (typeof g.roundRect === "function") g.roundRect(i * bw + 1, h - bh, Math.max(1, bw - 2), bh, 2);
+        else g.rect(i * bw + 1, h - bh, Math.max(1, bw - 2), bh);
         g.fill();
       }
-      raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);

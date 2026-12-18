@@ -59,6 +59,8 @@ export function RoutePanel(p: Props) {
   const sinks = useMemo(() => p.outputs.filter((d) => !isAliasDevice(d)), [p.outputs]);
   const virtual = useMemo(() => sinks.filter((d) => isVirtualLabel(d.label)), [sinks]);
   const others = useMemo(() => sinks.filter((d) => !isVirtualLabel(d.label)), [sinks]);
+  // для прослушивания виртуальные кабели не годятся: голос ушёл бы в Discord/OBS второй копией
+  const monitorOutputs = useMemo(() => p.outputs.filter((d) => !isVirtualLabel(d.label)), [p.outputs]);
   const found = findVirtualSink(p.outputs);
   const selected = p.outputs.find((d) => d.deviceId === p.outputId);
   const shown = p.running && p.sinkLabel ? p.sinkLabel : selected ? cleanLabel(selected.label) : found ? cleanLabel(found.label) : "";
@@ -214,12 +216,13 @@ export function RoutePanel(p: Props) {
           <Toggle checked={p.monitor} onChange={p.setMonitor} label="Слушать свой голос" hint="Только в наушниках — иначе будет обратная связь" />
           {p.monitor && (
             <div className="mt-3">
-              <Select value={p.outputs.length === 0 || p.outputs.some((d) => d.deviceId === p.monitorId) ? p.monitorId : ""} onChange={p.setMonitorId}>
+              <Select value={monitorOutputs.length === 0 || monitorOutputs.some((d) => d.deviceId === p.monitorId) ? p.monitorId : ""} onChange={p.setMonitorId}>
                 <option value="">Монитор: по умолчанию</option>
-                {p.outputs.map((d, i) => (
+                {monitorOutputs.map((d, i) => (
                   <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Выход ${i + 1}`}</option>
                 ))}
               </Select>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">Виртуальные кабели в списке скрыты: слушать себя через них нельзя.</p>
               {p.monitorWarn && <p className="mt-1.5 text-[11px] text-amber-300">{p.monitorWarn}</p>}
             </div>
           )}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VoiceEngine, listDevices, ensureDeviceLabels, DeviceLists } from "@/audio/engine";
-import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "@/audio/presets";
+import { DEFAULT_PARAMS, PRESETS, VoiceParams, isPitchActive } from "@/audio/presets";
 import {
   ExternalEntry,
   decideNoiseSuppression,
@@ -68,6 +68,19 @@ export default function App() {
   const [autoStart, setAutoStart] = useState(false);
   const wizardApplied = useRef(false);
   const [, setRouteTick] = useState(0); // принудительная перерисовка после смены устройства на лету
+
+  // высота шапки меняется (кнопки переносятся на вторую строку) — боковая панель «прилипает» ровно под ней
+  const headerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const apply = () => document.documentElement.style.setProperty("--vm-header", `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    apply();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const supported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== "undefined";
 
@@ -191,7 +204,11 @@ export default function App() {
     }
   }, [eng, inputIdEff, outputId, virtualOnly, monitorId, nsEff, postOn, postId, refreshDevices]);
 
+  // Номер последнего запроса на перезапуск: устаревшие перезапуски и «Остановить» отменяют отложенный start()
+  const restartGen = useRef(0);
+
   const stop = useCallback(async () => {
+    restartGen.current++;
     await eng.stop();
     setRunning(false);
   }, [eng]);
@@ -240,7 +257,15 @@ export default function App() {
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    if (running) (async () => { await eng.stop(); await start(); })();
+    if (!running) return;
+    const gen = ++restartGen.current;
+    (async () => {
+      await eng.stop();
+      // за время остановки пользователь мог изменить настройки ещё раз (или нажать «Остановить») — тогда этот запуск лишний:
+      // иначе start() вернулся бы раньше времени с устаревшим микрофоном
+      if (gen !== restartGen.current) return;
+      await start();
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputId, nsEff, postOn, postId, virtualOnly]);
   useEffect(() => {
@@ -289,7 +314,8 @@ export default function App() {
   const isPostActive = useCallback(() => eng.postActive, [eng]);
   const getPostError = useCallback(() => eng.postError, [eng]);
 
-  const latency = running ? Math.round(eng.baseLatencyMs + (params.pitch < -5 ? 70 : 50) / 2 + 10) : 0;
+  // питч-шифтер добавляет в среднем полокна задержки, но только когда сдвиг тона включён
+  const latency = running ? Math.round(eng.baseLatencyMs + (isPitchActive(params) ? (params.pitch < -5 ? 70 : 50) / 2 : 0) + 10) : 0;
 
   const sinkSelected = devices.outputs.find((d) => d.deviceId === outputId);
   const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel((sinkSelected ?? findVirtualSink(devices.outputs))?.label ?? "");
@@ -305,8 +331,8 @@ export default function App() {
       </div>
 
       {/* Шапка */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
+      <header ref={headerRef} className="sticky top-0 z-30 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent-2 text-xl shadow-lg shadow-accent/25">🎛️</div>
             <div className="leading-tight">
@@ -322,7 +348,7 @@ export default function App() {
                 onClick={() => setTab(t.id)}
                 aria-current={tab === t.id ? "page" : undefined}
                 className={cn(
-                  "flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition",
+                  "flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition",
                   tab === t.id ? "bg-white/[0.1] text-white" : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
                 )}
               >
@@ -342,7 +368,7 @@ export default function App() {
                   {bypass ? "Эффекты выкл." : "Эффекты вкл."}
                 </Btn>
                 <Btn onClick={() => setMuted(!muted)} className={cn(muted && "!border-red-400/60 !bg-red-500/20 !text-red-200")}>
-                  {muted ? "🔇 Микрофон off" : "🎙 Микрофон on"}
+                  {muted ? "🔇 Микрофон off" : "🎙 Микрофон"}
                 </Btn>
               </>
             )}
@@ -351,7 +377,7 @@ export default function App() {
               onClick={openWizard}
               title="Найти виртуальный кабель, настроить маршрут и запустить голос в один клик"
               className={cn(
-                "flex items-center gap-2 whitespace-nowrap rounded-xl border px-4 py-2.5 text-sm font-semibold transition disabled:opacity-50",
+                "flex items-center gap-2 whitespace-nowrap rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition disabled:opacity-50",
                 virtualMicActive
                   ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
                   : "border-cyan-400/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
@@ -364,7 +390,7 @@ export default function App() {
               disabled={busy || !supported}
               onClick={running ? stop : start}
               className={cn(
-                "flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition disabled:opacity-50",
+                "flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-semibold transition disabled:opacity-50",
                 running ? "bg-red-500/85 text-white hover:bg-red-500" : "bg-gradient-to-r from-accent to-accent-2 text-ink-950 shadow-lg shadow-accent/25 hover:brightness-110"
               )}
             >
@@ -454,7 +480,7 @@ export default function App() {
             {tab === "help" && <HelpPanel />}
           </main>
 
-          <aside className="lg:sticky lg:top-[84px] lg:self-start">
+          <aside className="lg:sticky lg:self-start" style={{ top: "calc(var(--vm-header, 68px) + 16px)" }}>
             <LivePanel
               running={running}
               bypass={bypass}

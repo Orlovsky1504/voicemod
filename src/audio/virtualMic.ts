@@ -18,7 +18,8 @@ export interface DeviceLike {
   label: string;
 }
 
-const VIRTUAL_RE = /cable|vb-audio|voicemeeter|vac\b|virtual audio|virtual cable|virtual mic|blackhole|loopback|soundflower/i;
+// «\bvac\b» — именно слово VAC (Virtual Audio Cable), а не хвост любого слова («Evac», «Ocvac»…)
+const VIRTUAL_RE = /cable|vb-audio|voicemeeter|\bvac\b|virtual audio|virtual cable|virtual mic|blackhole|loopback|soundflower/i;
 /** Системные псевдо-устройства Chromium: «Default - …», «Communications - …». */
 const ALIAS_PREFIX_RE = /^\s*(default|communications|по умолчанию|связь|стандартное устройство)\s*[-–—:]\s*/i;
 
@@ -42,6 +43,18 @@ export function isVirtualLabel(label: string): boolean {
 /** Виртуальное устройство воспроизведения («CABLE Input») — сюда приложение отдаёт голос. */
 export function isVirtualSink(d: DeviceLike): boolean {
   return isVirtualLabel(d.label);
+}
+
+/**
+ * Выход `id` — это виртуальный кабель (или алиас «Default», который на него указывает)?
+ * Слушать себя через него нельзя: голос с «прослушивания» ушёл бы в Discord/OBS второй копией (петля).
+ * Пустой id означает системное устройство по умолчанию.
+ */
+export function isVirtualOutputId(id: string, outputs: readonly DeviceLike[], virtualMicId = ""): boolean {
+  const real = id && id !== "default" && id !== "communications";
+  if (real && virtualMicId && id === virtualMicId) return true;
+  const dev = outputs.find((d) => d.deviceId === (id || "default"));
+  return !!dev && isVirtualLabel(dev.label);
 }
 
 /** Виртуальное устройство записи («CABLE Output») — брать его микрофоном нельзя (петля). */

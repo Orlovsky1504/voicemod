@@ -241,8 +241,23 @@ export function isDeviceLevelPre(e: ExternalEntry): boolean {
 }
 
 /** Найти среди устройств записи «возврат» виртуального кабеля — то, что слышат Discord/OBS после обработки. */
-export function findPostCapture<T extends { label: string }>(inputs: readonly T[]): T | undefined {
-  return inputs.find((d) => /cable output|voicemeeter.*out|vb-audio/i.test(d.label));
+export function findPostCapture<T extends { label: string; deviceId?: string }>(inputs: readonly T[]): T | undefined {
+  const isAlias = (d: T) => d.deviceId === "default" || d.deviceId === "communications" || /^\s*(default|communications|по умолчанию|связь)\s*[-–—:]/i.test(d.label);
+  const score = (d: T) => {
+    const l = d.label;
+    if (/cable(-[a-z])?\s+output/i.test(l)) return 30 - (/cable-[a-z]/i.test(l) ? 5 : 0) - (isAlias(d) ? 10 : 0);
+    if (/voicemeeter.*\b(out|output|aux)\b/i.test(l)) return 20 - (isAlias(d) ? 10 : 0);
+    // «CABLE Input» — это устройство воспроизведения, как «возврат» оно не годится
+    if (/vb-audio/i.test(l) && !/\binput\b/i.test(l)) return 5 - (isAlias(d) ? 3 : 0);
+    return 0;
+  };
+  let best: T | undefined;
+  let bestScore = 0;
+  for (const d of inputs) {
+    const s = score(d);
+    if (s > bestScore) { best = d; bestScore = s; }
+  }
+  return best;
 }
 
 export interface ProcessingVerdict {

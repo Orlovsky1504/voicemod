@@ -24,6 +24,10 @@ export const DEFAULT_PARAMS: VoiceParams = {
   outGain: 0,
 };
 
+/** Сдвиг тона меньше этого порога (полутонов) не обрабатывается питч-шифтером: так нет лишней задержки. */
+export const PITCH_BYPASS_EPS = 0.05;
+export const isPitchActive = (p: Pick<VoiceParams, "pitch">) => Math.abs(p.pitch) >= PITCH_BYPASS_EPS;
+
 export interface VoicePreset {
   id: string;
   name: string;

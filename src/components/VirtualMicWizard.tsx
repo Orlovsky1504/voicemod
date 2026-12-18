@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { Btn, Notice } from "./ui";
 import { VirtualMicPlan, VIRTUAL_CABLE_URL, cleanLabel } from "@/audio/virtualMic";
 import { cn } from "@/utils/cn";
@@ -75,6 +75,13 @@ function CopyLink() {
 
 /** Мастер «Создать виртуальный микрофон»: найти кабель → настроить маршрут → запустить голос. */
 export function VirtualMicWizard(p: Props) {
+  // фокус — в диалог при открытии (клавиатура/скринридер), и возврат на прежний элемент при закрытии
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    return () => prev?.focus?.();
+  }, []);
   // Esc закрывает окно
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && p.onClose();
@@ -88,7 +95,7 @@ export function VirtualMicWizard(p: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
-      <div role="dialog" aria-modal="true" aria-labelledby="vm-wizard-title" className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-white/10 bg-ink-800 p-5 shadow-2xl shadow-black/60">
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="vm-wizard-title" className="max-h-[92vh] w-full max-w-xl overflow-y-auto outline-none rounded-2xl border border-white/10 bg-ink-800 p-5 shadow-2xl shadow-black/60">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent-2 text-xl shadow-lg shadow-accent/25">🎙️</div>

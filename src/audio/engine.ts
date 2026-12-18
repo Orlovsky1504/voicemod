@@ -1,4 +1,4 @@
-import { DEFAULT_PARAMS, VoiceParams } from "./presets";
+import { DEFAULT_PARAMS, VoiceParams, isPitchActive } from "./presets";
 import { WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
 import { sanitizeParams } from "./sanitize";
 import { createSerialQueue } from "@/utils/serial";
@@ -11,6 +11,7 @@ import {
   isSpeakerCaptureLabel,
   isUnsuitableMicLabel,
   isVirtualLabel,
+  isVirtualOutputId,
   wouldLoop,
 } from "./virtualMic";
 
@@ -113,6 +114,9 @@ export class VoiceEngine {
   private inputGain!: GainNode;
   private inAnalyser!: AnalyserNode;
   private pitch!: AudioWorkletNode;
+  private pitchWet!: GainNode;
+  private pitchDry!: GainNode;
+  private pitchSum!: GainNode;
   private ringOsc!: OscillatorNode;
   private ringMul!: GainNode;
   private ringWet!: GainNode;
@@ -156,7 +160,7 @@ export class VoiceEngine {
   private inputGainDb = 0;
   /** start()/stop() выполняются строго по очереди — иначе быстрый перезапуск «теряет» запуск или оставляет поток открытым. */
   private readonly enqueue = createSerialQueue();
-  private tdBuf = new Float32Array(1024);
+  private tdBuf = new Float32Array(2048);
   private fdBuf = new Uint8Array(1024);
 
   private async openMic(opts: StartOptions, idOverride?: string): Promise<MediaStream> {
@@ -286,6 +290,13 @@ export class VoiceEngine {
       channelCountMode: "explicit",
     });
 
+    // Питч-шифтер вносит ~25 мс задержки даже при нулевом сдвиге — без сдвига тона сигнал идёт мимо него
+    this.pitchWet = ctx.createGain();
+    this.pitchWet.gain.value = 0;
+    this.pitchDry = ctx.createGain();
+    this.pitchDry.gain.value = 1;
+    this.pitchSum = ctx.createGain();
+
     // кольцевая модуляция (робот)
     this.ringOsc = ctx.createOscillator();
     this.ringOsc.type = "sine";
@@ -331,9 +342,13 @@ export class VoiceEngine {
     this.source.connect(this.inputGain);
     this.inputGain.connect(this.inAnalyser);
     this.inputGain.connect(this.pitch);
+    this.pitch.connect(this.pitchWet);
+    this.pitchWet.connect(this.pitchSum);
+    this.inputGain.connect(this.pitchDry);
+    this.pitchDry.connect(this.pitchSum);
     // ring
-    this.pitch.connect(this.ringMul);
-    this.pitch.connect(this.ringDry);
+    this.pitchSum.connect(this.ringMul);
+    this.pitchSum.connect(this.ringDry);
     this.ringMul.connect(this.ringWet);
     this.ringDry.connect(this.ringSum);
     this.ringWet.connect(this.ringSum);
@@ -406,7 +421,7 @@ export class VoiceEngine {
     this.monitorEl = mEl;
     this.monitorBlocked = false;
     this.monitorError = "";
-    if (opts.monitorId) await this.routeMonitor(mEl, opts.monitorId);
+    await this.routeMonitor(mEl, opts.monitorId);
     await mEl.play().catch(() => undefined);
 
     // Захват результата внешней обработки: отдельный вход на CABLE Output (читается в обычном, не raw-режиме)
@@ -538,6 +553,9 @@ export class VoiceEngine {
     const sm = (param: AudioParam, v: number) => param.setTargetAtTime(v, t, 0.02);
 
     sm(this.pitch.parameters.get("ratio")!, Math.pow(2, p.pitch / 12));
+    const pitched = isPitchActive(p);
+    sm(this.pitchWet.gain, pitched ? 1 : 0);
+    sm(this.pitchDry.gain, pitched ? 0 : 1);
     // для сильного занижения тона нужно длиннее окно
     this.pitch.parameters.get("window")!.value = p.pitch < -5 ? 0.07 : 0.05;
 
@@ -639,6 +657,13 @@ export class VoiceEngine {
    * (обратная связь с микрофоном). Теперь при сбое мониторинг блокируется, а причина попадает в `monitorError`.
    */
   private async routeMonitor(el: SinkAudio, id: string) {
+    // Нельзя слушать себя через виртуальный кабель: эта копия голоса ушла бы в Discord/OBS (петля).
+    const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
+    if (isVirtualOutputId(id, outputs, this.virtualMicId)) {
+      this.monitorBlocked = true;
+      this.monitorError = "Для прослушивания выбран виртуальный кабель (или он стоит устройством по умолчанию) — голос ушёл бы в Discord/OBS второй копией. Выберите наушники.";
+      return;
+    }
     if (!el.setSinkId) {
       this.monitorBlocked = true;
       this.monitorError = "Браузер не умеет выбирать устройство для прослушивания — мониторинг отключён.";
@@ -665,10 +690,13 @@ export class VoiceEngine {
   getLevels() {
     if (!this.running) return { input: 0, output: 0, post: 0 };
     const rms = (a: AnalyserNode) => {
-      a.getFloatTimeDomainData(this.tdBuf as Float32Array<ArrayBuffer>);
+      // буфер ровно под размер окна анализатора (у входа 1024, у выхода и «после» 2048)
+      const n = Math.min(a.fftSize, this.tdBuf.length);
+      const buf = this.tdBuf.subarray(0, n) as Float32Array<ArrayBuffer>;
+      a.getFloatTimeDomainData(buf);
       let s = 0;
-      for (let i = 0; i < this.tdBuf.length; i++) s += this.tdBuf[i] * this.tdBuf[i];
-      return Math.sqrt(s / this.tdBuf.length);
+      for (let i = 0; i < n; i++) s += buf[i] * buf[i];
+      return Math.sqrt(s / n);
     };
     return {
       input: rms(this.inAnalyser),
