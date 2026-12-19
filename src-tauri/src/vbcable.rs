@@ -113,14 +113,16 @@ fn install_blocking() -> Result<InstallOutcome, String> {
 
         // 3) запуск от имени администратора и ожидание закрытия установщика
         let run = powershell(&format!(
-            "$ErrorActionPreference='Stop'; try {{ Start-Process -FilePath {} -WorkingDirectory {} -Verb RunAs -Wait }} catch {{ [Console]::Error.Write($_.Exception.Message); exit 3 }}",
+            "$ErrorActionPreference='Stop'; try {{ Start-Process -FilePath {} -WorkingDirectory {} -Verb RunAs -Wait }} catch {{ if ($_.Exception.NativeErrorCode -eq 1223) {{ exit 4 }}; [Console]::Error.Write($_.Exception.Message); exit 3 }}",
             ps_quote(&setup.to_string_lossy()),
             ps_quote(&pack_dir.to_string_lossy())
         ))?;
         if !run.status.success() {
             let msg = String::from_utf8_lossy(&run.stderr).trim().to_string();
             // UAC отклонён пользователем: «The operation was canceled by the user.» / «Операция была отменена пользователем.»
-            let cancelled = msg.to_lowercase().contains("cancel") || msg.contains("отменен");
+            // Код 4 — Windows вернула ERROR_CANCELLED (1223): надёжно в любой локали (текст ошибки PowerShell в русской
+            // Windows приходит в кодировке OEM и читается как мусор). Разбор текста оставлен запасным путём.
+            let cancelled = run.status.code() == Some(4) || msg.to_lowercase().contains("cancel") || msg.contains("отменен");
             return Err(if cancelled {
                 "Установка отменена: не получено разрешение администратора (окно UAC).".into()
             } else if msg.is_empty() {

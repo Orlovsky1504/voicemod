@@ -48,6 +48,10 @@ export interface SavedState {
   virtualOnly: boolean;
   /** Читать микрофон через Windows (обычный режим), чтобы работал Equalizer APO; в браузере не действует. */
   nativeCapture: boolean;
+  /** Windows-приложение: запускать голос сразу при старте программы (в том числе при автозапуске с Windows). */
+  autoStartVoice: boolean;
+  /** Windows-приложение: крестик прячет окно в трей, а не закрывает программу (голос продолжает идти). */
+  closeToTray: boolean;
 }
 
 const str = (v: unknown, max = 512) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -67,6 +71,8 @@ export function defaultSaved(): SavedState {
     monitorPost: false,
     virtualOnly: true,
     nativeCapture: true,
+    autoStartVoice: false,
+    closeToTray: true,
   };
 }
 
@@ -95,5 +101,7 @@ export function sanitizeSaved(raw: unknown): SavedState {
     monitorPost: raw.monitorPost === true,
     virtualOnly: raw.virtualOnly !== false, // по умолчанию включено
     nativeCapture: raw.nativeCapture !== false, // по умолчанию включено
+    autoStartVoice: raw.autoStartVoice === true, // по умолчанию выключено
+    closeToTray: raw.closeToTray !== false, // по умолчанию включено
   };
 }

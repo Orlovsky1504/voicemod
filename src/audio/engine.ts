@@ -297,6 +297,10 @@ export class VoiceEngine {
     this.ctx = ctx;
     this.actualSampleRate = ctx.sampleRate;
     this.baseLatencyMs = (ctx.baseLatency || 0) * 1000;
+    // После сна Windows / смены устройства вывода контекст может застрять в «suspended» — голос в трее тихо пропал бы
+    ctx.addEventListener("statechange", () => {
+      if (this.running && this.ctx === ctx && ctx.state === "suspended") void ctx.resume().catch(() => undefined);
+    });
 
     const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: "application/javascript" }));
     try {

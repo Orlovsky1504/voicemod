@@ -66,3 +66,110 @@ export async function getAppMode(): Promise<AppMode> {
     return { portable: false, dataDir: null };
   }
 }
+
+// --- Трей и автозапуск ---------------------------------------------------------------------------------------------
+// VB-CABLE только передаёт звук, который в него кладёт приложение, — голос идёт, пока приложение запущено. Поэтому
+// программа умеет сворачиваться в трей (крестик не обрывает голос) и стартовать вместе с Windows.
+
+export interface ShellInfo {
+  /** Автозапуск с Windows включён. */
+  autostart: boolean;
+  autostartSupported: boolean;
+  /** Крестик прячет окно в трей. */
+  closeToTray: boolean;
+  trayAvailable: boolean;
+  /** Программа запущена из автозагрузки (окно скрыто). */
+  minimizedLaunch: boolean;
+}
+
+export type TrayAction = "toggle-voice";
+
+export async function getShellInfo(): Promise<ShellInfo | null> {
+  const invoke = getInvoke();
+  if (!invoke) return null;
+  try {
+    const r = (await invoke("shell_info")) as Partial<ShellInfo> | null;
+    if (!r || typeof r !== "object") return null;
+    return {
+      autostart: r.autostart === true,
+      autostartSupported: r.autostartSupported === true,
+      closeToTray: r.closeToTray === true,
+      trayAvailable: r.trayAvailable === true,
+      minimizedLaunch: r.minimizedLaunch === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Включает / выключает автозапуск с Windows. Возвращает фактическое состояние; при ошибке бросает исключение. */
+export async function setAutostart(enabled: boolean): Promise<boolean> {
+  const invoke = getInvoke();
+  if (!invoke) throw new Error("Автозапуск доступен только в Windows-приложении.");
+  return (await invoke("shell_set_autostart", { enabled })) === true;
+}
+
+/** Сообщает оболочке, прятать ли окно в трей при закрытии. Возвращает действующее значение (без трея — всегда false). */
+export async function setCloseToTray(enabled: boolean): Promise<boolean> {
+  const invoke = getInvoke();
+  if (!invoke) return false;
+  try {
+    return (await invoke("shell_set_close_to_tray", { enabled })) === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function hideToTray(): Promise<boolean> {
+  const invoke = getInvoke();
+  if (!invoke) return false;
+  try {
+    return (await invoke("shell_hide_to_tray")) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Показывает окно из трея (например, если голос не запустился по команде из меню значка). */
+export async function showWindow(): Promise<void> {
+  const invoke = getInvoke();
+  if (!invoke) return;
+  try {
+    await invoke("shell_show");
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Полный выход из программы (голос останавливается). */
+export async function quitApp(): Promise<void> {
+  const invoke = getInvoke();
+  if (!invoke) return;
+  try {
+    await invoke("shell_quit");
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Подсказка и пункт меню значка в трее показывают, работает ли голос. */
+export async function setTrayRunning(running: boolean): Promise<void> {
+  const invoke = getInvoke();
+  if (!invoke) return;
+  try {
+    await invoke("shell_set_running", { running });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** События меню значка в трее (оболочка шлёт `vm-tray` с фиксированной строкой). Возвращает функцию отписки. */
+export function onTrayAction(cb: (action: TrayAction) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handler = (e: Event) => {
+    const d = (e as CustomEvent<unknown>).detail;
+    if (d === "toggle-voice") cb(d);
+  };
+  window.addEventListener("vm-tray", handler);
+  return () => window.removeEventListener("vm-tray", handler);
+}

@@ -1,6 +1,6 @@
 [package]
 name = "voicemod-studio"
-version = "1.9.1"
+version = "1.10.0"
 description = "Voicemod Studio — изменение голоса в реальном времени с учётом сторонней обработки микрофона"
 authors = ["Orlovsky1504"]
 license = "MIT"
@@ -11,12 +11,14 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 
 # Захват микрофона через WASAPI в обычном (не raw) режиме — см. src/native_mic.rs
 [target.'cfg(windows)'.dependencies]
 cpal = "0.15"
+# Автозапуск с Windows (ключ Run в реестре текущего пользователя) — см. src/autostart.rs
+winreg = "0.55"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"

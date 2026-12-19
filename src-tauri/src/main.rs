@@ -6,8 +6,9 @@
 //! Безопасность:
 //!  - строгий CSP (см. tauri.conf.json), IPC-команд и плагинов с доступом к ФС/сети нет;
 //!  - любая навигация за пределы приложения блокируется (внешних ссылок в UI нет);
-//!  - один экземпляр приложения, повторный запуск просто возвращает фокус окну;
-//!  - IPC-команды: `vbcable_info` / `vbcable_install` (встроенный драйвер VB-CABLE, см. `vbcable.rs`), `app_mode`
+//!  - один экземпляр приложения, повторный запуск просто возвращает фокус окну (и показывает его из трея);
+//!  - значок в трее, крестик прячет окно в трей (голос продолжает идти), автозапуск с Windows — см. `shell.rs`, `autostart.rs`;
+//!  - IPC-команды: `shell_*` (трей, автозапуск), `vbcable_info` / `vbcable_install` (встроенный драйвер VB-CABLE, см. `vbcable.rs`), `app_mode`
 //!    и `native_mic_*` (захват микрофона через Windows в обычном, не raw-режиме — чтобы работал Equalizer APO,
 //!    см. `native_mic.rs`); ничего, что читает или пишет произвольные файлы или ходит в сеть.
 //!
@@ -17,7 +18,9 @@
 // В релизе не показывать консольное окно на Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod native_mic;
+mod shell;
 mod vbcable;
 
 use std::path::PathBuf;
@@ -83,15 +86,24 @@ fn main() {
         .build();
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // Автозапуск Windows при уже работающей программе не должен выдёргивать окно на экран
+            if !autostart::is_minimized_launch(args.iter()) {
+                shell::show_main(app);
             }
         }))
         .plugin(navigation_guard)
+        .manage(shell::ShellState::new(autostart::is_minimized_launch(std::env::args().skip(1))))
+        .on_window_event(|window, event| shell::on_window_event(window, event))
         .invoke_handler(tauri::generate_handler![
             app_mode,
+            shell::shell_info,
+            shell::shell_set_autostart,
+            shell::shell_set_close_to_tray,
+            shell::shell_hide_to_tray,
+            shell::shell_set_running,
+            shell::shell_show,
+            shell::shell_quit,
             vbcable::vbcable_info,
             vbcable::vbcable_install,
             native_mic::native_mic_available,
@@ -102,7 +114,17 @@ fn main() {
         // Окно создаётся здесь (а не из конфига), чтобы в портативном режиме подставить папку данных WebView2.
         .setup(|app| {
             let cfg = app.config().app.windows.first().cloned().ok_or("в tauri.conf.json не описано окно")?;
-            let mut builder = WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
+            // Значок в трее. Если создать не удалось — окно всегда показывается (иначе программу нельзя было бы вернуть).
+            if let Err(e) = shell::init_tray(app.handle()) {
+                eprintln!("значок в трее не создан: {e}");
+            }
+            let state = app.state::<shell::ShellState>();
+            let start_hidden = state.minimized_launch && state.tray_ok();
+            // Путь автозапуска в реестре обновляется, если программу перенесли (в отладочной сборке не трогаем)
+            if !cfg!(debug_assertions) {
+                autostart::refresh_path();
+            }
+            let mut builder = WebviewWindowBuilder::from_config(app.handle(), &cfg)?.visible(!start_hidden);
             if let Some(dir) = portable_data_dir() {
                 builder = builder.data_directory(dir.clone());
             }

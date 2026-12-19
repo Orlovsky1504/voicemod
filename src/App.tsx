@@ -17,7 +17,11 @@ import { HelpPanel } from "@/components/HelpPanel";
 import { LivePanel } from "@/components/LivePanel";
 import { SignalChain } from "@/components/SignalChain";
 import { CableInstallStatus, VirtualMicWizard } from "@/components/VirtualMicWizard";
-import { AppMode, VbCableInfo, errorText, getAppMode, getVbCableInfo, installVbCable } from "@/utils/desktop";
+import { AppPanel } from "@/components/AppPanel";
+import {
+  AppMode, ShellInfo, VbCableInfo, errorText, getAppMode, getShellInfo, getVbCableInfo, hideToTray, installVbCable, isDesktop,
+  onTrayAction, quitApp, setAutostart, setCloseToTray, setTrayRunning, showWindow,
+} from "@/utils/desktop";
 import { nativeMicAvailable } from "@/utils/nativeMic";
 import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
 import { Btn, StatusDot } from "@/components/ui";
@@ -30,17 +34,24 @@ function load(): SavedState {
   return sanitizeSaved(readJson(STORE_KEY));
 }
 
-type Tab = "voice" | "route" | "external" | "help";
+type Tab = "voice" | "route" | "external" | "app" | "help";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "voice", label: "Голос", icon: "🎭" },
   { id: "route", label: "Маршрут", icon: "🔌" },
   { id: "external", label: "Обработка", icon: "🧩" },
+  { id: "app", label: "Программа", icon: "⚙️" },
   { id: "help", label: "Справка", icon: "❓" },
 ];
 
+/** Автозапуск голоса: сколько раз пробуем и как часто (при входе в Windows звук и кабель могут появиться не сразу). */
+const AUTO_TRIES = 24;
+const AUTO_RETRY_MS = 5000;
+
 export default function App() {
   const initial = useMemo(load, []);
+  const desktop = useMemo(isDesktop, []);
+  const tabs = useMemo(() => TABS.filter((t) => t.id !== "app" || desktop), [desktop]);
   const engine = useRef<VoiceEngine>(null as unknown as VoiceEngine);
   if (!engine.current) engine.current = new VoiceEngine();
   const eng = engine.current;
@@ -78,6 +89,30 @@ export default function App() {
     void nativeMicAvailable().then((v) => alive && setNativeAvail(v));
     return () => { alive = false; };
   }, []);
+  // Windows-приложение: трей, автозапуск с Windows, автозапуск голоса
+  const [autoStartVoice, setAutoStartVoice] = useState(initial.autoStartVoice);
+  const [closeToTray, setCloseToTrayState] = useState(initial.closeToTray);
+  const [shell, setShell] = useState<ShellInfo | null>(null);
+  const [autostartOn, setAutostartOn] = useState(false);
+  const [autostartBusy, setAutostartBusy] = useState(false);
+  const [autostartError, setAutostartError] = useState("");
+  /** Автозапуск голоса: сколько попыток осталось (0 — не запускать / уже не нужно). */
+  const autoRun = useRef({ left: desktop && initial.autoStartVoice ? AUTO_TRIES : 0, timer: 0 });
+  const autoStartVoiceRef = useRef(autoStartVoice);
+  autoStartVoiceRef.current = autoStartVoice;
+  /** Одна попытка автозапуска (задаётся эффектом ниже). */
+  const autoAttempt = useRef<() => void>(() => {});
+  /**
+   * Голос оборвался сам (микрофон отключили, пропал кабель, сон Windows) — при включённом автозапуске голоса пробуем
+   * поднять его снова: программа может сидеть в трее, и пользователь об обрыве не узнает.
+   */
+  const rearmAutoRun = useCallback(() => {
+    if (!desktop || !autoStartVoiceRef.current) return;
+    const st = autoRun.current;
+    window.clearTimeout(st.timer);
+    st.left = AUTO_TRIES;
+    st.timer = window.setTimeout(() => autoAttempt.current(), 3000);
+  }, [desktop]);
   const [monitorWarn, setMonitorWarn] = useState("");
   const [wizard, setWizard] = useState({ open: false, scanning: false, error: "" });
   const [autoStart, setAutoStart] = useState(false);
@@ -132,6 +167,7 @@ export default function App() {
           await eng.stop();
           setRunning(false);
           setError("Виртуальный микрофон отключён или удалён — запись остановлена, чтобы голос не ушёл в динамики. Подключите кабель и нажмите «Запустить».");
+          rearmAutoRun();
         }
       } catch {
         /* ignore */
@@ -140,7 +176,7 @@ export default function App() {
     refreshDevices();
     navigator.mediaDevices?.addEventListener?.("devicechange", onChange);
     return () => navigator.mediaDevices?.removeEventListener?.("devicechange", onChange);
-  }, [refreshDevices, eng]);
+  }, [refreshDevices, eng, rearmAutoRun]);
 
   // авто-выбор виртуального микрофона (CABLE Input): первый запуск, смена ПК, устаревший id
   useEffect(() => {
@@ -181,10 +217,10 @@ export default function App() {
   useEffect(() => {
     const data: SavedState = {
       params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain,
-      external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly, nativeCapture,
+      external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray,
     };
     writeJson(STORE_KEY, data);
-  }, [params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture]);
+  }, [params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray]);
 
   // синхронизация с аудио-движком
   useEffect(() => { eng.setParams(params); }, [params, eng, running]);
@@ -199,11 +235,12 @@ export default function App() {
     eng.onEnded = () => {
       setRunning(false);
       setError("Микрофон отключён или недоступен. Подключите устройство и нажмите «Запустить».");
+      rearmAutoRun();
     };
     return () => { eng.onEnded = null; };
-  }, [eng]);
+  }, [eng, rearmAutoRun]);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (): Promise<boolean> => {
     setBusy(true);
     setError("");
     setNoCable(false);
@@ -217,8 +254,10 @@ export default function App() {
       setRunning(true);
       setMonitorWarn(eng.monitorError);
       await refreshDevices();
+      return true;
     } catch (e: any) {
       await eng.stop();
+      if (e?.name === "NotAllowedError") autoRun.current.left = 0; // доступ к микрофону запрещён — повторы бессмысленны
       setRunning(false);
       setPreview(false);
       setNoCable(e?.name === "VirtualMicError" && e?.problem === "no-virtual" && !wantPreview);
@@ -231,6 +270,7 @@ export default function App() {
           ? "Выбранный микрофон не найден. Выберите другое устройство."
           : `Не удалось запустить: ${e?.message || e}`
       );
+      return false;
     } finally {
       setBusy(false);
     }
@@ -244,22 +284,30 @@ export default function App() {
   const runningRef = useRef(running);
   runningRef.current = running;
 
+  const cancelAutoRun = useCallback(() => {
+    autoRun.current.left = 0;
+    window.clearTimeout(autoRun.current.timer);
+  }, []);
+
   const stop = useCallback(async () => {
+    cancelAutoRun(); // пользователь сам остановил голос — автозапуск больше не вмешивается
     restartSeq.current++; // отменяет ещё не начатый перезапуск — иначе он запустил бы голос после «Остановить»
     await eng.stop();
     setRunning(false);
     setPreview(false);
-  }, [eng]);
+  }, [eng, cancelAutoRun]);
 
   // обычный запуск (через виртуальный микрофон) и тестовый (без кабеля, только прослушивание)
   const startNormal = useCallback(() => {
+    cancelAutoRun(); // ручной запуск — повторы автозапуска не нужны
     previewRef.current = false;
     return start();
-  }, [start]);
+  }, [start, cancelAutoRun]);
   const startPreview = useCallback(() => {
+    cancelAutoRun();
     previewRef.current = true;
     return start();
-  }, [start]);
+  }, [start, cancelAutoRun]);
   /** Кабель появился (или установлен), пока шёл тест — перезапуск уже через виртуальный микрофон. */
   const leavePreview = useCallback(async () => {
     restartSeq.current++;
@@ -383,6 +431,78 @@ export default function App() {
 
   useEffect(() => () => { eng.stop(); }, [eng]);
 
+  // --- Трей и автозапуск (Windows-приложение) --------------------------------------------------------------------
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  const startNormalRef = useRef(startNormal);
+  startNormalRef.current = startNormal;
+
+  useEffect(() => {
+    if (!desktop) return;
+    void getShellInfo().then((info) => {
+      if (!info) return;
+      setShell(info);
+      setAutostartOn(info.autostart);
+    });
+  }, [desktop]);
+
+  // «Крестик сворачивает в трей» — настройка хранится у страницы, оболочка узнаёт о ней при запуске и при смене
+  useEffect(() => { void setCloseToTray(closeToTray); }, [closeToTray]);
+  // подсказка и пункт меню значка в трее показывают, работает ли голос
+  useEffect(() => { void setTrayRunning(running); }, [running]);
+
+  // пункт «Запустить / Остановить голос» в меню значка
+  useEffect(() => onTrayAction(async (action) => {
+    if (action !== "toggle-voice" || busyRef.current) return;
+    if (runningRef.current) {
+      await stopRef.current();
+    } else {
+      await startNormalRef.current();
+      // не запустилось (нет кабеля, микрофон занят…) — показываем окно, чтобы было видно причину
+      if (!runningRef.current) void showWindow();
+    }
+  }), []);
+
+  // Автозапуск голоса при старте программы: с повторами, т.к. при входе в Windows звук и кабель появляются не сразу
+  useEffect(() => {
+    const st = autoRun.current;
+    if (!supported) return;
+    let dead = false;
+    const attempt = async () => {
+      if (dead || st.left <= 0) return;
+      if (!autoStartVoiceRef.current) { st.left = 0; return; } // пользователь выключил автозапуск голоса
+      if (runningRef.current) { st.left = 0; return; } // уже запущено (вручную или мастером)
+      if (busyRef.current) { st.timer = window.setTimeout(attempt, 1000); return; } // идёт другой запуск — подождём
+      st.left--;
+      previewRef.current = false;
+      const ok = await startRef.current();
+      if (dead) return;
+      if (ok || st.left <= 0) { st.left = 0; return; }
+      st.timer = window.setTimeout(attempt, AUTO_RETRY_MS);
+    };
+    autoAttempt.current = attempt;
+    if (st.left > 0) st.timer = window.setTimeout(attempt, 800); // даём списку устройств загрузиться
+    return () => { dead = true; window.clearTimeout(st.timer); };
+  }, [supported]);
+
+  const toggleAutostart = useCallback(async (v: boolean) => {
+    setAutostartError("");
+    setAutostartBusy(true);
+    try {
+      const actual = await setAutostart(v);
+      setAutostartOn(actual);
+      if (v && !actual) setAutostartError("Windows не дала включить автозапуск (возможно, запись в автозагрузку запрещена политикой или антивирусом).");
+      // автозапуск без включения голоса почти бессмысленен — предлагаем сразу оба (можно отключить отдельно)
+      if (v && actual) setAutoStartVoice(true);
+    } catch (e) {
+      setAutostartError(errorText(e));
+    } finally {
+      setAutostartBusy(false);
+    }
+  }, []);
+
   const applyPreset = (id: string) => {
     const p = PRESETS.find((x) => x.id === id)!;
     setPresetId(id);
@@ -428,7 +548,7 @@ export default function App() {
           </div>
 
           <nav className="order-3 -mb-1 flex w-full gap-1 overflow-x-auto md:order-none md:mb-0 md:w-auto" aria-label="Разделы">
-            {TABS.map((t) => (
+            {tabs.map((t) => (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
@@ -602,6 +722,23 @@ export default function App() {
                 isPostActive={isPostActive}
                 getPostError={getPostError}
                 openHelp={() => setTab("help")}
+              />
+            )}
+            {tab === "app" && desktop && (
+              <AppPanel
+                info={shell}
+                autostart={autostartOn}
+                onAutostart={toggleAutostart}
+                autostartBusy={autostartBusy}
+                error={autostartError}
+                autoStartVoice={autoStartVoice}
+                setAutoStartVoice={setAutoStartVoice}
+                closeToTray={closeToTray}
+                setCloseToTray={setCloseToTrayState}
+                running={running}
+                portable={appMode.portable}
+                onHide={() => void hideToTray()}
+                onQuit={() => void quitApp()}
               />
             )}
             {tab === "help" && <HelpPanel />}
