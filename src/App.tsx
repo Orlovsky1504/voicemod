@@ -9,7 +9,7 @@ import {
   processingWarnings,
 } from "@/audio/external";
 import { SavedState, sanitizeSaved } from "@/audio/sanitize";
-import { readJson, writeJson } from "@/utils/safe";
+import { isRecord, readJson, writeJson } from "@/utils/safe";
 import { VoicePanel } from "@/components/VoicePanel";
 import { RoutePanel } from "@/components/RoutePanel";
 import { ExternalPanel } from "@/components/ExternalPanel";
@@ -28,6 +28,8 @@ import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
 
 const STORE_KEY = "voicemod-studio-v1";
+/** Служебные отметки Windows-оболочки (не настройки голоса): например, «автозапуск уже включали при первом запуске». */
+const SHELL_KEY = "voicemod-studio-shell-v1";
 
 /** Загрузка настроек: всё, что пришло из localStorage, проходит валидацию. */
 function load(): SavedState {
@@ -96,6 +98,9 @@ export default function App() {
   const [autostartOn, setAutostartOn] = useState(false);
   const [autostartBusy, setAutostartBusy] = useState(false);
   const [autostartError, setAutostartError] = useState("");
+  /** Установленная версия при первом запуске сама добавила себя в автозагрузку — говорим об этом и даём отключить. */
+  const [autostartBanner, setAutostartBanner] = useState(false);
+  const shellRef = useRef<ShellInfo | null>(null);
   /** Автозапуск голоса: сколько попыток осталось (0 — не запускать / уже не нужно). */
   const autoRun = useRef({ left: desktop && initial.autoStartVoice ? AUTO_TRIES : 0, timer: 0 });
   const autoStartVoiceRef = useRef(autoStartVoice);
@@ -443,6 +448,7 @@ export default function App() {
     if (!desktop) return;
     void getShellInfo().then((info) => {
       if (!info) return;
+      shellRef.current = info;
       setShell(info);
       setAutostartOn(info.autostart);
     });
@@ -479,7 +485,15 @@ export default function App() {
       previewRef.current = false;
       const ok = await startRef.current();
       if (dead) return;
-      if (ok || st.left <= 0) { st.left = 0; return; }
+      if (ok) { st.left = 0; return; }
+      if (st.left <= 0) {
+        // окончательная неудача (нет разрешения на микрофон, кабель так и не появился). Если программа стартовала скрыто, в трее,
+        // пользователь иначе не узнал бы, что голоса нет, — показываем окно: там видна причина.
+        st.left = 0;
+        const info = shellRef.current ?? (await getShellInfo());
+        if (!dead && info?.minimizedLaunch && !runningRef.current) void showWindow();
+        return;
+      }
       st.timer = window.setTimeout(attempt, AUTO_RETRY_MS);
     };
     autoAttempt.current = attempt;
@@ -502,6 +516,34 @@ export default function App() {
       setAutostartBusy(false);
     }
   }, []);
+
+  // Первый запуск установленной версии: добавляем программу в автозагрузку один раз (VB-CABLE без работающей программы
+  // молчит, а «забытый» переключатель — частая причина тишины). Дальше решает пользователь: баннер и переключатель
+  // позволяют отключить. Портативную версию без просьбы пользователя в реестр не пишем.
+  useEffect(() => {
+    if (!desktop) return;
+    let alive = true;
+    void (async () => {
+      const [info, mode] = await Promise.all([getShellInfo(), getAppMode()]);
+      if (!alive || !info) return;
+      const flags = readJson(SHELL_KEY);
+      if (isRecord(flags) && flags.autostartOffered === true) return;
+      writeJson(SHELL_KEY, { autostartOffered: true });
+      if (mode.portable || info.autostart || !info.autostartSupported) return;
+      try {
+        const actual = await setAutostart(true);
+        if (!alive) return;
+        setAutostartOn(actual);
+        if (actual) {
+          setAutoStartVoice(true);
+          setAutostartBanner(true);
+        }
+      } catch (e) {
+        if (alive) setAutostartError(errorText(e));
+      }
+    })();
+    return () => { alive = false; };
+  }, [desktop]);
 
   const applyPreset = (id: string) => {
     const p = PRESETS.find((x) => x.id === id)!;
@@ -636,6 +678,28 @@ export default function App() {
               )}
             </div>
             <button onClick={() => { setError(""); setNoCable(false); }} className="shrink-0 text-red-300 hover:text-white" aria-label="Закрыть">✕</button>
+          </div>
+        )}
+        {autostartBanner && (
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/10 p-3 text-sm text-indigo-100">
+            <span>
+              🚀 Voicemod Studio добавлена в автозагрузку: при входе в Windows она запустится свёрнутой в трей и сама включит голос — тогда VB-CABLE всегда
+              получает звук. Закрытие окна убирает программу в трей, а не завершает её.
+            </span>
+            <span className="flex shrink-0 gap-2">
+              <button
+                onClick={() => { void toggleAutostart(false); setAutostartBanner(false); }}
+                className="rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/[0.1]"
+              >
+                Отключить автозапуск
+              </button>
+              <button
+                onClick={() => setAutostartBanner(false)}
+                className="rounded-lg border border-accent/40 bg-accent/20 px-3 py-1.5 text-xs font-semibold transition hover:bg-accent/30"
+              >
+                Понятно
+              </button>
+            </span>
           </div>
         )}
         {running && preview && (
