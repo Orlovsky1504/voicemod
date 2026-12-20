@@ -1,2 +1,2 @@
-ccb1452859793d00a15eb1aab515f90a9fa697e743b566da4df240d0607c9fbd  Voicemod-Studio-1.9.1-portable.exe
-4c6095b239f0d6af881d86b0d10f9b06238c7c625be6be01666033c350878441  Voicemod-Studio-Portable-1.9.1.zip
+ba3aec203ff4fa6c70b495870f7bc0bb9104c3cb26cac2ba813222c66921514d  Voicemod-Studio-1.10.0-portable.exe
+8066a51fb35c44d01e7d3566bdddcce0f55d6b0b7ceab7fb5c89bf2e4cf763a4  Voicemod-Studio-Portable-1.10.0.zip
