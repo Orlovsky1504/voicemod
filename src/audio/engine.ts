@@ -1,5 +1,7 @@
 import { DEFAULT_PARAMS, VoiceParams } from "./presets";
 import { NATIVE_FEED_NAME, WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
+import { CLICK_GATE_SOURCE, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
+import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
 import { sanitizeParams } from "./sanitize";
 import { createSerialQueue } from "@/utils/serial";
 import { nativeMicAvailable, startNativeMic, stopNativeMic } from "@/utils/nativeMic";
@@ -135,9 +137,17 @@ export class VoiceEngine {
   /** Почему мониторинг заблокирован (устройство для прослушивания недоступно). Пусто — всё в порядке. */
   monitorError = "";
 
+  /** Сколько щелчков клавиатуры/мыши подавлено с запуска (счётчик из подавителя). */
+  gateClicks = 0;
+
   private stream: MediaStream | null = null;
   private source: AudioNode | null = null;
   private inputGain!: GainNode;
+  private gateNode: AudioWorkletNode | null = null;
+  private gateSend!: GainNode;
+  private gateDirect!: GainNode;
+  private cleanBus!: GainNode;
+  private clickGate: ClickGateSettings = { ...DEFAULT_CLICK_GATE };
   private inAnalyser!: AnalyserNode;
   private pitch!: AudioWorkletNode;
   private ringOsc!: OscillatorNode;
@@ -302,7 +312,7 @@ export class VoiceEngine {
       if (this.running && this.ctx === ctx && ctx.state === "suspended") void ctx.resume().catch(() => undefined);
     });
 
-    const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: "application/javascript" }));
+    const url = URL.createObjectURL(new Blob([WORKLET_SOURCE, "\n", CLICK_GATE_SOURCE], { type: "application/javascript" }));
     try {
       await ctx.audioWorklet.addModule(url);
     } finally {
@@ -322,6 +332,24 @@ export class VoiceEngine {
       channelCount: 1,
       channelCountMode: "explicit",
     });
+
+    // подавитель щелчков клавиатуры и мыши: между усилением микрофона и остальным трактом (его слышит и «чистый» режим).
+    // Выключен — сигнал идёт напрямую, без задержки; включён — через STFT-процессор (+≈11 мс).
+    this.gateNode = new AudioWorkletNode(ctx, GATE_NAME, {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      channelCount: 1,
+      channelCountMode: "explicit",
+    });
+    this.gateClicks = 0;
+    this.gateNode.port.onmessage = (e: MessageEvent) => {
+      const d = e.data as { type?: string; clicks?: number } | null;
+      if (d && d.type === "stats" && typeof d.clicks === "number") this.gateClicks = d.clicks;
+    };
+    this.gateSend = ctx.createGain();
+    this.gateDirect = ctx.createGain();
+    this.cleanBus = ctx.createGain();
 
     // кольцевая модуляция (робот)
     this.ringOsc = ctx.createOscillator();
@@ -367,7 +395,12 @@ export class VoiceEngine {
     // Граф
     this.source.connect(this.inputGain);
     this.inputGain.connect(this.inAnalyser);
-    this.inputGain.connect(this.pitch);
+    this.inputGain.connect(this.gateSend);
+    this.gateSend.connect(this.gateNode);
+    this.gateNode.connect(this.cleanBus);
+    this.inputGain.connect(this.gateDirect);
+    this.gateDirect.connect(this.cleanBus);
+    this.cleanBus.connect(this.pitch);
     // ring
     this.pitch.connect(this.ringMul);
     this.pitch.connect(this.ringDry);
@@ -394,7 +427,7 @@ export class VoiceEngine {
     this.revSum.connect(this.wetGain);
     this.wetGain.connect(this.master);
     // чистый сигнал (bypass)
-    this.inputGain.connect(this.dryGain);
+    this.cleanBus.connect(this.dryGain);
     this.dryGain.connect(this.master);
     this.master.connect(this.limiter);
     this.limiter.connect(this.outAnalyser);
@@ -459,6 +492,7 @@ export class VoiceEngine {
     if (opts.postCaptureId) await this.openPostCapture(ctx, opts);
 
     this.running = true;
+    this.applyClickGate(true);
     this.applyParams();
     this.applyBypass();
     this.applyMonitor();
@@ -605,6 +639,9 @@ export class VoiceEngine {
       this.reverbTimer = null;
     }
     this.postActive = false;
+    this.gateNode?.port.close();
+    this.gateNode = null;
+    this.gateClicks = 0;
     this.virtualMicId = "";
     this.virtualMicLabel = "";
     this.micLabel = "";
@@ -692,6 +729,50 @@ export class VoiceEngine {
     sm(this.revDry.gain, 1 - p.reverbMix * 0.35);
 
     sm(this.master.gain, this.muted ? 0 : Math.pow(10, p.outGain / 20));
+  }
+
+  /** Настройки подавителя щелчков клавиатуры и мыши (включение, сила, чувствительность, записанные профили). */
+  setClickGate(s: ClickGateSettings) {
+    this.clickGate = s;
+    if (this.running) this.applyClickGate(false);
+  }
+
+  private applyClickGate(instant: boolean) {
+    const ctx = this.ctx;
+    if (!ctx || !this.gateNode) return;
+    const on = this.clickGate.enabled;
+    const t = ctx.currentTime;
+    const tc = instant ? 0.001 : 0.012;
+    this.gateSend.gain.setTargetAtTime(on ? 1 : 0, t, tc);
+    this.gateDirect.gain.setTargetAtTime(on ? 0 : 1, t, tc);
+    this.gateNode.port.postMessage(gateMessage(this.clickGate));
+  }
+
+  /**
+   * «Тап» на микрофонный сигнал (после усиления, до подавителя): блоки по 1024 отсчёта уходят в `onChunk`.
+   * Нужен для записи образцов щелчков, когда голос уже запущен. Если голос не запущен — null.
+   */
+  async openTap(onChunk: (c: Float32Array) => void): Promise<{ sampleRate: number; close: () => void } | null> {
+    const ctx = this.ctx;
+    if (!this.running || !ctx || !this.inputGain) return null;
+    const tap = new AudioWorkletNode(ctx, TAP_NAME, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit" });
+    // у узла должен быть путь к выходу, иначе браузер его не вызывает; громкость нулевая — звука нет
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    tap.port.onmessage = (e: MessageEvent) => {
+      if (e.data instanceof Float32Array) onChunk(e.data);
+    };
+    this.inputGain.connect(tap);
+    tap.connect(mute);
+    mute.connect(ctx.destination);
+    return {
+      sampleRate: ctx.sampleRate,
+      close: () => {
+        tap.port.onmessage = null;
+        try { this.inputGain?.disconnect(tap); } catch { /* граф уже разобран */ }
+        try { tap.disconnect(); mute.disconnect(); } catch { /* ignore */ }
+      },
+    };
   }
 
   setBypass(b: boolean) {

@@ -13,6 +13,8 @@ interface Props {
   appMicLabel: string;
   pre: MergedEntry[];
   post: MergedEntry[];
+  /** Подавитель щелчков клавиатуры и мыши включён. */
+  clickGate?: boolean;
   onOpenExternal: () => void;
 }
 
@@ -43,7 +45,7 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, preview = false, bypass, micLabel, appMicLabel, pre, post, onOpenExternal }: Props) {
+export function SignalChain({ running, preview = false, bypass, micLabel, appMicLabel, pre, post, clickGate = false, onOpenExternal }: Props) {
   const ext = (e: MergedEntry) => {
     const p = getProcessor(e.id);
     return <Node key={e.id} icon={p.emoji} title={p.name} sub={e.auto ? "найдено автоматически" : "внешняя обработка"} tone="ext" />;
@@ -58,6 +60,12 @@ export function SignalChain({ running, preview = false, bypass, micLabel, appMic
             {ext(e)}
           </div>
         ))}
+        {clickGate && (
+          <>
+            <Arrow on={running} />
+            <Node icon="⌨️" title="Без щелчков" sub="клавиатура и мышь" tone={running ? "on" : "idle"} />
+          </>
+        )}
         <Arrow on={running} />
         <Node icon="🎛️" title="Voicemod Studio" sub={bypass ? "эффекты выключены" : "эффекты голоса"} tone={running ? "on" : "idle"} />
         <Arrow on={running} />

@@ -3,6 +3,7 @@
 
 import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "./presets";
 import { ExternalEntry, sanitizeExternal } from "./external";
+import { ClickGateSettings, DEFAULT_CLICK_GATE, sanitizeClickGate } from "./clickProfile";
 import { clampNum, isRecord } from "@/utils/safe";
 
 export const PARAM_RANGES: Record<keyof VoiceParams, [number, number]> = {
@@ -52,6 +53,8 @@ export interface SavedState {
   autoStartVoice: boolean;
   /** Windows-приложение: крестик прячет окно в трей, а не закрывает программу (голос продолжает идти). */
   closeToTray: boolean;
+  /** Подавление звуков клавиатуры и мыши: включено ли, сила, чувствительность и записанные профили. */
+  clickGate: ClickGateSettings;
 }
 
 const str = (v: unknown, max = 512) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -73,6 +76,7 @@ export function defaultSaved(): SavedState {
     nativeCapture: true,
     autoStartVoice: false,
     closeToTray: true,
+    clickGate: { ...DEFAULT_CLICK_GATE, profiles: { key: null, mouse: null } },
   };
 }
 
@@ -103,5 +107,6 @@ export function sanitizeSaved(raw: unknown): SavedState {
     nativeCapture: raw.nativeCapture !== false, // по умолчанию включено
     autoStartVoice: raw.autoStartVoice === true, // по умолчанию выключено
     closeToTray: raw.closeToTray !== false, // по умолчанию включено
+    clickGate: sanitizeClickGate(raw.clickGate),
   };
 }

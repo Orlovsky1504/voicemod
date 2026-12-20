@@ -18,6 +18,9 @@ import { LivePanel } from "@/components/LivePanel";
 import { SignalChain } from "@/components/SignalChain";
 import { CableInstallStatus, VirtualMicWizard } from "@/components/VirtualMicWizard";
 import { AppPanel } from "@/components/AppPanel";
+import { ClickPanel } from "@/components/ClickPanel";
+import { ClickGateSettings } from "@/audio/clickProfile";
+import { GATE_LATENCY_SAMPLES } from "@/audio/clickGateWorklet";
 import {
   AppMode, ShellInfo, VbCableInfo, errorText, getAppMode, getShellInfo, getVbCableInfo, hideToTray, installVbCable, isDesktop,
   onTrayAction, quitApp, setAutostart, setCloseToTray, setTrayRunning, showWindow,
@@ -36,10 +39,11 @@ function load(): SavedState {
   return sanitizeSaved(readJson(STORE_KEY));
 }
 
-type Tab = "voice" | "route" | "external" | "app" | "help";
+type Tab = "voice" | "clicks" | "route" | "external" | "app" | "help";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "voice", label: "Голос", icon: "🎭" },
+  { id: "clicks", label: "Клики", icon: "⌨️" },
   { id: "route", label: "Маршрут", icon: "🔌" },
   { id: "external", label: "Обработка", icon: "🧩" },
   { id: "app", label: "Программа", icon: "⚙️" },
@@ -84,6 +88,7 @@ export default function App() {
   const [monitorPost, setMonitorPost] = useState(initial.monitorPost);
   const [virtualOnly, setVirtualOnly] = useState(initial.virtualOnly);
   const [nativeCapture, setNativeCapture] = useState(initial.nativeCapture);
+  const [clickGate, setClickGate] = useState<ClickGateSettings>(initial.clickGate);
   /** Windows-приложение умеет читать микрофон в обычном режиме (там работает Equalizer APO). */
   const [nativeAvail, setNativeAvail] = useState(false);
   useEffect(() => {
@@ -222,10 +227,10 @@ export default function App() {
   useEffect(() => {
     const data: SavedState = {
       params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain,
-      external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray,
+      external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray, clickGate,
     };
     writeJson(STORE_KEY, data);
-  }, [params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray]);
+  }, [params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray, clickGate]);
 
   // синхронизация с аудио-движком
   useEffect(() => { eng.setParams(params); }, [params, eng, running]);
@@ -234,6 +239,7 @@ export default function App() {
   useEffect(() => { eng.setMonitor(monitor); }, [monitor, eng, running]);
   useEffect(() => { eng.setMonitorPost(monitorPost); }, [monitorPost, eng, running]);
   useEffect(() => { eng.setInputGain(inputGain); }, [inputGain, eng, running]);
+  useEffect(() => { eng.setClickGate(clickGate); }, [clickGate, eng, running]);
 
   // микрофон отключили / устройство пропало во время работы
   useEffect(() => {
@@ -558,12 +564,14 @@ export default function App() {
   const getIn = useCallback(() => eng.getLevels().input, [eng]);
   const getOut = useCallback(() => eng.getLevels().output, [eng]);
   const getLevels = useCallback(() => eng.getLevels(), [eng]);
+  const getGateClicks = useCallback(() => eng.gateClicks, [eng]);
   const isPostActive = useCallback(() => eng.postActive, [eng]);
   const getPostError = useCallback(() => eng.postError, [eng]);
 
   // питч-шифтер вносит задержку только при ненулевом сдвиге тона (и если эффекты не обойдены)
   const pitchActive = !bypass && Math.abs(params.pitch) >= 0.01;
-  const latency = running ? Math.round(eng.baseLatencyMs + (pitchActive ? (params.pitch < -5 ? 70 : 50) / 2 : 0) + 10) : 0;
+  const gateMs = clickGate.enabled ? (GATE_LATENCY_SAMPLES / eng.actualSampleRate) * 1000 : 0; // подавитель щелчков
+  const latency = running ? Math.round(eng.baseLatencyMs + (pitchActive ? (params.pitch < -5 ? 70 : 50) / 2 : 0) + gateMs + 10) : 0;
 
   const sinkSelected = devices.outputs.find((d) => d.deviceId === outputId);
   const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel((sinkSelected ?? findVirtualSink(devices.outputs))?.label ?? "");
@@ -726,12 +734,16 @@ export default function App() {
           appMicLabel={appMicLabel}
           pre={pre}
           post={post}
+          clickGate={clickGate.enabled}
           onOpenExternal={() => setTab("external")}
         />
 
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
           <main className="min-w-0">
             {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} />}
+            {tab === "clicks" && (
+              <ClickPanel running={running} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputId} getClicks={getGateClicks} />
+            )}
             {tab === "route" && (
               <RoutePanel
                 running={running}

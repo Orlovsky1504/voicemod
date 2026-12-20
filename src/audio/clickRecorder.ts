@@ -1,0 +1,197 @@
+// Запись образцов щелчков: микрофон + события нажатий в окне приложения.
+//
+// Пока идёт запись, пользователь нажимает клавиши (или кликает мышью) — приложение слушает микрофон и запоминает
+// момент каждого события. Анализ (clickProfile.analyzeClicks) находит рядом с событием реальный звук удара.
+// Звук берётся из уже запущенного голоса (тот же тракт, что услышит подавитель) либо — если голос выключен —
+// из отдельного короткого захвата микрофона.
+
+import { analyzeClicks, ClickAnalysis, ClickEvent, ClickKind } from "./clickProfile";
+import { CLICK_GATE_SOURCE, TAP_NAME } from "./clickGateWorklet";
+import type { VoiceEngine } from "./engine";
+
+export interface TapSource {
+  sampleRate: number;
+  close: () => void;
+}
+
+export interface RecorderStatus {
+  /** Сколько событий (нажатий/кликов) поймано. */
+  events: number;
+  /** Секунд записано. */
+  seconds: number;
+  /** Громкость микрофона 0..1 (RMS последнего блока). */
+  level: number;
+}
+
+export interface RecorderOptions {
+  kind: ClickKind;
+  engine: VoiceEngine;
+  /** Микрофон для отдельного захвата, когда голос не запущен. */
+  inputId: string;
+  onStatus: (s: RecorderStatus) => void;
+}
+
+/** Максимальная длина записи — страховка от забытой записи. */
+export const MAX_RECORD_SECONDS = 120;
+
+/** Отдельный захват микрофона (голос не запущен): сырой сигнал без обработки браузера. */
+async function openStandaloneTap(inputId: string, onChunk: (c: Float32Array) => void): Promise<TapSource> {
+  const base: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { ...base, deviceId: inputId ? { exact: inputId } : undefined } });
+  } catch (e) {
+    const name = (e as { name?: string })?.name;
+    if (inputId && (name === "OverconstrainedError" || name === "NotFoundError")) stream = await navigator.mediaDevices.getUserMedia({ audio: base });
+    else throw e;
+  }
+  const ctx = new AudioContext({ latencyHint: "interactive" });
+  try {
+    const url = URL.createObjectURL(new Blob([CLICK_GATE_SOURCE], { type: "application/javascript" }));
+    try {
+      await ctx.audioWorklet.addModule(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    const src = ctx.createMediaStreamSource(stream);
+    const tap = new AudioWorkletNode(ctx, TAP_NAME, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit" });
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    tap.port.onmessage = (e: MessageEvent) => {
+      if (e.data instanceof Float32Array) onChunk(e.data);
+    };
+    src.connect(tap);
+    tap.connect(mute);
+    mute.connect(ctx.destination);
+    if (ctx.state === "suspended") await ctx.resume();
+    return {
+      sampleRate: ctx.sampleRate,
+      close: () => {
+        tap.port.onmessage = null;
+        stream.getTracks().forEach((t) => t.stop());
+        void ctx.close().catch(() => undefined);
+      },
+    };
+  } catch (e) {
+    stream.getTracks().forEach((t) => t.stop());
+    void ctx.close().catch(() => undefined);
+    throw e;
+  }
+}
+
+function median(a: number[]): number {
+  const s = [...a].sort((x, y) => x - y);
+  return s.length ? s[Math.floor((s.length - 1) / 2)] : 0;
+}
+
+/**
+ * Идёт запись: `finish()` завершает её и возвращает анализ, `cancel()` — отбрасывает.
+ * Для вычисления позиции события в записи используется общая «линейка» время↔отсчёты по приходу блоков
+ * (медиана смещений — устойчива к задержкам главного потока).
+ */
+export class ClickRecording {
+  private chunks: Float32Array[] = [];
+  private total = 0;
+  private marks: { perf: number; total: number }[] = [];
+  private firstPerf = 0;
+  private events: { kind: ClickKind; perf: number }[] = [];
+  private level = 0;
+  private lastStatus = 0;
+  private tap: TapSource | null = null;
+  private done = false;
+  private readonly started = performance.now();
+
+  private constructor(private readonly opts: RecorderOptions) {}
+
+  static async start(opts: RecorderOptions): Promise<ClickRecording> {
+    const rec = new ClickRecording(opts);
+    const onChunk = (c: Float32Array) => rec.push(c);
+    const viaEngine = await opts.engine.openTap(onChunk);
+    rec.tap = viaEngine ?? (await openStandaloneTap(opts.inputId, onChunk));
+    rec.listen();
+    return rec;
+  }
+
+  /** Записывается ли звук из запущенного голоса (иначе — из отдельного захвата микрофона). */
+  get viaEngine(): boolean {
+    return this.opts.engine.running;
+  }
+
+  private push(c: Float32Array) {
+    if (this.done) return;
+    const now = performance.now();
+    if (!this.chunks.length) this.firstPerf = now;
+    this.chunks.push(c);
+    this.total += c.length;
+    this.marks.push({ perf: now, total: this.total });
+    let s = 0;
+    for (let i = 0; i < c.length; i++) s += c[i] * c[i];
+    this.level = Math.sqrt(s / c.length);
+    if (now - this.lastStatus > 100) this.emit();
+  }
+
+  private emit() {
+    this.lastStatus = performance.now();
+    this.opts.onStatus({ events: this.events.length, seconds: this.tap ? (this.lastStatus - this.started) / 1000 : 0, level: this.level });
+  }
+
+  private readonly onKey = (e: KeyboardEvent) => {
+    if (this.done || this.opts.kind !== "key") return;
+    // служебные клавиши: Esc — выход из записи (обрабатывает интерфейс), остальное — удары
+    if (e.key === "Escape") return;
+    if (e.type === "keydown" && e.repeat) return;
+    // чтобы пробел/Enter не нажимали кнопки интерфейса во время записи
+    e.preventDefault();
+    this.events.push({ kind: "key", perf: performance.now() });
+    this.emit();
+  };
+
+  private readonly onMouse = (e: MouseEvent) => {
+    if (this.done || this.opts.kind !== "mouse") return;
+    const target = e.target as Element | null;
+    if (target && typeof target.closest === "function" && target.closest("[data-click-ignore]")) return;
+    this.events.push({ kind: "mouse", perf: performance.now() });
+    this.emit();
+  };
+
+  private listen() {
+    window.addEventListener("keydown", this.onKey, true);
+    window.addEventListener("keyup", this.onKey, true);
+    window.addEventListener("mousedown", this.onMouse, true);
+    window.addEventListener("mouseup", this.onMouse, true);
+  }
+
+  private unlisten() {
+    window.removeEventListener("keydown", this.onKey, true);
+    window.removeEventListener("keyup", this.onKey, true);
+    window.removeEventListener("mousedown", this.onMouse, true);
+    window.removeEventListener("mouseup", this.onMouse, true);
+  }
+
+  cancel() {
+    if (this.done) return;
+    this.done = true;
+    this.unlisten();
+    this.tap?.close();
+    this.tap = null;
+  }
+
+  /** Завершить запись и построить профиль. */
+  finish(): { analysis: ClickAnalysis; seconds: number; events: number } {
+    const sr = this.tap?.sampleRate ?? 48000;
+    this.cancel();
+    const samples = new Float32Array(this.total);
+    let o = 0;
+    for (const c of this.chunks) {
+      samples.set(c, o);
+      o += c.length;
+    }
+    // линейка время → отсчёт: index = a + sr·(t − t0)/1000, a — медиана смещений по приходу блоков
+    const offsets = this.marks.map((m) => m.total - (sr * (m.perf - this.firstPerf)) / 1000);
+    const a = median(offsets);
+    const events: ClickEvent[] = this.events
+      .map((e) => ({ kind: e.kind, index: Math.round(a + (sr * (e.perf - this.firstPerf)) / 1000) }))
+      .filter((e) => e.index > 0 && e.index < samples.length);
+    return { analysis: analyzeClicks(samples, sr, events), seconds: samples.length / sr, events: this.events.length };
+  }
+}

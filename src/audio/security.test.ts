@@ -29,6 +29,18 @@ describe("Валидация localStorage", () => {
     expect(s.monitorPost).toBe(false);
   });
 
+  it("saved: подавитель щелчков — мусор отбрасывается, корректный профиль сохраняется", () => {
+    expect(sanitizeSaved({ clickGate: "x" }).clickGate.enabled).toBe(false);
+    expect(sanitizeSaved({}).clickGate.profiles).toEqual({ key: null, mouse: null });
+    const bands = Array.from({ length: 64 }, (_, i) => (i > 5 && i < 30 ? 1 : 0));
+    const s = sanitizeSaved({ clickGate: { enabled: true, strength: 0.3, sensitivity: 2, profiles: { key: { bands, decayMs: 25, count: 12, consistency: 0.9 }, mouse: { bands: [1] } } } });
+    expect(s.clickGate.enabled).toBe(true);
+    expect(s.clickGate.strength).toBe(0.3);
+    expect(s.clickGate.sensitivity).toBe(1);
+    expect(s.clickGate.profiles.key?.count).toBe(12);
+    expect(s.clickGate.profiles.mouse).toBeNull();
+  });
+
   it("не осталось полей профиля APO", () => {
     const s = sanitizeSaved({ eq: { bands: [] }, apoDevice: "x" }) as unknown as Record<string, unknown>;
     expect(s.eq).toBeUndefined();
