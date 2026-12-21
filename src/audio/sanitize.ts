@@ -17,6 +17,8 @@ export const PARAM_RANGES: Record<keyof VoiceParams, [number, number]> = {
   reverbMix: [0, 1],
   reverbSize: [0.3, 4],
   outGain: [-24, 12],
+  radio: [0, 1],
+  radioNoise: [0, 1],
 };
 
 export function sanitizeParams(raw: unknown): VoiceParams {

@@ -47,3 +47,19 @@ describe("Валидация localStorage", () => {
     expect(s.apoDevice).toBeUndefined();
   });
 });
+
+describe("пресет SCP-049 по рации", () => {
+  it("есть в списке, параметры радио в допустимых пределах", async () => {
+    const { PRESETS } = await import("./presets");
+    const p = PRESETS.find((x) => x.id === "scp049");
+    expect(p).toBeDefined();
+    const s = sanitizeParams({ ...DEFAULT_PARAMS, ...p!.params });
+    expect(s.radio).toBe(1);
+    expect(s.radioNoise).toBeGreaterThan(0);
+    expect(s.pitch).toBeLessThan(0);
+  });
+  it("старые сохранения без радио получают 0, мусор отбрасывается", () => {
+    expect(sanitizeParams({ pitch: 2 }).radio).toBe(0);
+    expect(sanitizeParams({ radio: 9, radioNoise: "x" })).toMatchObject({ radio: 1, radioNoise: 0 });
+  });
+});

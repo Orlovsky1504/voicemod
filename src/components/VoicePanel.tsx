@@ -70,6 +70,12 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset }: P
               <Slider label="Повторы" value={params.echoFeedback} min={0} max={0.9} step={0.01} defaultValue={DEFAULT_PARAMS.echoFeedback} onChange={(v) => set({ echoFeedback: v })} />
             </div>
           </Card>
+          <Card title="Рация" subtitle="Узкая полоса, сжатие и шум эфира">
+            <div className="space-y-5">
+              <Slider label="Через рацию" value={params.radio} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.radio} onChange={(v) => set({ radio: v })} hint="Полоса 400–2800 Гц" />
+              <Slider label="Шум эфира" value={params.radioNoise} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.radioNoise} onChange={(v) => set({ radioNoise: v })} hint="Шипение и хруст" />
+            </div>
+          </Card>
           <Card title="Реверберация и выход" subtitle="Объём помещения и итоговая громкость">
             <div className="space-y-5">
               <Slider label="Микс" value={params.reverbMix} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.reverbMix} onChange={(v) => set({ reverbMix: v })} />

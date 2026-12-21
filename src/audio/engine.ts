@@ -102,6 +102,32 @@ function makeImpulse(ctx: BaseAudioContext, seconds: number) {
   return buf;
 }
 
+/**
+ * Эфирный шум рации: полоса белого шума + редкие короткие «хрусты». Буфер зациклен (3 с),
+ * хруст ставится не периодически, чтобы шум не звучал как ритм.
+ */
+function makeRadioNoise(ctx: BaseAudioContext) {
+  const len = Math.floor(ctx.sampleRate * 3);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * 0.5;
+  const crackles = 14;
+  for (let k = 0; k < crackles; k++) {
+    const at = Math.floor(Math.random() * (len - 600));
+    const dur = 20 + Math.floor(Math.random() * 120);
+    const amp = 0.7 + Math.random() * 0.3;
+    for (let i = 0; i < dur; i++) d[at + i] += (Math.random() * 2 - 1) * amp * Math.pow(1 - i / dur, 2);
+  }
+  // плавный шов зацикливания
+  const fade = Math.floor(ctx.sampleRate * 0.01);
+  for (let i = 0; i < fade; i++) {
+    const g = i / fade;
+    d[i] *= g;
+    d[len - 1 - i] *= g;
+  }
+  return buf;
+}
+
 export class VoiceEngine {
   ctx: SinkContext | null = null;
   running = false;
@@ -165,6 +191,10 @@ export class VoiceEngine {
   private revWet!: GainNode;
   private revDry!: GainNode;
   private revSum!: GainNode;
+  private radioDry!: GainNode;
+  private radioWet!: GainNode;
+  private radioSum!: GainNode;
+  private radioNoiseGain!: GainNode;
   private wetGain!: GainNode;
   private dryGain!: GainNode;
   private master!: GainNode;
@@ -379,6 +409,49 @@ export class VoiceEngine {
     this.revDry = ctx.createGain();
     this.revSum = ctx.createGain();
 
+    // рация: узкая полоса (две ступени 12 дБ/окт. с каждой стороны), «носовой» горб, сжатие + шум эфира
+    this.radioDry = ctx.createGain();
+    this.radioWet = ctx.createGain();
+    this.radioSum = ctx.createGain();
+    const radioHp1 = ctx.createBiquadFilter();
+    radioHp1.type = "highpass";
+    radioHp1.frequency.value = 400;
+    radioHp1.Q.value = 0.9;
+    const radioHp2 = ctx.createBiquadFilter();
+    radioHp2.type = "highpass";
+    radioHp2.frequency.value = 400;
+    radioHp2.Q.value = 0.7;
+    const radioLp1 = ctx.createBiquadFilter();
+    radioLp1.type = "lowpass";
+    radioLp1.frequency.value = 2800;
+    radioLp1.Q.value = 0.9;
+    const radioLp2 = ctx.createBiquadFilter();
+    radioLp2.type = "lowpass";
+    radioLp2.frequency.value = 3200;
+    radioLp2.Q.value = 0.7;
+    const radioPeak = ctx.createBiquadFilter();
+    radioPeak.type = "peaking";
+    radioPeak.frequency.value = 1500;
+    radioPeak.Q.value = 1.1;
+    radioPeak.gain.value = 7;
+    const radioComp = ctx.createDynamicsCompressor();
+    radioComp.threshold.value = -32;
+    radioComp.knee.value = 6;
+    radioComp.ratio.value = 10;
+    radioComp.attack.value = 0.002;
+    radioComp.release.value = 0.12;
+    const radioMakeup = ctx.createGain();
+    radioMakeup.gain.value = 2.2;
+    const radioNoiseSrc = ctx.createBufferSource();
+    radioNoiseSrc.buffer = makeRadioNoise(ctx);
+    radioNoiseSrc.loop = true;
+    const radioNoiseBp = ctx.createBiquadFilter();
+    radioNoiseBp.type = "bandpass";
+    radioNoiseBp.frequency.value = 1800;
+    radioNoiseBp.Q.value = 0.45;
+    this.radioNoiseGain = ctx.createGain();
+    this.radioNoiseGain.gain.value = 0;
+
     this.wetGain = ctx.createGain();
     this.dryGain = ctx.createGain();
     this.master = ctx.createGain();
@@ -424,7 +497,22 @@ export class VoiceEngine {
     this.revDry.connect(this.revSum);
     this.revWet.connect(this.revSum);
     // Эквалайзера здесь нет намеренно: тембр и шумы обрабатывают внешние программы
-    this.revSum.connect(this.wetGain);
+    this.revSum.connect(this.radioDry);
+    this.radioDry.connect(this.radioSum);
+    this.revSum.connect(radioHp1);
+    radioHp1.connect(radioHp2);
+    radioHp2.connect(radioLp1);
+    radioLp1.connect(radioLp2);
+    radioLp2.connect(radioPeak);
+    radioPeak.connect(radioComp);
+    radioComp.connect(radioMakeup);
+    radioMakeup.connect(this.radioWet);
+    this.radioWet.connect(this.radioSum);
+    radioNoiseSrc.connect(radioNoiseBp);
+    radioNoiseBp.connect(this.radioNoiseGain);
+    this.radioNoiseGain.connect(this.radioSum);
+    radioNoiseSrc.start();
+    this.radioSum.connect(this.wetGain);
     this.wetGain.connect(this.master);
     // чистый сигнал (bypass)
     this.cleanBus.connect(this.dryGain);
@@ -727,6 +815,11 @@ export class VoiceEngine {
     }
     sm(this.revWet.gain, p.reverbMix * 1.4);
     sm(this.revDry.gain, 1 - p.reverbMix * 0.35);
+
+    // радио: сухой/мокрый микс, шум эфира (до wetGain — в режиме «чистого» сигнала он тоже молчит)
+    sm(this.radioWet.gain, p.radio);
+    sm(this.radioDry.gain, 1 - p.radio);
+    sm(this.radioNoiseGain.gain, p.radioNoise * 0.22);
 
     sm(this.master.gain, this.muted ? 0 : Math.pow(10, p.outGain / 20));
   }
