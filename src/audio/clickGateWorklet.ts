@@ -66,6 +66,7 @@ class ClickGate extends AudioWorkletProcessor {
     this.c = 0;
     this.tpl = null;
     this.holdLeft = 0;
+    this.conf = 0;
     this.riseUntil = 0;
     this.clicks = 0;
     this.lastReport = 0;
@@ -205,8 +206,12 @@ class ClickGate extends AudioWorkletProcessor {
         this.clicks++;
         for (let b = 0; b < B; b++) this.frozen[b] = ref[b];
         this.c = 0;
+        this.conf = 0;
         this.riseUntil = this.frameNo + 6;
       }
+      // уверенность: насколько форма избытка превосходит порог схожести (0 — на грани, 1 — почти точное совпадение с профилем)
+      const cf01 = Math.min(1, Math.max(0, (best - simThr) / (0.95 - simThr)));
+      if (cf01 > this.conf) this.conf = cf01;
       this.active = true;
       this.tpl = hit;
       this.holdLeft = hit.hold;
@@ -229,7 +234,10 @@ class ClickGate extends AudioWorkletProcessor {
       }
     }
     for (let i = 1; i < n; i++) { const v = ratios[i]; let j = i - 1; while (j >= 0 && ratios[j] > v) { ratios[j + 1] = ratios[j]; j--; } ratios[j + 1] = v; }
-    const cf = n ? ratios[Math.floor(0.5 * (n - 1))] : 0;
+    // Масштаб щелчка — квантиль отношений «мощность полосы / профиль». Медиана (0.5) занижала масштаб, когда щелчок уже профиля
+    // (в большинстве полос профиля его просто нет): потолок вычитания обнулялся и щелчок проходил. Для уверенно распознанного
+    // щелчка берём верхний квантиль (до 0.9), для пограничных срабатываний (похожих на речь) — по-прежнему медиану.
+    const cf = n ? ratios[Math.floor((0.5 + 0.4 * this.conf) * (n - 1))] : 0;
     if (this.frameNo <= this.riseUntil) this.c = Math.max(this.c, cf);
     else {
       const dec = this.c * tpl.decayF;

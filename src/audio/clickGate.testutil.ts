@@ -121,3 +121,46 @@ export function makeRecording(kind: "key" | "mouse", count: number, seed = 1) {
   return { x, events };
 }
 
+
+/** Розовый шум — «комната» с гулом вентилятора: энергия в основном внизу, как у настоящих помещений. */
+export function pinkNoise(len: number, amp: number, seed: number): Float32Array {
+  const r = rng(seed);
+  const x = new Float32Array(len);
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  for (let i = 0; i < len; i++) {
+    const w = r() * 2;
+    b0 = 0.99765 * b0 + w * 0.099046;
+    b1 = 0.963 * b1 + w * 0.2965164;
+    b2 = 0.57 * b2 + w * 1.0526913;
+    x[i] = amp * (b0 + b1 + b2 + w * 0.1848);
+  }
+  return x;
+}
+
+/**
+ * Удар с естественным разбросом: каждое нажатие чуть иначе по полосе и длительности (разные клавиши, нажатие и отпускание).
+ * `spread` 0 — одинаковые удары, 1 — заметный разброс (согласованность записи ≈ 0.87–0.90).
+ */
+export function variedClick(seed: number, kind: "key" | "mouse", spread: number, amp: number): Float32Array {
+  const r = rng(seed * 7 + 1);
+  const u = () => r() * 2; // −1…1
+  return kind === "key"
+    ? clickBurst(seed, 1800 + u() * 1200 * spread, 7500 + u() * 3000 * spread, 6 * (1 + u() * 0.5 * spread), amp)
+    : clickBurst(seed, 700 + u() * 350 * spread, 3200 + u() * 1000 * spread, 9 * (1 + u() * 0.5 * spread), amp);
+}
+
+/** Запись образцов с разбросом формы (как `makeRecording`, но удары разные и комната с гулом). */
+export function makeVariedRecording(kind: "key" | "mouse", count: number, seed: number, spread: number) {
+  const len = SR * (count * 0.7 + 1.5);
+  const x = pinkNoise(len, 0.0004, seed);
+  const events: ClickEvent[] = [];
+  const r = rng(seed);
+  for (let k = 0; k < count; k++) {
+    const at = Math.floor(SR * (0.8 + k * 0.7));
+    addAt(x, variedClick(1000 + k + seed * 50, kind, spread, 0.15 + 0.1 * r()), at);
+    events.push({ kind, index: at - Math.floor(SR * (0.025 + 0.01 * r())) });
+  }
+  return { x, events };
+}

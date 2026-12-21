@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TAP_NAME, GATE_NAME } from "./clickGateWorklet";
-import { SR, addAt, clickBurst, db, keyClick, loadProcessors, makeRecording, mouseClick, rms, rng, runGate, speech } from "./clickGate.testutil";
+import { SR, addAt, clickBurst, db, keyClick, loadProcessors, makeRecording, makeVariedRecording, mouseClick, pinkNoise, rms, rng, runGate, speech, variedClick } from "./clickGate.testutil";
 import { analyzeClicks, BANDS, ClickProfiles, MIN_CLICKS, sanitizeClickGate, sanitizeProfile, similarity } from "./clickProfile";
 
 describe("профили: проверка данных", () => {
@@ -230,6 +230,51 @@ describe("подавитель щелчков (worklet)", () => {
     expect(Number.isFinite(o[0])).toBe(true);
     // без входа (отключённый узел) — тоже не падает
     expect(proc.process([[]], [[o]])).toBe(true);
+  });
+
+  it("удары разной формы (естественный разброс): гасятся почти все, а не только «типичные»", () => {
+    // Регрессия: масштаб щелчка считался по медиане полос профиля. Если удар уже профиля (его нет в большинстве полос),
+    // медиана была ≈ 0, потолок вычитания обнулялся, и щелчок, распознанный верно, проходил почти целиком.
+    for (const kind of ["key", "mouse"] as const) {
+      const rec = makeVariedRecording(kind, 14, 3, 1);
+      const prof = analyzeClicks(rec.x, SR, rec.events).profiles[kind];
+      expect(prof).not.toBeNull();
+      const profs: ClickProfiles = { key: kind === "key" ? prof : null, mouse: kind === "mouse" ? prof : null };
+      const x = pinkNoise(SR * 12, 0.0008, 9);
+      const at = Array.from({ length: 14 }, (_, i) => Math.floor(SR * (0.6 + i * 0.8)));
+      at.forEach((p, i) => addAt(x, variedClick(5000 + i, kind, 1, 0.2), p));
+      const y = runGate(x, { strength: 0.8, sensitivity: 0.5, profiles: profs });
+      const att = at.map((p) => db(rms(y, p, p + 0.03 * SR)) - db(rms(x, p, p + 0.03 * SR))).sort((a, b) => a - b);
+      expect(att.filter((v) => v > -10).length).toBeLessThanOrEqual(2);
+      expect(att[7]).toBeLessThan(-18); // медиана
+    }
+  });
+
+  it("быстрая печать (12 нажатий/с) на фоне гула комнаты: ни один удар не проходит", () => {
+    const x = pinkNoise(SR * 5, 0.0006, 2);
+    const at: number[] = [];
+    for (let t = 1; t < 4.5; t += 0.083) at.push(Math.floor(t * SR));
+    at.forEach((p, i) => addAt(x, keyClick(500 + i, 0.2), p));
+    const y = runGate(x, cfg);
+    for (const p of at) expect(db(rms(y, p, p + 0.02 * SR)) - db(rms(x, p, p + 0.02 * SR))).toBeLessThan(-20);
+  });
+
+  it("речь с шумом комнаты и профилем с разбросом: речь без щелчков остаётся целой", () => {
+    const len8 = SR * 8;
+    const sp = speech(len8, 3);
+    const n = pinkNoise(len8, 0.0006, 2);
+    const x = Float32Array.from(sp, (v, i) => v + n[i]);
+    const rk = makeVariedRecording("key", 14, 3, 1);
+    const rm = makeVariedRecording("mouse", 14, 3, 1);
+    const profs: ClickProfiles = { key: analyzeClicks(rk.x, SR, rk.events).profiles.key, mouse: analyzeClicks(rm.x, SR, rm.events).profiles.mouse };
+    const y = runGate(x, { strength: 0.8, sensitivity: 0.5, profiles: profs });
+    let sn = 0;
+    let er = 0;
+    for (let i = SR; i < len8; i++) {
+      sn += sp[i] ** 2;
+      er += (y[i] - sp[i]) ** 2;
+    }
+    expect(10 * Math.log10(sn / er)).toBeGreaterThan(22);
   });
 
   it("«тап» копирует сигнал блоками", () => {
