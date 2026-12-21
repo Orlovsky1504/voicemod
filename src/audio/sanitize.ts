@@ -85,7 +85,10 @@ export function defaultSaved(): SavedState {
 export function sanitizeSaved(raw: unknown): SavedState {
   const base = defaultSaved();
   if (!isRecord(raw)) return base;
-  const presetId = typeof raw.presetId === "string" && PRESETS.some((p) => p.id === raw.presetId) ? raw.presetId : null;
+  let presetId = typeof raw.presetId === "string" && PRESETS.some((p) => p.id === raw.presetId) ? raw.presetId : null;
+  const params = sanitizeParams(raw.params);
+  // миграция с v1.12.0: тогда «SCP-049» был рацией («415 база»). Сохранённый полностью-радио пресет переезжает в «мем 415»
+  if (presetId === "scp049" && params.radioBand >= 0.9) presetId = "meme415";
 
   let external = sanitizeExternal(raw.external);
   // миграция с версий ≤ 1.6: захват результата Equalizer APO → внешняя обработка «APO»
@@ -94,7 +97,7 @@ export function sanitizeSaved(raw: unknown): SavedState {
   }
 
   return {
-    params: sanitizeParams(raw.params),
+    params,
     presetId: raw.presetId === undefined ? base.presetId : presetId,
     inputId: str(raw.inputId),
     outputId: str(raw.outputId),

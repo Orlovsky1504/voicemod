@@ -35,16 +35,26 @@ describe("Пресеты голоса", () => {
     expect(Object.keys(PARAM_RANGES).sort()).toEqual(Object.keys(DEFAULT_PARAMS).sort());
   });
 
-  it("SCP-049 по рации: низкий голос, полоса рации и шум эфира", () => {
+  it("SCP-049 — голос персонажа: ниже тоном, лёгкая хрипота, без шума эфира и без полной рации", () => {
     const p = PRESETS.find((x) => x.id === "scp049");
+    expect(p).toBeDefined();
+    expect(p!.params.pitch).toBeLessThan(0);
+    expect(p!.params.distortion ?? 0).toBeGreaterThan(0);
+    expect(p!.params.radioNoise ?? 0).toBe(0);
+    expect(p!.params.radioBand ?? 0).toBeLessThan(0.5);
+  });
+
+  it("мем «415 база, ответьте» — отдельный пресет: низкий голос, полная рация и шум эфира", () => {
+    const p = PRESETS.find((x) => x.id === "meme415");
     expect(p).toBeDefined();
     expect(p!.params.pitch).toBeLessThan(0);
     expect(p!.params.radioBand).toBe(1);
     expect(p!.params.radioNoise).toBeGreaterThan(0);
+    expect(PRESETS.find((x) => x.id === "scp049")!.params).not.toEqual(p!.params);
   });
 
-  it("остальные пресеты рацию и шум эфира не включают", () => {
-    for (const p of PRESETS.filter((x) => x.id !== "scp049")) {
+  it("остальные пресеты шум эфира и полную рацию не включают", () => {
+    for (const p of PRESETS.filter((x) => x.id !== "meme415" && x.id !== "scp049")) {
       expect(p.params.radioBand ?? 0, p.id).toBe(0);
       expect(p.params.radioNoise ?? 0, p.id).toBe(0);
     }
@@ -64,7 +74,18 @@ describe("Пресеты голоса", () => {
     expect(sanitizeParams({ radioBand: NaN, radioNoise: -Infinity })).toMatchObject({ radioBand: 0, radioNoise: 0 });
   });
 
-  it("сохранённый пресет scp049 распознаётся", () => {
+  it("сохранённые пресеты scp049 и meme415 распознаются", () => {
     expect(sanitizeSaved({ presetId: "scp049" }).presetId).toBe("scp049");
+    expect(sanitizeSaved({ presetId: "meme415" }).presetId).toBe("meme415");
+  });
+
+  it("миграция с v1.12.0: прежний «SCP-049 по рации» (полная рация) становится мемом 415", () => {
+    const old = { pitch: -3.5, distortion: 0.3, radioBand: 1, radioNoise: 0.5, reverbMix: 0.1, reverbSize: 0.5 };
+    const s = sanitizeSaved({ presetId: "scp049", params: old });
+    expect(s.presetId).toBe("meme415");
+    expect(s.params).toMatchObject(old); // звук не меняется
+    // новый SCP-049 с его параметрами остаётся собой
+    const fresh = PRESETS.find((x) => x.id === "scp049")!.params;
+    expect(sanitizeSaved({ presetId: "scp049", params: fresh }).presetId).toBe("scp049");
   });
 });
