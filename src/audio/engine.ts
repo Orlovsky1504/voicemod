@@ -89,6 +89,19 @@ function makeDistortionCurve(amount: number) {
   return curve;
 }
 
+/** Кривая «рации»: tanh с большим запасом по усилению (≈ +8 дБ на тихом сигнале, жёсткий предел на громком). */
+function makeRadioClipCurve() {
+  const n = 2048;
+  const k = 2.5;
+  const curve = new Float32Array(n);
+  const norm = Math.tanh(k);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = Math.tanh(k * x) / norm;
+  }
+  return curve;
+}
+
 function makeImpulse(ctx: BaseAudioContext, seconds: number) {
   const len = Math.floor(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
@@ -99,6 +112,27 @@ function makeImpulse(ctx: BaseAudioContext, seconds: number) {
       d[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 3.2);
     }
   }
+  return buf;
+}
+
+/**
+ * Шум эфира для «рации»: ровное шипение и редкие короткие трески. Буфер зациклен (3 с, концы совпадают по уровню),
+ * поэтому повтор на слух не заметен. Громкость задаёт radioNoise.
+ */
+function makeStaticNoise(ctx: BaseAudioContext) {
+  const len = Math.floor(ctx.sampleRate * 3);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * 0.6;
+  // треск: ~7 коротких всплесков в секунду со случайной силой
+  const pops = Math.floor(3 * 7);
+  for (let k = 0; k < pops; k++) {
+    const at = Math.floor(Math.random() * (len - 1));
+    const dur = Math.floor(ctx.sampleRate * (0.001 + Math.random() * 0.004));
+    const amp = 0.4 + Math.random() * 0.6;
+    for (let i = 0; i < dur && at + i < len; i++) d[at + i] += (Math.random() * 2 - 1) * amp * (1 - i / dur);
+  }
+  for (let i = 0; i < len; i++) d[i] = Math.max(-1, Math.min(1, d[i]));
   return buf;
 }
 
@@ -156,6 +190,19 @@ export class VoiceEngine {
   private ringDry!: GainNode;
   private ringSum!: GainNode;
   private shaper!: WaveShaperNode;
+  private radioDry!: GainNode;
+  private radioHp!: BiquadFilterNode;
+  private radioHp2!: BiquadFilterNode;
+  private radioLp!: BiquadFilterNode;
+  private radioLp2!: BiquadFilterNode;
+  private radioPeak!: BiquadFilterNode;
+  private radioSat!: WaveShaperNode;
+  private radioMakeup!: GainNode;
+  private radioWet!: GainNode;
+  private radioSum!: GainNode;
+  private noiseSrc!: AudioBufferSourceNode;
+  private noiseBand!: BiquadFilterNode;
+  private noiseGain!: GainNode;
   private echoDelay!: DelayNode;
   private echoFb!: GainNode;
   private echoWet!: GainNode;
@@ -366,6 +413,51 @@ export class VoiceEngine {
     this.shaper = ctx.createWaveShaper();
     this.shaper.oversample = "4x";
 
+    // «рация»: полоса 400–2800 Гц (две ступени по краям — крутой срез), пик на средних, сильное сжатие.
+    // При radioBand = 0 идёт только прямая ветка, сигнал не меняется.
+    this.radioDry = ctx.createGain();
+    this.radioWet = ctx.createGain();
+    this.radioWet.gain.value = 0;
+    this.radioSum = ctx.createGain();
+    this.radioHp = ctx.createBiquadFilter();
+    this.radioHp.type = "highpass";
+    this.radioHp.frequency.value = 420;
+    this.radioHp.Q.value = 0.9;
+    this.radioHp2 = ctx.createBiquadFilter();
+    this.radioHp2.type = "highpass";
+    this.radioHp2.frequency.value = 380;
+    this.radioHp2.Q.value = 0.7;
+    this.radioLp2 = ctx.createBiquadFilter();
+    this.radioLp2.type = "lowpass";
+    this.radioLp2.frequency.value = 3000;
+    this.radioLp2.Q.value = 0.7;
+    this.radioLp = ctx.createBiquadFilter();
+    this.radioLp.type = "lowpass";
+    this.radioLp.frequency.value = 2700;
+    this.radioLp.Q.value = 1.1;
+    this.radioPeak = ctx.createBiquadFilter();
+    this.radioPeak.type = "peaking";
+    this.radioPeak.frequency.value = 1500;
+    this.radioPeak.Q.value = 1.2;
+    this.radioPeak.gain.value = 4;
+    // мягкий клиппер вместо компрессора: тихая речь подтягивается, громкая «режется» — как АРУ рации,
+    // но без встроенного опережения компрессора (≈6 мс), которое рассинхронизировало бы прямую и обработанную ветки
+    this.radioSat = ctx.createWaveShaper();
+    this.radioSat.curve = makeRadioClipCurve();
+    this.radioMakeup = ctx.createGain();
+    this.radioMakeup.gain.value = 0.5;
+
+    // шум эфира подмешивается после эха и реверберации — он не должен «эхать»
+    this.noiseSrc = ctx.createBufferSource();
+    this.noiseSrc.buffer = makeStaticNoise(ctx);
+    this.noiseSrc.loop = true;
+    this.noiseBand = ctx.createBiquadFilter();
+    this.noiseBand.type = "bandpass";
+    this.noiseBand.frequency.value = 1700;
+    this.noiseBand.Q.value = 0.35;
+    this.noiseGain = ctx.createGain();
+    this.noiseGain.gain.value = 0;
+
     // эхо
     this.echoDelay = ctx.createDelay(2);
     this.echoFb = ctx.createGain();
@@ -409,9 +501,21 @@ export class VoiceEngine {
     this.ringWet.connect(this.ringSum);
     // distortion
     this.ringSum.connect(this.shaper);
+    // radio
+    this.shaper.connect(this.radioDry);
+    this.shaper.connect(this.radioHp);
+    this.radioHp.connect(this.radioHp2);
+    this.radioHp2.connect(this.radioSat);
+    this.radioSat.connect(this.radioLp);
+    this.radioLp.connect(this.radioLp2);
+    this.radioLp2.connect(this.radioPeak);
+    this.radioPeak.connect(this.radioMakeup);
+    this.radioMakeup.connect(this.radioWet);
+    this.radioDry.connect(this.radioSum);
+    this.radioWet.connect(this.radioSum);
     // echo
-    this.shaper.connect(this.echoDry);
-    this.shaper.connect(this.echoDelay);
+    this.radioSum.connect(this.echoDry);
+    this.radioSum.connect(this.echoDelay);
     this.echoDelay.connect(this.echoFb);
     this.echoFb.connect(this.echoDelay);
     this.echoDelay.connect(this.echoWet);
@@ -423,6 +527,11 @@ export class VoiceEngine {
     this.reverb.connect(this.revWet);
     this.revDry.connect(this.revSum);
     this.revWet.connect(this.revSum);
+    // static noise
+    this.noiseSrc.connect(this.noiseBand);
+    this.noiseBand.connect(this.noiseGain);
+    this.noiseGain.connect(this.revSum);
+    this.noiseSrc.start();
     // Эквалайзера здесь нет намеренно: тембр и шумы обрабатывают внешние программы
     this.revSum.connect(this.wetGain);
     this.wetGain.connect(this.master);
@@ -702,6 +811,10 @@ export class VoiceEngine {
       this.lastDistortion = p.distortion;
       this.shaper.curve = p.distortion < 0.001 ? null : makeDistortionCurve(p.distortion);
     }
+
+    sm(this.radioWet.gain, p.radioBand);
+    sm(this.radioDry.gain, 1 - p.radioBand);
+    sm(this.noiseGain.gain, p.radioNoise * 0.15);
 
     sm(this.echoDelay.delayTime, p.echoTime);
     sm(this.echoFb.gain, Math.min(0.9, p.echoFeedback));

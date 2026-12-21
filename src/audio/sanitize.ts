@@ -16,6 +16,8 @@ export const PARAM_RANGES: Record<keyof VoiceParams, [number, number]> = {
   echoFeedback: [0, 0.9],
   reverbMix: [0, 1],
   reverbSize: [0.3, 4],
+  radioBand: [0, 1],
+  radioNoise: [0, 1],
   outGain: [-24, 12],
 };
 

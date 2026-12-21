@@ -8,6 +8,8 @@ export interface VoiceParams {
   echoFeedback: number; // 0..0.9
   reverbMix: number; // 0..1
   reverbSize: number; // сек 0.3..4
+  radioBand: number; // 0..1 — «рация»: узкая полоса 400–2800 Гц, сжатие, пик на средних
+  radioNoise: number; // 0..1 — шум эфира: шипение и треск
   outGain: number; // dB -24..+12
 }
 
@@ -21,6 +23,8 @@ export const DEFAULT_PARAMS: VoiceParams = {
   echoFeedback: 0.35,
   reverbMix: 0,
   reverbSize: 1.5,
+  radioBand: 0,
+  radioNoise: 0,
   outGain: 0,
 };
 
@@ -54,6 +58,7 @@ export const PRESETS: VoicePreset[] = [
   { id: "space", category: "space", name: "Космос", emoji: "🚀", hint: "Эхо + реверб", params: { pitch: 2, echoMix: 0.35, echoTime: 0.38, echoFeedback: 0.55, reverbMix: 0.5, reverbSize: 3 } },
   { id: "cave", category: "space", name: "Пещера", emoji: "🕳️", hint: "Большой реверб", params: { reverbMix: 0.6, reverbSize: 3.6, echoMix: 0.15, echoTime: 0.45, echoFeedback: 0.4 } },
   { id: "radio", category: "voice", name: "Рация", emoji: "📻", hint: "Хруст и искажение", params: { distortion: 0.25 } },
+  { id: "scp049", category: "fun", name: "SCP-049 по рации", emoji: "🩺", hint: "«415 база, ответьте» — глухой голос, треск эфира", params: { pitch: -3.5, distortion: 0.3, radioBand: 1, radioNoise: 0.5, reverbMix: 0.1, reverbSize: 0.5 } },
   { id: "announcer", category: "voice", name: "Диктор", emoji: "🎙️", hint: "Радио-голос", params: { pitch: -1.5, reverbMix: 0.08, reverbSize: 0.6 } },
   { id: "vader", category: "fun", name: "Тёмный лорд", emoji: "🌑", hint: "−6, робот, реверб", params: { pitch: -6, robot: 0.25, robotFreq: 90, distortion: 0.15, reverbMix: 0.25, reverbSize: 1.2 } },
   { id: "ghost", category: "space", name: "Призрак", emoji: "👻", hint: "Эхо + высокий тон", params: { pitch: 3, echoMix: 0.5, echoTime: 0.3, echoFeedback: 0.65, reverbMix: 0.55, reverbSize: 3.4 } },

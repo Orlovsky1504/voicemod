@@ -49,18 +49,27 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset }: P
       </Card>
 
       <div className="grid gap-5 md:grid-cols-2">
-        <Card
-          title="Тон"
-          subtitle="Высота и характер голоса. Двойной клик по ползунку — сброс"
-          right={<Btn className="!px-2.5 !py-1 text-xs" onClick={onReset}>Сбросить всё</Btn>}
-        >
-          <div className="space-y-5">
-            <Slider label="Высота голоса" value={params.pitch} min={-12} max={12} step={0.1} digits={1} unit=" пт" defaultValue={DEFAULT_PARAMS.pitch} onChange={(v) => set({ pitch: v })} hint="Полутоны" />
-            <Slider label="Робот (кольцевая модуляция)" value={params.robot} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.robot} onChange={(v) => set({ robot: v })} />
-            <Slider label="Частота модуляции" value={params.robotFreq} min={10} max={400} step={1} digits={0} unit=" Гц" defaultValue={DEFAULT_PARAMS.robotFreq} onChange={(v) => set({ robotFreq: v })} />
-            <Slider label="Искажение" value={params.distortion} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.distortion} onChange={(v) => set({ distortion: v })} />
-          </div>
-        </Card>
+        <div className="space-y-5">
+          <Card
+            title="Тон"
+            subtitle="Высота и характер голоса. Двойной клик по ползунку — сброс"
+            right={<Btn className="!px-2.5 !py-1 text-xs" onClick={onReset}>Сбросить всё</Btn>}
+          >
+            <div className="space-y-5">
+              <Slider label="Высота голоса" value={params.pitch} min={-12} max={12} step={0.1} digits={1} unit=" пт" defaultValue={DEFAULT_PARAMS.pitch} onChange={(v) => set({ pitch: v })} hint="Полутоны" />
+              <Slider label="Робот (кольцевая модуляция)" value={params.robot} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.robot} onChange={(v) => set({ robot: v })} />
+              <Slider label="Частота модуляции" value={params.robotFreq} min={10} max={400} step={1} digits={0} unit=" Гц" defaultValue={DEFAULT_PARAMS.robotFreq} onChange={(v) => set({ robotFreq: v })} />
+              <Slider label="Искажение" value={params.distortion} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.distortion} onChange={(v) => set({ distortion: v })} />
+            </div>
+          </Card>
+
+          <Card title="Рация" subtitle="Узкая полоса, сжатие и шум эфира — как «415 база, ответьте»">
+            <div className="space-y-5">
+              <Slider label="Фильтр рации" value={params.radioBand} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.radioBand} onChange={(v) => set({ radioBand: v })} hint="Полоса 400–2800 Гц" />
+              <Slider label="Шум эфира" value={params.radioNoise} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.radioNoise} onChange={(v) => set({ radioNoise: v })} hint="Шипение и треск" />
+            </div>
+          </Card>
+        </div>
 
         <div className="space-y-5">
           <Card title="Эхо" subtitle="Повторы голоса">
