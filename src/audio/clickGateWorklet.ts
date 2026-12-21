@@ -7,6 +7,9 @@
 //     «Избыток» = то, что появилось в полосе сверх опоры (×2).
 //  3. Щелчок = резкий избыток энергии, спектральная форма которого похожа на записанный профиль
 //     (коэффициент Бхаттачарьи между формой избытка и профилем ≥ порога чувствительности).
+//     Для каждого вида (клавиатура, мышь), у которого нет записи, работает универсальный профиль.
+//     Избыток сравнивается с фоном только в тех полосах, где он есть: громкая гласная в 1.5–3.5 кГц не прячет щелчок,
+//     который в полосах 4–9 кГц на десятки дБ выше фона.
 //     Так щелчок отличается от гласной (избыток в низких гармониках) и от тихого фонового шума.
 //  4. Пока щелчок «звучит» (время затухания взято из записи), из каждого кадра вычитается оценка щелчка:
 //     всё, что в полосе выше опоры (она запоминается в момент удара), ограниченное сверху профилем × масштаб
@@ -59,8 +62,10 @@ class ClickGate extends AudioWorkletProcessor {
     // настройки
     this.strength = 0.8;
     this.sens = 0.5;
-    this.profiles = [];
-    this.generic = this.makeProfile(null, 40);
+    // универсальные профили (без записи): клавиатура и мышь. Запись точнее, но без неё подавитель тоже должен работать
+    this.genericKey = this.makeProfile(null, 40, "key");
+    this.genericMouse = this.makeProfile(null, 60, "mouse");
+    this.cands = [this.genericKey, this.genericMouse];
     // состояние щелчка
     this.active = false;
     this.c = 0;
@@ -77,8 +82,8 @@ class ClickGate extends AudioWorkletProcessor {
     this.trace = null; // для тестов: журнал решений по кадрам
     this.port.onmessage = (e) => this.configure(e.data);
   }
-  // профиль: массив 64 долей (сумма 1) или null — универсальный «щелчок» (1–10 кГц)
-  makeProfile(bands, decayMs) {
+  // профиль: массив 64 долей (сумма 1) или null — универсальный «щелчок»: клавиатура 1–10 кГц, мышь 0.4–4.5 кГц
+  makeProfile(bands, decayMs, kind) {
     const B = this.B;
     const v = new Float64Array(B);
     let sum = 0;
@@ -86,7 +91,8 @@ class ClickGate extends AudioWorkletProcessor {
       let w = bands && Number.isFinite(bands[b]) ? Math.max(0, bands[b]) : 0;
       if (!bands) {
         const f = b * 250 + 125;
-        w = f < 700 ? 0.02 : f < 1500 ? 0.35 : f < 8000 ? 1 : f < 12000 ? 0.5 : 0.15;
+        if (kind === "mouse") w = f < 250 ? 0.05 : f < 500 ? 0.3 : f < 700 ? 0.8 : f < 3500 ? 1 : f < 5000 ? 0.5 : f < 8000 ? 0.12 : 0.03;
+        else w = f < 700 ? 0.02 : f < 1500 ? 0.35 : f < 8000 ? 1 : f < 12000 ? 0.5 : 0.15;
       }
       if (this.cnt[b] === 0) w = 0;
       v[b] = w; sum += w;
@@ -98,6 +104,10 @@ class ClickGate extends AudioWorkletProcessor {
     const d = Math.min(200, Math.max(10, decayMs || 40));
     return {
       t: v,
+      kind,
+      // Универсальный профиль — лишь прикидка формы (реальные щелчки «рваные» по полосам и редко дают сходство выше 0.75),
+      // поэтому клавиатуре порог слегка снижен. Универсальная мышь пересекается с речью (0.5–3.5 кГц) — ей порог выше.
+      pen: bands ? 0 : kind === "mouse" ? 0.02 : -0.04,
       valid,
       hold: Math.ceil((d * 1.6) / hop),
       // за время затухания мощность щелчка падает на 30 дБ
@@ -109,15 +119,15 @@ class ClickGate extends AudioWorkletProcessor {
     if (typeof m.strength === "number") this.strength = Math.min(1, Math.max(0, m.strength));
     if (typeof m.sensitivity === "number") this.sens = Math.min(1, Math.max(0, m.sensitivity));
     if (m.profiles && typeof m.profiles === "object") {
+      // записанный профиль точнее универсального, но каждый вид, который не записан, ловится универсальным:
+      // иначе при записи только клавиатуры мышь не подавлялась бы совсем (и наоборот)
       const list = [];
       for (const key of ["key", "mouse"]) {
         const p = m.profiles[key];
-        if (p && Array.isArray(p.bands)) {
-          const prof = this.makeProfile(p.bands, p.decayMs);
-          if (prof) list.push(prof);
-        }
+        const prof = p && Array.isArray(p.bands) ? this.makeProfile(p.bands, p.decayMs, key) : null;
+        list.push(prof || (key === "key" ? this.genericKey : this.genericMouse));
       }
-      this.profiles = list;
+      this.cands = list;
     }
   }
   fft(re, im) {
@@ -186,15 +196,14 @@ class ClickGate extends AudioWorkletProcessor {
     let hit = null;
     let best = 0;
     if (dsum > 2e-5 && (sharp || this.active)) {
-      const cands = this.profiles.length ? this.profiles : [this.generic];
-      for (const p of cands) {
+      for (const p of this.cands) {
         if (!p) continue;
         // опора считается только в полосах, где щелчок бывает: низкий голос не должен «прятать» щелчок на высоких частотах
         const sigMin = 0.5 / Math.max(1, p.valid);
         let bgIn = 0;
-        for (let b = 0; b < B; b++) if (p.t[b] > 0) bgIn += ref[b] * Math.min(1, p.t[b] / sigMin);
+        for (let b = 0; b < B; b++) if (p.t[b] > 0 && D[b] > 0) bgIn += ref[b] * Math.min(1, p.t[b] / sigMin);
         if (dsum <= onsetThr * bgIn) continue;
-        const sim = this.similarity(D, dsum, p.t);
+        const sim = this.similarity(D, dsum, p.t) - p.pen;
         if (sim > best) { best = sim; hit = p; }
       }
       if (best < simThr) hit = null;

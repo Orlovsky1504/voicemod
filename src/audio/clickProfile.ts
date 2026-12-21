@@ -25,6 +25,12 @@ export interface ClickProfile {
   count: number;
   /** Насколько удары похожи друг на друга, 0..1 (низкое значение — в записи был посторонний шум или голос). */
   consistency: number;
+  /**
+   * Каким трактом записан образец: «режим захвата|внешняя обработка до приложения», например `native|apo,krisp`.
+   * Спектр удара зависит от того, что стоит на микрофоне (Equalizer APO, Krisp…) и читает ли его Windows или браузер (raw):
+   * профиль, снятый в одном тракте, хуже работает в другом.
+   */
+  via?: string;
 }
 
 export interface ClickProfiles {
@@ -58,7 +64,20 @@ export function sanitizeProfile(raw: unknown): ClickProfile | null {
     decayMs: clampNum(raw.decayMs, 10, 200, 40),
     count: Math.round(clampNum(raw.count, 0, 9999, 0)),
     consistency: clampNum(raw.consistency, 0, 1, 0),
+    ...(typeof raw.via === "string" && /^[a-z]{1,16}\|[a-z,]{0,80}$/.test(raw.via) ? { via: raw.via } : {}),
   };
+}
+
+/** Подпись тракта микрофона для профиля (см. `ClickProfile.via`). `pre` — id программ, стоящих до приложения. */
+export function chainSignature(mode: "native" | "browser", pre: readonly string[]): string {
+  return `${mode}|${[...pre].filter((x) => /^[a-z]+$/.test(x)).sort().join(",")}`;
+}
+
+/** Описание подписи тракта для интерфейса. */
+export function describeChain(sig: string): string {
+  const [mode, pre = ""] = sig.split("|");
+  const m = mode === "native" ? "чтение через Windows (APO работают)" : "raw-режим браузера (APO обходятся)";
+  return pre ? `${m}, до приложения: ${pre.split(",").join(", ")}` : m;
 }
 
 export function sanitizeClickGate(raw: unknown): ClickGateSettings {

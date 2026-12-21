@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { VoiceEngine } from "@/audio/engine";
 import { ClickRecording, MAX_RECORD_SECONDS, RecorderStatus } from "@/audio/clickRecorder";
-import { ClickGateSettings, ClickKind, ClickProfile, MIN_CLICKS } from "@/audio/clickProfile";
+import { ClickGateSettings, ClickKind, ClickProfile, MIN_CLICKS, chainSignature, describeChain } from "@/audio/clickProfile";
 import { Badge, Btn, Card, Notice, Slider, Toggle } from "./ui";
 import { cn } from "@/utils/cn";
 
@@ -13,6 +13,10 @@ interface Props {
   inputId: string;
   /** Сколько щелчков подавлено с запуска голоса. */
   getClicks: () => number;
+  /** Читать микрофон средствами Windows при записи без запущенного голоса (как это делает голос), чтобы образец был после Equalizer APO. */
+  native: boolean;
+  /** Программы, стоящие на микрофоне до приложения (id) — входят в подпись профиля. */
+  pre: string[];
 }
 
 const KIND_INFO: Record<ClickKind, { title: string; icon: string; what: string; how: string; unit: string }> = {
@@ -59,7 +63,7 @@ function qualityOf(p: ClickProfile): { tone: "ok" | "warn" | "bad"; text: string
   return { tone: "bad", text: "в записи был шум или голос" };
 }
 
-export function ClickPanel({ running, settings, setSettings, engine, inputId, getClicks }: Props) {
+export function ClickPanel({ running, settings, setSettings, engine, inputId, getClicks, native, pre }: Props) {
   const [recKind, setRecKind] = useState<ClickKind | null>(null);
   const [status, setStatus] = useState<RecorderStatus>({ events: 0, seconds: 0, level: 0 });
   const [starting, setStarting] = useState<ClickKind | null>(null);
@@ -87,7 +91,8 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
     if (!r || !kind) return;
     if (!save) { r.cancel(); return; }
     const { analysis, seconds, events } = r.finish();
-    const profile = analysis.profiles[kind];
+    const found = analysis.profiles[kind];
+    const profile = found ? { ...found, via: chainSignature(r.captureVia, pre) } : null;
     const info = KIND_INFO[kind];
     if (profile) {
       setSettings({ ...settingsRef.current, profiles: { ...settingsRef.current.profiles, [kind]: profile } });
@@ -113,7 +118,7 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
         text: `Профиль не построен: принято ${analysis.accepted[kind]} из ${events} (${info.unit}; нужно минимум ${MIN_CLICKS}, записано ${Math.round(seconds)} с). ${hint}`,
       });
     }
-  }, [recKind, setSettings]);
+  }, [recKind, setSettings, pre]);
 
   const start = async (kind: ClickKind) => {
     if (rec.current || starting) return;
@@ -122,7 +127,7 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
     setStarting(kind);
     (document.activeElement as HTMLElement | null)?.blur?.();
     try {
-      const r = await ClickRecording.start({ kind, engine, inputId, onStatus: setStatus });
+      const r = await ClickRecording.start({ kind, engine, inputId, native, onStatus: setStatus });
       rec.current = r;
       setStatus({ events: 0, seconds: 0, level: 0 });
       setRecKind(kind);
@@ -156,6 +161,14 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
 
   const remove = (kind: ClickKind) => setSettings({ ...settings, profiles: { ...settings.profiles, [kind]: null } });
   const hasProfile = !!settings.profiles.key || !!settings.profiles.mouse;
+  // профиль снят в другом тракте (иначе читался микрофон / сменились программы на микрофоне) — форма удара могла измениться
+  const nowVia = running ? chainSignature(engine.captureMode, pre) : null;
+  const staleKinds = nowVia
+    ? (["key", "mouse"] as ClickKind[]).filter((k) => {
+        const v = settings.profiles[k]?.via;
+        return !!v && v !== nowVia;
+      })
+    : [];
   const goal = 12;
 
   const kindCard = (kind: ClickKind) => {
@@ -241,9 +254,15 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
               label="Подавлять щелчки"
               hint="Работает на всём голосе: и с эффектами, и в режиме «Оригинал». Добавляет ≈ 11 мс задержки (только пока включено)."
             />
+            {staleKinds.length > 0 && settings.enabled && (
+              <Notice tone="warn">
+                {staleKinds.map((k) => KIND_INFO[k].title.toLowerCase()).join(" и ")}: образец записан в другом тракте микрофона ({describeChain(settings.profiles[staleKinds[0]]!.via!)}),
+                а сейчас — {describeChain(nowVia!)}. Эквалайзер и шумодав меняют спектр удара, поэтому подавитель может хуже узнавать щелчки — перезапишите образец.
+              </Notice>
+            )}
             {!hasProfile && settings.enabled && (
               <Notice tone="warn">
-                Свои звуки не записаны — работает универсальный профиль «щелчка». Он грубее: запишите клавиатуру и мышь ниже, и подавление станет точнее.
+                Свои звуки не записаны — работают универсальные профили клавиатуры и мыши. Они грубее: запишите клавиатуру и мышь ниже, и подавление станет точнее. Если записан только один вид, второй по-прежнему ловится универсальным профилем.
               </Notice>
             )}
           </div>
@@ -271,7 +290,7 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
             <li>Включите «Прослушивание» в разделе «Маршрут» и напечатайте что-нибудь — так проверите результат на слух.</li>
             <li>Если страдает голос (пропадают резкие «т», «к», «с») — снизьте чувствительность. Если щелчки пролезают — повысьте чувствительность или силу, либо перезапишите профиль.</li>
             <li>Не хватает точности — запишите профиль ещё раз, нажимая те клавиши, которые используете чаще всего (пробел, WASD, Enter).</li>
-            <li>Запись использует микрофон запущенного голоса. Если голос выключен — приложение откроет микрофон на время записи само.</li>
+            <li>Запись использует микрофон запущенного голоса. Если голос выключен — приложение откроет микрофон на время записи само, тем же способом, что и голос (в Windows-приложении — через Windows, поэтому образец снимается уже после Equalizer APO и других системных обработчиков).</li>
           </ul>
         </Card>
       </div>

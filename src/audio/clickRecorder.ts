@@ -7,11 +7,15 @@
 
 import { analyzeClicks, ClickAnalysis, ClickEvent, ClickKind } from "./clickProfile";
 import { CLICK_GATE_SOURCE, TAP_NAME } from "./clickGateWorklet";
+import { NATIVE_FEED_NAME, WORKLET_SOURCE } from "./worklet";
+import { nativeMicAvailable, startNativeMic, stopNativeMic } from "@/utils/nativeMic";
 import type { VoiceEngine } from "./engine";
 
 export interface TapSource {
   sampleRate: number;
   close: () => void;
+  /** Как прочитан микрофон: через Windows (системная обработка, Equalizer APO) или браузером (raw). */
+  via?: "native" | "browser";
 }
 
 export interface RecorderStatus {
@@ -28,14 +32,88 @@ export interface RecorderOptions {
   engine: VoiceEngine;
   /** Микрофон для отдельного захвата, когда голос не запущен. */
   inputId: string;
+  /**
+   * Когда голос не запущен, читать микрофон так же, как это делает голос: средствами Windows (там работает Equalizer APO).
+   * Иначе образец снимется «сырым» (raw), а подавитель потом будет работать со звуком после эквалайзера — формы не совпадут.
+   */
+  native?: boolean;
   onStatus: (s: RecorderStatus) => void;
 }
 
 /** Максимальная длина записи — страховка от забытой записи. */
 export const MAX_RECORD_SECONDS = 120;
 
-/** Отдельный захват микрофона (голос не запущен): сырой сигнал без обработки браузера. */
-async function openStandaloneTap(inputId: string, onChunk: (c: Float32Array) => void): Promise<TapSource> {
+/** Узел-«тап» с нулевой громкостью на выходе (без пути к выходу браузер узел не вызывает). */
+function attachTap(ctx: AudioContext, source: AudioNode, onChunk: (c: Float32Array) => void) {
+  const tap = new AudioWorkletNode(ctx, TAP_NAME, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit" });
+  const mute = ctx.createGain();
+  mute.gain.value = 0;
+  tap.port.onmessage = (e: MessageEvent) => {
+    if (e.data instanceof Float32Array) onChunk(e.data);
+  };
+  source.connect(tap);
+  tap.connect(mute);
+  mute.connect(ctx.destination);
+  return () => {
+    tap.port.onmessage = null;
+  };
+}
+
+async function loadModule(ctx: AudioContext) {
+  const url = URL.createObjectURL(new Blob([WORKLET_SOURCE, "\n", CLICK_GATE_SOURCE], { type: "application/javascript" }));
+  try {
+    await ctx.audioWorklet.addModule(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Микрофон средствами Windows (обычный режим: Equalizer APO и системные эффекты применяются). Не вышло — null. */
+async function openNativeTap(label: string, onChunk: (c: Float32Array) => void): Promise<TapSource | null> {
+  if (!(await nativeMicAvailable())) return null;
+  const ctx = new AudioContext({ latencyHint: "interactive" });
+  let node: AudioWorkletNode | null = null;
+  const pending: Float32Array[] = [];
+  let got = false;
+  let onFirst: () => void = () => undefined;
+  const first = new Promise<void>((res) => (onFirst = res));
+  try {
+    await loadModule(ctx);
+    const info = await startNativeMic(label, (chunk) => {
+      got = true;
+      onFirst();
+      if (node) node.port.postMessage(chunk, [chunk.buffer]);
+      else if (pending.length < 200) pending.push(chunk);
+    });
+    node = new AudioWorkletNode(ctx, NATIVE_FEED_NAME, {
+      numberOfInputs: 0,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      processorOptions: { sourceRate: info.sampleRate },
+    });
+    for (const c of pending.splice(0)) node.port.postMessage(c, [c.buffer]);
+    await Promise.race([first, new Promise<void>((res) => setTimeout(res, 2500))]);
+    if (!got) throw new Error("Windows не отдаёт звук с микрофона");
+    const detach = attachTap(ctx, node, onChunk);
+    if (ctx.state === "suspended") await ctx.resume();
+    return {
+      sampleRate: ctx.sampleRate,
+      via: "native",
+      close: () => {
+        detach();
+        void stopNativeMic();
+        void ctx.close().catch(() => undefined);
+      },
+    };
+  } catch {
+    await stopNativeMic();
+    void ctx.close().catch(() => undefined);
+    return null;
+  }
+}
+
+/** Отдельный захват микрофона (голос не запущен): через Windows, если можно, иначе сырой сигнал браузера (без обработки). */
+export async function openStandaloneTap(inputId: string, onChunk: (c: Float32Array) => void, preferNative = false): Promise<TapSource> {
   const base: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
   let stream: MediaStream;
   try {
@@ -45,29 +123,26 @@ async function openStandaloneTap(inputId: string, onChunk: (c: Float32Array) => 
     if (inputId && (name === "OverconstrainedError" || name === "NotFoundError")) stream = await navigator.mediaDevices.getUserMedia({ audio: base });
     else throw e;
   }
+  if (preferNative) {
+    // название нужно Windows, чтобы открыть тот же микрофон; браузерный поток после этого не нужен
+    const label = stream.getAudioTracks()[0]?.label ?? "";
+    const nat = await openNativeTap(label, onChunk);
+    if (nat) {
+      stream.getTracks().forEach((t) => t.stop());
+      return nat;
+    }
+  }
   const ctx = new AudioContext({ latencyHint: "interactive" });
   try {
-    const url = URL.createObjectURL(new Blob([CLICK_GATE_SOURCE], { type: "application/javascript" }));
-    try {
-      await ctx.audioWorklet.addModule(url);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    await loadModule(ctx);
     const src = ctx.createMediaStreamSource(stream);
-    const tap = new AudioWorkletNode(ctx, TAP_NAME, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit" });
-    const mute = ctx.createGain();
-    mute.gain.value = 0;
-    tap.port.onmessage = (e: MessageEvent) => {
-      if (e.data instanceof Float32Array) onChunk(e.data);
-    };
-    src.connect(tap);
-    tap.connect(mute);
-    mute.connect(ctx.destination);
+    const detach = attachTap(ctx, src, onChunk);
     if (ctx.state === "suspended") await ctx.resume();
     return {
       sampleRate: ctx.sampleRate,
+      via: "browser",
       close: () => {
-        tap.port.onmessage = null;
+        detach();
         stream.getTracks().forEach((t) => t.stop());
         void ctx.close().catch(() => undefined);
       },
@@ -101,6 +176,8 @@ export class ClickRecording {
   private readonly downKeys = new Set<string>();
   private readonly downButtons = new Set<number>();
   private tap: TapSource | null = null;
+  /** Как читался микрофон во время записи (для подписи профиля). */
+  captureVia: "native" | "browser" = "browser";
   private done = false;
   private readonly started = performance.now();
 
@@ -110,7 +187,8 @@ export class ClickRecording {
     const rec = new ClickRecording(opts);
     const onChunk = (c: Float32Array) => rec.push(c);
     const viaEngine = await opts.engine.openTap(onChunk);
-    rec.tap = viaEngine ?? (await openStandaloneTap(opts.inputId, onChunk));
+    rec.tap = viaEngine ?? (await openStandaloneTap(opts.inputId, onChunk, opts.native === true));
+    rec.captureVia = viaEngine ? opts.engine.captureMode : rec.tap.via ?? "browser";
     rec.listen();
     return rec;
   }

@@ -220,9 +220,10 @@ export default function App() {
   const merged = useMemo(() => mergeExternal(external, detected), [external, detected]);
   const pre = merged.filter((e) => e.stage === "pre");
   const post = merged.filter((e) => e.stage === "post");
+  const preIds = useMemo(() => merged.filter((e) => e.stage === "pre").map((e) => e.id), [merged]);
   const noise = useMemo(() => decideNoiseSuppression(noiseSuppression, merged), [noiseSuppression, merged]);
   const nsEff = noise.effective;
-  const warnings = useMemo(() => processingWarnings(merged, { micGainDb: inputGain }), [merged, inputGain]);
+  const warnings = useMemo(() => processingWarnings(merged, { micGainDb: inputGain, clickGate: clickGate.enabled }), [merged, inputGain, clickGate.enabled]);
 
   // сохранение настроек
   useEffect(() => {
@@ -743,7 +744,7 @@ export default function App() {
           <main className="min-w-0">
             {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} />}
             {tab === "clicks" && (
-              <ClickPanel running={running} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputId} getClicks={getGateClicks} />
+              <ClickPanel running={running} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputId} getClicks={getGateClicks} native={nativeCapture && !nsEff} pre={preIds} />
             )}
             {tab === "route" && (
               <RoutePanel

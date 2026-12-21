@@ -72,6 +72,14 @@ describe("учёт внешней обработки", () => {
   it("предупреждения о двойной обработке", () => {
     expect(processingWarnings([{ id: "nvidia", stage: "pre" }, { id: "krisp", stage: "pre" }], { micGainDb: 0 }).length).toBe(1);
     expect(processingWarnings([{ id: "driver", stage: "pre" }], { micGainDb: 12 }).join()).toMatch(/Автоусиление/);
+    // подавитель щелчков + шумодав до приложения / АРУ драйвера — предупреждения; Equalizer APO и «после» — нет
+    const gate = (e: Parameters<typeof processingWarnings>[0]) => processingWarnings(e, { micGainDb: 0, clickGate: true }).join(" ");
+    expect(gate([{ id: "nvidia", stage: "pre" }])).toMatch(/NVIDIA.*подавитель щелчков/);
+    expect(gate([{ id: "driver", stage: "pre" }])).toMatch(/АРУ/);
+    expect(gate([{ id: "apo", stage: "pre" }])).toBe("");
+    expect(gate([{ id: "apo", stage: "post" }])).toBe("");
+    expect(gate([{ id: "voicemeeter", stage: "post" }])).toBe("");
+    expect(processingWarnings([{ id: "nvidia", stage: "pre" }], { micGainDb: 0 })).toEqual([]);
     expect(processingWarnings([{ id: "driver", stage: "pre" }], { micGainDb: 0 })).toEqual([]);
     expect(processingWarnings([], { micGainDb: 24 })).toEqual([]);
   });

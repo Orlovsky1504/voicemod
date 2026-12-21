@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TAP_NAME, GATE_NAME } from "./clickGateWorklet";
 import { SR, addAt, clickBurst, db, keyClick, loadProcessors, makeRecording, makeVariedRecording, mouseClick, pinkNoise, rms, rng, runGate, speech, variedClick } from "./clickGate.testutil";
-import { analyzeClicks, BANDS, ClickProfiles, MIN_CLICKS, sanitizeClickGate, sanitizeProfile, similarity } from "./clickProfile";
+import { analyzeClicks, BANDS, chainSignature, ClickProfiles, describeChain, MIN_CLICKS, sanitizeClickGate, sanitizeProfile, similarity } from "./clickProfile";
 
 describe("профили: проверка данных", () => {
   it("мусор → значения по умолчанию, профиль нормируется", () => {
@@ -18,6 +18,24 @@ describe("профили: проверка данных", () => {
     expect(p!.count).toBe(4);
     expect(p!.consistency).toBe(1);
     expect(sanitizeProfile({ bands: new Array(BANDS).fill(0) })).toBeNull();
+  });
+});
+
+describe("подпись тракта профиля", () => {
+  it("сохраняется и проверяется; мусор отбрасывается", () => {
+    const bands = Array.from({ length: BANDS }, (_, i) => (i === 5 ? 1 : 0));
+    expect(sanitizeProfile({ bands, via: "native|apo,krisp" })!.via).toBe("native|apo,krisp");
+    expect(sanitizeProfile({ bands, via: "<script>" })!.via).toBeUndefined();
+    expect(sanitizeProfile({ bands, via: 5 })!.via).toBeUndefined();
+    expect(sanitizeProfile({ bands })!.via).toBeUndefined();
+  });
+  it("подпись не зависит от порядка программ и отсекает лишнее", () => {
+    expect(chainSignature("native", ["krisp", "apo"])).toBe("native|apo,krisp");
+    expect(chainSignature("browser", [])).toBe("browser|");
+    expect(chainSignature("native", ["a b", "apo"])).toBe("native|apo");
+    expect(describeChain("native|apo")).toMatch(/Windows.*apo/);
+    expect(describeChain("browser|")).toMatch(/raw/);
+    expect(sanitizeProfile({ bands: Array.from({ length: BANDS }, (_, i) => (i === 5 ? 1 : 0)), via: chainSignature("browser", []) })!.via).toBe("browser|");
   });
 });
 
@@ -275,6 +293,70 @@ describe("подавитель щелчков (worklet)", () => {
       er += (y[i] - sp[i]) ** 2;
     }
     expect(10 * Math.log10(sn / er)).toBeGreaterThan(22);
+  });
+
+  it("универсальный профиль ловит и мышь (раньше мышь без записи не подавлялась вообще)", () => {
+    const x = pinkNoise(SR * 6, 0.0004, 4);
+    const at = Array.from({ length: 5 }, (_, i) => Math.floor(SR * (0.8 + i * 1.0)));
+    at.forEach((p, i) => addAt(x, mouseClick(800 + i, 0.25), p));
+    const y = runGate(x, { strength: 0.8, sensitivity: 0.5, profiles: { key: null, mouse: null } });
+    for (const p of at) expect(db(rms(y, p, p + 0.03 * SR)) - db(rms(x, p, p + 0.03 * SR))).toBeLessThan(-12);
+  });
+
+  it("записан только один вид: второй ловится универсальным профилем (а не проходит насквозь)", () => {
+    const rk = makeVariedRecording("key", 14, 7, 0.6);
+    const keyOnly: ClickProfiles = { key: analyzeClicks(rk.x, SR, rk.events).profiles.key, mouse: null };
+    expect(keyOnly.key).not.toBeNull();
+    const x = pinkNoise(SR * 6, 0.0004, 4);
+    const at = Array.from({ length: 5 }, (_, i) => Math.floor(SR * (0.8 + i * 1.0)));
+    at.forEach((p, i) => addAt(x, mouseClick(900 + i, 0.25), p));
+    const y = runGate(x, { strength: 0.8, sensitivity: 0.5, profiles: keyOnly });
+    for (const p of at) expect(db(rms(y, p, p + 0.03 * SR)) - db(rms(x, p, p + 0.03 * SR))).toBeLessThan(-12);
+  });
+
+  it("клавиша поверх громкой речи (≈ −20 дБFS): щелчок распознаётся, а не теряется из-за порога по фону", () => {
+    // Регрессия: порог «резкости» сравнивал избыток с фоном по ВСЕМ полосам профиля, и громкие форманты речи
+    // (1.5–3.5 кГц) прятали щелчок, хотя в полосах 4–9 кГц он был на десятки дБ выше фона.
+    const len8 = SR * 8;
+    const sp = speech(len8, 3);
+    const base = pinkNoise(len8, 0.0004, 5);
+    for (let i = 0; i < len8; i++) base[i] += sp[i] * 2;
+    const x = Float32Array.from(base);
+    const at = Array.from({ length: 10 }, (_, i) => Math.floor(SR * (1 + i * 0.7)) + 17 * i);
+    const cl = at.map((_, i) => variedClick(200 + i, "key", 0.6, 0.2));
+    at.forEach((p, i) => addAt(x, cl[i], p));
+    const y = runGate(x, { strength: 0.8, sensitivity: 0.5, profiles: { key: null, mouse: null } });
+    // остаток щелчка = (выход − чистая речь) относительно энергии самого щелчка
+    const resid = at
+      .map((p, i) => {
+        let e0 = 0;
+        let e1 = 0;
+        for (let k = 0; k < cl[i].length; k++) {
+          e0 += cl[i][k] ** 2;
+          e1 += (y[p + k] - base[p + k]) ** 2;
+        }
+        return 10 * Math.log10(e1 / e0);
+      })
+      .sort((a, b) => a - b);
+    expect(resid[5]).toBeLessThan(-6); // медиана; на v1.12.3 — ≈ 0 дБ
+    expect(resid.filter((v) => v < -3).length).toBeGreaterThanOrEqual(7);
+  });
+
+  it("универсальные профили (клавиатура + мышь) не портят речь без щелчков", () => {
+    const len8 = SR * 8;
+    const sp = speech(len8, 3);
+    const n = pinkNoise(len8, 0.0004, 5);
+    for (const gain of [1, 2]) {
+      const x = Float32Array.from(sp, (v, i) => v * gain + n[i]);
+      const y = runGate(x, { strength: 0.8, sensitivity: 0.5, profiles: { key: null, mouse: null } });
+      let sn = 0;
+      let er = 0;
+      for (let i = SR; i < len8; i++) {
+        sn += x[i] ** 2;
+        er += (y[i] - x[i]) ** 2;
+      }
+      expect(10 * Math.log10(sn / Math.max(er, 1e-20))).toBeGreaterThan(25);
+    }
   });
 
   it("«тап» копирует сигнал блоками", () => {

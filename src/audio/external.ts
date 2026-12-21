@@ -219,7 +219,7 @@ export function decideNoiseSuppression(userWants: boolean, entries: readonly Ext
 }
 
 /** Предупреждения о возможной двойной обработке. */
-export function processingWarnings(entries: readonly ExternalEntry[], opts: { micGainDb: number }): string[] {
+export function processingWarnings(entries: readonly ExternalEntry[], opts: { micGainDb: number; clickGate?: boolean }): string[] {
   const w: string[] = [];
   const names = (cap: Capability) => entries.filter((e) => getProcessor(e.id).caps.includes(cap)).map((e) => getProcessor(e.id).name);
   const noisy = names("noise");
@@ -233,6 +233,17 @@ export function processingWarnings(entries: readonly ExternalEntry[], opts: { mi
   const eq = names("eq");
   if (eq.length > 1) {
     w.push(`Тембр правят сразу несколько программ (${eq.join(", ")}) — следите, чтобы эквалайзеры не усиливали одни и те же частоты.`);
+  }
+  if (opts.clickGate) {
+    const pre = entries.filter((e) => e.stage === "pre");
+    const denoisers = pre.filter((e) => getProcessor(e.id).caps.includes("noise") && e.id !== "driver").map((e) => getProcessor(e.id).name);
+    if (denoisers.length > 0) {
+      w.push(`${denoisers.join(", ")} уже подавляет шум (часто и стук клавиш) до приложения — подавитель щелчков поверх может быть лишним. Если оставляете оба, запишите образцы клавиатуры и мыши при включённом шумодаве: он меняет звук удара.`);
+    }
+    const agcPre = pre.filter((e) => getProcessor(e.id).caps.includes("agc")).map((e) => getProcessor(e.id).name);
+    if (agcPre.length > 0) {
+      w.push(`Автоусиление (${agcPre.join(", ")}) подтягивает тишину после каждого щелчка и меняет его форму — подавитель щелчков хуже узнаёт удары. Отключите АРУ в драйвере или Windows.`);
+    }
   }
   return w;
 }
