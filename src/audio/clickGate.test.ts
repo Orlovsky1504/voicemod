@@ -63,6 +63,26 @@ describe("подавитель щелчков (worklet)", () => {
   const profiles: ClickProfiles = { key: recKey.profiles.key, mouse: recMouse.profiles.mouse };
   const cfg = { strength: 0.8, sensitivity: 0.5, profiles };
 
+  it("тихие щелчки (−60 дБFS в тихой комнате) тоже подавляются — порог не привязан к абсолютному уровню", () => {
+    const x = new Float32Array(SR * 3);
+    const r = rng(5);
+    for (let i = 0; i < x.length; i++) x[i] = r() * 0.00005;
+    const at = SR;
+    addAt(x, keyClick(1, 0.001), at);
+    const y = runGate(x, cfg);
+    expect(db(rms(y, at, at + 0.03 * SR)) - db(rms(x, at, at + 0.03 * SR))).toBeLessThan(-15);
+  });
+
+  it("шум любого уровня (в том числе почти цифровая тишина) не даёт ложных срабатываний", () => {
+    for (const a of [1e-6, 5e-5, 6e-4, 0.05]) {
+      const x = new Float32Array(SR * 5);
+      const r = rng(11);
+      for (let i = 0; i < x.length; i++) x[i] = r() * a * 2;
+      const y = runGate(x, { strength: 1, sensitivity: 1, profiles });
+      expect(db(rms(y, SR, 4 * SR)) - db(rms(x, SR, 4 * SR))).toBeGreaterThan(-0.5);
+    }
+  });
+
   it("тишина + щелчки: щелчки подавляются сильно, шум комнаты не трогается", () => {
     const x = new Float32Array(len);
     const r = rng(5);

@@ -97,6 +97,9 @@ export class ClickRecording {
   private events: { kind: ClickKind; perf: number }[] = [];
   private level = 0;
   private lastStatus = 0;
+  /** Клавиши и кнопки мыши, нажатие которых мы видели во время записи (отпускание «чужого» нажатия звука не даёт). */
+  private readonly downKeys = new Set<string>();
+  private readonly downButtons = new Set<number>();
   private tap: TapSource | null = null;
   private done = false;
   private readonly started = performance.now();
@@ -139,9 +142,16 @@ export class ClickRecording {
     if (this.done || this.opts.kind !== "key") return;
     // служебные клавиши: Esc — выход из записи (обрабатывает интерфейс), остальное — удары
     if (e.key === "Escape") return;
-    if (e.type === "keydown" && e.repeat) return;
     // чтобы пробел/Enter не нажимали кнопки интерфейса во время записи
     e.preventDefault();
+    const id = e.code || e.key;
+    if (e.type === "keydown") {
+      if (e.repeat) return;
+      this.downKeys.add(id);
+    } else {
+      // отпускание клавиши, нажатой до начала записи (например, Enter на кнопке «Записать»), звука в записи не оставило
+      if (!this.downKeys.delete(id)) return;
+    }
     this.events.push({ kind: "key", perf: performance.now() });
     this.emit();
   };
@@ -149,9 +159,28 @@ export class ClickRecording {
   private readonly onMouse = (e: MouseEvent) => {
     if (this.done || this.opts.kind !== "mouse") return;
     const target = e.target as Element | null;
-    if (target && typeof target.closest === "function" && target.closest("[data-click-ignore]")) return;
+    if (target && typeof target.closest === "function" && target.closest("[data-click-ignore]")) {
+      this.downButtons.delete(e.button);
+      return;
+    }
+    if (e.type === "mousedown") {
+      this.downButtons.add(e.button);
+      // средняя кнопка включает автопрокрутку, а она «съедает» следующий клик
+      if (e.button === 1) e.preventDefault();
+    } else if (!this.downButtons.delete(e.button)) {
+      // отпускание кнопки, нажатой вне записи или на кнопке «Готово» (перетащили курсор) — звука нет
+      return;
+    }
     this.events.push({ kind: "mouse", perf: performance.now() });
     this.emit();
+  };
+
+  /** Контекстное меню от правой кнопки перехватывает следующие клики — во время записи мыши оно не нужно. */
+  private readonly onContextMenu = (e: MouseEvent) => {
+    if (this.done || this.opts.kind !== "mouse") return;
+    const target = e.target as Element | null;
+    if (target && typeof target.closest === "function" && target.closest("[data-click-ignore]")) return;
+    e.preventDefault();
   };
 
   private listen() {
@@ -159,6 +188,7 @@ export class ClickRecording {
     window.addEventListener("keyup", this.onKey, true);
     window.addEventListener("mousedown", this.onMouse, true);
     window.addEventListener("mouseup", this.onMouse, true);
+    window.addEventListener("contextmenu", this.onContextMenu, true);
   }
 
   private unlisten() {
@@ -166,6 +196,7 @@ export class ClickRecording {
     window.removeEventListener("keyup", this.onKey, true);
     window.removeEventListener("mousedown", this.onMouse, true);
     window.removeEventListener("mouseup", this.onMouse, true);
+    window.removeEventListener("contextmenu", this.onContextMenu, true);
   }
 
   cancel() {

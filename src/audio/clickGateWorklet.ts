@@ -184,7 +184,7 @@ class ClickGate extends AudioWorkletProcessor {
     this.d1 = dsum;
     let hit = null;
     let best = 0;
-    if (dsum > 0.03 && (sharp || this.active)) {
+    if (dsum > 2e-5 && (sharp || this.active)) {
       const cands = this.profiles.length ? this.profiles : [this.generic];
       for (const p of cands) {
         if (!p) continue;
