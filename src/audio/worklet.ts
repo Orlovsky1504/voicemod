@@ -8,13 +8,13 @@ export const NATIVE_FEED_NAME = "voicemod-native-feed";
  * Минимальный запас звука перед воспроизведением (мс). Приёмник сам увеличивает его (до NATIVE_FEED_MAX_PREBUFFER_MS),
  * если очередь опустела (окно подтормозило), и медленно возвращает обратно, пока всё стабильно.
  */
-export const NATIVE_FEED_PREBUFFER_MS = 20;
+export const NATIVE_FEED_PREBUFFER_MS = 10;
 /** Верхняя граница адаптивного запаса (мс). */
 export const NATIVE_FEED_MAX_PREBUFFER_MS = 60;
 
 /** Окно питч-шифтера (с). Средняя задержка шифтера ≈ половина окна. Для сильного занижения тона окно длиннее. */
 export function pitchWindowSec(pitchSemitones: number): number {
-  return pitchSemitones < -5 ? 0.05 : 0.035;
+  return pitchSemitones < -5 ? 0.04 : 0.025;
 }
 /** Средняя задержка питч-шифтера (мс) при данном сдвиге тона. */
 export function pitchLatencyMs(pitchSemitones: number): number {
@@ -26,7 +26,7 @@ class PitchShifter extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
       { name: "ratio", defaultValue: 1, minValue: 0.25, maxValue: 4, automationRate: "k-rate" },
-      { name: "window", defaultValue: 0.035, minValue: 0.02, maxValue: 0.12, automationRate: "k-rate" },
+      { name: "window", defaultValue: 0.025, minValue: 0.02, maxValue: 0.12, automationRate: "k-rate" },
     ];
   }
   constructor() {
@@ -135,8 +135,8 @@ class NativeFeed extends AudioWorkletProcessor {
         o[i] = 0;
         continue;
       }
-      if (avail > this.srcRate * 0.3) {
-        // окно надолго «зависло» и прислало много звука разом — не копим задержку
+      if (avail > this.srcRate * 0.12) {
+        // окно «зависло» и прислало много звука разом — не копим задержку (порог 120 мс: больше максимального запаса 60 мс с двукратным резервом)
         this.r = this.w - this.target;
         avail = this.target;
       }

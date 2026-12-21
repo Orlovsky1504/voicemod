@@ -94,9 +94,9 @@ describe("приёмник звука из Windows-оболочки (worklet)", 
     const feed = makeFeed(SR);
     const first = feed.pull();
     expect(first.every((x) => x === 0)).toBe(true);
-    // 10 мс блоки, как от оболочки; 10 мс — ещё меньше запаса (20 мс)
+    // блоки, как от оболочки; 5 мс — ещё меньше запаса (10 мс)
     let pos = 0;
-    feed.push(tone(440, SR, pos, 480)); pos += 480;
+    feed.push(tone(440, SR, pos, 240)); pos += 240;
     expect(feed.pull().every((x) => x === 0)).toBe(true);
     feed.push(tone(440, SR, pos, 480)); pos += 480;
     const out: number[] = [];
@@ -117,9 +117,11 @@ describe("приёмник звука из Windows-оболочки (worklet)", 
     const feed = makeFeed(44100, SR);
     let pos = 0;
     const out: number[] = [];
+    feed.push(tone(1000, 44100, pos, 882)); pos += 882; // стартовый запас 20 мс
     for (let b = 0; b < 400; b++) {
-      // за 128 сэмплов при 48 кГц приходит 117.6 сэмплов источника — присылаем чуть с запасом блоками по 10 мс
-      if (b % 3 === 0) { feed.push(tone(1000, 44100, pos, 441 * 3)); pos += 441 * 3; }
+      // за 128 сэмплов при 48 кГц приходит ровно 117.6 сэмплов источника — подаём ровно столько же (без перекорма)
+      const n = Math.round((b + 1) * 117.6) - Math.round(b * 117.6);
+      feed.push(tone(1000, 44100, pos, n)); pos += n;
       out.push(...feed.pull());
     }
     const sig = Float32Array.from(out.slice(8000));
@@ -170,8 +172,8 @@ describe("задержка: уменьшенные запасы", () => {
     return { proc, push: (c: Float32Array) => proc.port.onmessage({ data: c }), pull: () => { const o = new Float32Array(128); proc.process([], [[o]], {}); return o; } };
   };
 
-  it("запас приёмника микрофона мал по умолчанию (20 мс) и не больше 60 мс", () => {
-    expect(NATIVE_FEED_PREBUFFER_MS).toBeLessThanOrEqual(20);
+  it("запас приёмника микрофона мал по умолчанию (10 мс) и не больше 60 мс", () => {
+    expect(NATIVE_FEED_PREBUFFER_MS).toBeLessThanOrEqual(10);
     expect(NATIVE_FEED_MAX_PREBUFFER_MS).toBeLessThanOrEqual(60);
     const feed = makeFeed();
     expect(feed.proc.target).toBe(Math.round(SR * NATIVE_FEED_PREBUFFER_MS / 1000));
@@ -197,11 +199,11 @@ describe("задержка: уменьшенные запасы", () => {
     expect(feed.proc.target).toBeGreaterThanOrEqual(base);
   });
 
-  it("окно питч-шифтера короче прежнего (было 50/70 мс), задержка ≤ 25 мс", () => {
-    expect(pitchWindowSec(3)).toBeLessThan(0.05);
-    expect(pitchWindowSec(-8)).toBeLessThan(0.07);
+  it("окно питч-шифтера короче прежнего (было 35/50 мс), задержка ≤ 20 мс", () => {
+    expect(pitchWindowSec(3)).toBeLessThan(0.035);
+    expect(pitchWindowSec(-8)).toBeLessThan(0.05);
     expect(pitchWindowSec(-8)).toBeGreaterThan(pitchWindowSec(3)); // для низкого голоса окно длиннее
-    expect(pitchLatencyMs(3)).toBeLessThanOrEqual(20);
-    expect(pitchLatencyMs(-8)).toBeLessThanOrEqual(25);
+    expect(pitchLatencyMs(3)).toBeLessThanOrEqual(13);
+    expect(pitchLatencyMs(-8)).toBeLessThanOrEqual(20);
   });
 });
