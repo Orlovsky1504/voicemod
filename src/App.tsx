@@ -21,6 +21,7 @@ import { AppPanel } from "@/components/AppPanel";
 import { ClickPanel } from "@/components/ClickPanel";
 import { ClickGateSettings } from "@/audio/clickProfile";
 import { GATE_LATENCY_SAMPLES } from "@/audio/clickGateWorklet";
+import { NATIVE_FEED_PREBUFFER_MS, pitchLatencyMs } from "@/audio/worklet";
 import {
   AppMode, ShellInfo, VbCableInfo, errorText, getAppMode, getShellInfo, getVbCableInfo, hideToTray, installVbCable, isDesktop,
   onTrayAction, quitApp, setAutostart, setCloseToTray, setTrayRunning, showWindow,
@@ -571,7 +572,7 @@ export default function App() {
   // питч-шифтер вносит задержку только при ненулевом сдвиге тона (и если эффекты не обойдены)
   const pitchActive = !bypass && Math.abs(params.pitch) >= 0.01;
   const gateMs = clickGate.enabled ? (GATE_LATENCY_SAMPLES / eng.actualSampleRate) * 1000 : 0; // подавитель щелчков
-  const latency = running ? Math.round(eng.baseLatencyMs + (pitchActive ? (params.pitch < -5 ? 70 : 50) / 2 : 0) + gateMs + 10) : 0;
+  const latency = running ? Math.round(eng.baseLatencyMs + (pitchActive ? pitchLatencyMs(params.pitch) : 0) + gateMs + (eng.captureMode === "native" ? NATIVE_FEED_PREBUFFER_MS + 5 : 10)) : 0;
 
   const sinkSelected = devices.outputs.find((d) => d.deviceId === outputId);
   const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel((sinkSelected ?? findVirtualSink(devices.outputs))?.label ?? "");

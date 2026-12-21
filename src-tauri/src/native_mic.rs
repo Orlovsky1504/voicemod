@@ -157,9 +157,9 @@ mod imp {
         let rate = config.sample_rate.0;
 
         // Из обработчика звука WASAPI ничего тяжёлого не делаем: кладём блок в очередь,
-        // а отдельный поток собирает блоки по ~10 мс и отправляет их в окно.
+        // а отдельный поток собирает блоки не меньше ~5 мс и отправляет их в окно.
         let (tx, rx) = mpsc::channel::<Vec<f32>>();
-        let chunk = ((rate / 100) as usize).max(64);
+        let chunk = ((rate / 200) as usize).max(64);
         std::thread::Builder::new()
             .name("native-mic-forward".into())
             .spawn(move || {

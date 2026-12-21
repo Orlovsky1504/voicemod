@@ -4,15 +4,29 @@
 export const WORKLET_NAME = "voicemod-pitch-shifter";
 /** Источник звука, который приходит не из getUserMedia, а из Windows-оболочки (см. utils/nativeMic.ts). */
 export const NATIVE_FEED_NAME = "voicemod-native-feed";
-/** Сколько звука копится перед воспроизведением (мс): запас на задержки главного потока окна. */
-export const NATIVE_FEED_PREBUFFER_MS = 40;
+/**
+ * Минимальный запас звука перед воспроизведением (мс). Приёмник сам увеличивает его (до NATIVE_FEED_MAX_PREBUFFER_MS),
+ * если очередь опустела (окно подтормозило), и медленно возвращает обратно, пока всё стабильно.
+ */
+export const NATIVE_FEED_PREBUFFER_MS = 20;
+/** Верхняя граница адаптивного запаса (мс). */
+export const NATIVE_FEED_MAX_PREBUFFER_MS = 60;
+
+/** Окно питч-шифтера (с). Средняя задержка шифтера ≈ половина окна. Для сильного занижения тона окно длиннее. */
+export function pitchWindowSec(pitchSemitones: number): number {
+  return pitchSemitones < -5 ? 0.05 : 0.035;
+}
+/** Средняя задержка питч-шифтера (мс) при данном сдвиге тона. */
+export function pitchLatencyMs(pitchSemitones: number): number {
+  return (pitchWindowSec(pitchSemitones) * 1000) / 2;
+}
 
 export const WORKLET_SOURCE = /* js */ `
 class PitchShifter extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
       { name: "ratio", defaultValue: 1, minValue: 0.25, maxValue: 4, automationRate: "k-rate" },
-      { name: "window", defaultValue: 0.05, minValue: 0.02, maxValue: 0.12, automationRate: "k-rate" },
+      { name: "window", defaultValue: 0.035, minValue: 0.02, maxValue: 0.12, automationRate: "k-rate" },
     ];
   }
   constructor() {
@@ -82,7 +96,10 @@ class NativeFeed extends AudioWorkletProcessor {
     const o = (options && options.processorOptions) || {};
     this.srcRate = o.sourceRate > 0 ? o.sourceRate : sampleRate;
     this.base = this.srcRate / sampleRate;
-    this.target = Math.round(this.srcRate * (o.prebufferMs > 0 ? o.prebufferMs : ${NATIVE_FEED_PREBUFFER_MS}) / 1000);
+    this.minTarget = Math.round(this.srcRate * (o.prebufferMs > 0 ? o.prebufferMs : ${NATIVE_FEED_PREBUFFER_MS}) / 1000);
+    this.maxTarget = Math.max(this.minTarget, Math.round(this.srcRate * ${NATIVE_FEED_MAX_PREBUFFER_MS} / 1000));
+    this.target = this.minTarget; // адаптивный запас: растёт при обрывах, медленно снижается при стабильной работе
+    this.stable = 0;
     this.size = 1 << 17;
     this.buf = new Float32Array(this.size);
     this.w = 0;
@@ -111,8 +128,10 @@ class NativeFeed extends AudioWorkletProcessor {
         this.ready = true;
       }
       if (avail < 2) {
-        // очередь опустела — ждём, пока снова накопится запас
+        // очередь опустела — ждём, пока снова накопится запас, и на будущее делаем запас больше (+10 мс)
         this.ready = false;
+        this.stable = 0;
+        this.target = Math.min(this.maxTarget, this.target + Math.round(this.srcRate * 0.01));
         o[i] = 0;
         continue;
       }
@@ -120,6 +139,11 @@ class NativeFeed extends AudioWorkletProcessor {
         // окно надолго «зависло» и прислало много звука разом — не копим задержку
         this.r = this.w - this.target;
         avail = this.target;
+      }
+      // каждые ~5 с без обрывов запас уменьшается на 2.5 мс — до минимального
+      if (++this.stable >= sampleRate * 5) {
+        this.stable = 0;
+        this.target = Math.max(this.minTarget, this.target - Math.round(this.srcRate * 0.0025));
       }
       const dev = (avail - this.target) / this.srcRate;
       const adj = 1 + Math.max(-0.005, Math.min(0.005, dev * 0.1));

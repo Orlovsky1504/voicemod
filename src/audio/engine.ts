@@ -1,5 +1,5 @@
 import { DEFAULT_PARAMS, VoiceParams } from "./presets";
-import { NATIVE_FEED_NAME, WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
+import { NATIVE_FEED_NAME, WORKLET_NAME, WORKLET_SOURCE, pitchWindowSec } from "./worklet";
 import { CLICK_GATE_SOURCE, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
 import { sanitizeParams } from "./sanitize";
@@ -76,6 +76,18 @@ type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 
 /** Единый размер окна всех анализаторов (вход, выход, «после кабеля»). */
 const ANALYSER_FFT = 2048;
+
+/** Кривая мягкого ограничителя: линейно до порога, выше — tanh-колено до ±1. Экспортируется для тестов. */
+export function makeLimiterCurve(threshold = 0.8, size = 4097): Float32Array<ArrayBuffer> {
+  const c = new Float32Array(size);
+  const room = 1 - threshold;
+  for (let i = 0; i < size; i++) {
+    const x = (i / (size - 1)) * 2 - 1; // WaveShaper растягивает кривую на вход −1…+1; выше входа — крайнее значение
+    const a = Math.abs(x);
+    c[i] = a <= threshold ? x : Math.sign(x) * (threshold + room * Math.tanh((a - threshold) / room));
+  }
+  return c;
+}
 
 function makeDistortionCurve(amount: number) {
   const n = 2048;
@@ -215,7 +227,7 @@ export class VoiceEngine {
   private wetGain!: GainNode;
   private dryGain!: GainNode;
   private master!: GainNode;
-  private limiter!: DynamicsCompressorNode;
+  private limiter!: WaveShaperNode;
   private outAnalyser!: AnalyserNode;
   private monitorGain!: GainNode;
   private monitorDest!: MediaStreamAudioDestinationNode;
@@ -254,7 +266,9 @@ export class VoiceEngine {
       noiseSuppression: opts.noiseSuppression,
       autoGainControl: false,
       channelCount: 1,
-    };
+      // просим минимальную задержку захвата (необязательное пожелание: браузер, не умеющий этого, просто проигнорирует)
+      latency: { ideal: 0 },
+    } as MediaTrackConstraints; // `latency` есть в спецификации и в Chromium, но не в lib.dom
     try {
       return await navigator.mediaDevices.getUserMedia({
         audio: { ...base, deviceId: inputId ? { exact: inputId } : undefined },
@@ -474,12 +488,11 @@ export class VoiceEngine {
     this.wetGain = ctx.createGain();
     this.dryGain = ctx.createGain();
     this.master = ctx.createGain();
-    this.limiter = ctx.createDynamicsCompressor();
-    this.limiter.threshold.value = -2;
-    this.limiter.knee.value = 0;
-    this.limiter.ratio.value = 20;
-    this.limiter.attack.value = 0.003;
-    this.limiter.release.value = 0.1;
+    // Защита от перегрузки без задержки: DynamicsCompressor добавлял ≈ 6 мс на опережение, мягкий клиппер — 0 мс.
+    // Выше −2 дБ (≈ 0.8) сигнал плавно прижимается к 1.0; ниже — проходит без изменений.
+    this.limiter = ctx.createWaveShaper();
+    this.limiter.curve = makeLimiterCurve();
+    this.limiter.oversample = "none";
     this.outAnalyser = ctx.createAnalyser();
     this.outAnalyser.fftSize = ANALYSER_FFT;
     this.outAnalyser.smoothingTimeConstant = 0.8;
@@ -801,7 +814,7 @@ export class VoiceEngine {
 
     sm(this.pitch.parameters.get("ratio")!, Math.pow(2, p.pitch / 12));
     // для сильного занижения тона нужно длиннее окно
-    this.pitch.parameters.get("window")!.value = p.pitch < -5 ? 0.07 : 0.05;
+    this.pitch.parameters.get("window")!.value = pitchWindowSec(p.pitch);
 
     sm(this.ringOsc.frequency, p.robotFreq);
     sm(this.ringWet.gain, p.robot);

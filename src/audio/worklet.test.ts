@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NATIVE_FEED_NAME, WORKLET_NAME, WORKLET_SOURCE } from "./worklet";
+import { NATIVE_FEED_MAX_PREBUFFER_MS, NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, pitchLatencyMs, pitchWindowSec } from "./worklet";
 
 const SR = 48000;
 
@@ -94,9 +94,9 @@ describe("приёмник звука из Windows-оболочки (worklet)", 
     const feed = makeFeed(SR);
     const first = feed.pull();
     expect(first.every((x) => x === 0)).toBe(true);
-    // 10 мс блоки, как от оболочки; 30 мс — ещё меньше запаса (40 мс)
+    // 10 мс блоки, как от оболочки; 10 мс — ещё меньше запаса (20 мс)
     let pos = 0;
-    for (let i = 0; i < 3; i++, pos += 480) feed.push(tone(440, SR, pos, 480));
+    feed.push(tone(440, SR, pos, 480)); pos += 480;
     expect(feed.pull().every((x) => x === 0)).toBe(true);
     feed.push(tone(440, SR, pos, 480)); pos += 480;
     const out: number[] = [];
@@ -154,10 +154,54 @@ describe("приёмник звука из Windows-оболочки (worklet)", 
   it("если окно зависло и прислало много звука разом, задержка не накапливается", () => {
     const feed = makeFeed(SR);
     feed.push(tone(300, SR, 0, SR)); // секунда одним куском
-    // после первого же кванта читаем близко к «голове» очереди: ~40 мс запаса, а не секунда задержки
+    // после первого же кванта читаем близко к «голове» очереди: ~20 мс запаса, а не секунда задержки
     feed.pull();
     const w = feed.proc.w as number;
     const r = feed.proc.r as number;
     expect(w - r).toBeLessThan(SR * 0.1);
+  });
+});
+
+describe("задержка: уменьшенные запасы", () => {
+  const tone = (f: number, from: number, n: number) => Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * f * (from + i)) / SR));
+  const makeFeed = () => {
+    const Ctor = loadProcessors()[NATIVE_FEED_NAME];
+    const proc = new Ctor({ processorOptions: { sourceRate: SR } });
+    return { proc, push: (c: Float32Array) => proc.port.onmessage({ data: c }), pull: () => { const o = new Float32Array(128); proc.process([], [[o]], {}); return o; } };
+  };
+
+  it("запас приёмника микрофона мал по умолчанию (20 мс) и не больше 60 мс", () => {
+    expect(NATIVE_FEED_PREBUFFER_MS).toBeLessThanOrEqual(20);
+    expect(NATIVE_FEED_MAX_PREBUFFER_MS).toBeLessThanOrEqual(60);
+    const feed = makeFeed();
+    expect(feed.proc.target).toBe(Math.round(SR * NATIVE_FEED_PREBUFFER_MS / 1000));
+  });
+
+  it("после обрыва очереди запас растёт (но не выше максимума) и снова снижается, пока всё стабильно", () => {
+    const feed = makeFeed();
+    const base = feed.proc.target as number;
+    let pos = 0;
+    for (let round = 0; round < 12; round++) {
+      feed.push(tone(300, pos, 960)); pos += 960; // 20 мс — запас набран
+      for (let b = 0; b < 12; b++) feed.pull(); // 32 мс чтения — очередь опустела
+    }
+    expect(feed.proc.target).toBeGreaterThan(base);
+    expect(feed.proc.target).toBeLessThanOrEqual(Math.round(SR * NATIVE_FEED_MAX_PREBUFFER_MS / 1000));
+    // стабильная работа: подаём ровно столько, сколько читаем, ~12 с
+    const raised = feed.proc.target as number;
+    for (let b = 0; b < 12 * SR / 128; b++) {
+      if (b % 3 === 0) { feed.push(tone(300, pos, 384)); pos += 384; }
+      feed.pull();
+    }
+    expect(feed.proc.target).toBeLessThan(raised);
+    expect(feed.proc.target).toBeGreaterThanOrEqual(base);
+  });
+
+  it("окно питч-шифтера короче прежнего (было 50/70 мс), задержка ≤ 25 мс", () => {
+    expect(pitchWindowSec(3)).toBeLessThan(0.05);
+    expect(pitchWindowSec(-8)).toBeLessThan(0.07);
+    expect(pitchWindowSec(-8)).toBeGreaterThan(pitchWindowSec(3)); // для низкого голоса окно длиннее
+    expect(pitchLatencyMs(3)).toBeLessThanOrEqual(20);
+    expect(pitchLatencyMs(-8)).toBeLessThanOrEqual(25);
   });
 });
