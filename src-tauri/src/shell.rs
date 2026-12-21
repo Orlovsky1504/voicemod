@@ -119,17 +119,30 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != MAIN {
         return;
     }
-    if let WindowEvent::CloseRequested { api, .. } = event {
-        let state = window.state::<ShellState>();
-        if state.quitting.load(Ordering::SeqCst) {
-            return;
-        }
-        if state.close_to_tray.load(Ordering::SeqCst) && state.tray_ok() {
-            api.prevent_close();
-            if window.hide().is_ok() {
-                crate::memory::set_low(window.app_handle(), true);
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            let state = window.state::<ShellState>();
+            if state.quitting.load(Ordering::SeqCst) {
+                return;
+            }
+            if state.close_to_tray.load(Ordering::SeqCst) && state.tray_ok() {
+                api.prevent_close();
+                if window.hide().is_ok() {
+                    crate::memory::set_low(window.app_handle(), true);
+                }
             }
         }
+        // Окно свернуто на панель задач — его так же никто не видит, как и в трее: просим WebView2 сжать память.
+        // Возврат из свёрнутого состояния (и любое изменение размера видимого окна) возвращает обычный режим.
+        // Скрытое в трей окно (`is_visible() == false`) здесь не трогаем — им управляют `hide`/`show_main`.
+        WindowEvent::Resized(_) => {
+            if window.is_minimized().unwrap_or(false) {
+                crate::memory::set_low(window.app_handle(), true);
+            } else if window.is_visible().unwrap_or(false) {
+                crate::memory::set_low(window.app_handle(), false);
+            }
+        }
+        _ => {}
     }
 }
 

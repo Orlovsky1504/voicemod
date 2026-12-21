@@ -295,6 +295,11 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
     const cv = ref.current!;
     const g = cv.getContext("2d");
     if (!g) return;
+    // Градиент не пересоздаётся на каждом кадре: раньше на каждую из 48 полос создавался свой градиент
+    // и путь (≈ 1500 объектов в секунду → пилообразный рост памяти до сборки мусора). Теперь один градиент на высоту
+    // холста (цвет зависит от высоты, как на индикаторе уровня) и один путь на все полосы.
+    let gradH = -1;
+    let grad: CanvasGradient | null = null;
     const draw = () => {
       const dpr = window.devicePixelRatio || 1;
       const w = cv.clientWidth, h = cv.clientHeight;
@@ -306,8 +311,15 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
       const data = active ? getRef.current() : null;
+      if (data && (!grad || gradH !== h)) {
+        gradH = h;
+        grad = g.createLinearGradient(0, h, 0, 0);
+        grad.addColorStop(0, "rgba(109,124,255,0.9)");
+        grad.addColorStop(1, "rgba(34,211,238,0.95)");
+      }
       const bars = 48;
       const bw = w / bars;
+      g.beginPath();
       for (let i = 0; i < bars; i++) {
         // логарифмическое распределение полос
         const a = Math.floor(Math.pow(i / bars, 2.2) * (data ? data.length * 0.75 : 1));
@@ -316,14 +328,10 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
         if (data) for (let k = a; k < b; k++) m = Math.max(m, data[k]);
         const v = data ? m / 255 : 0.04 + 0.03 * Math.sin(i / 3);
         const bh = Math.max(2, v * h);
-        const grad = g.createLinearGradient(0, h, 0, h - bh);
-        grad.addColorStop(0, "rgba(109,124,255,0.9)");
-        grad.addColorStop(1, "rgba(34,211,238,0.95)");
-        g.fillStyle = data ? grad : "rgba(255,255,255,0.07)";
-        g.beginPath();
         g.roundRect(i * bw + 1, h - bh, Math.max(1, bw - 2), bh, 2);
-        g.fill();
       }
+      g.fillStyle = data && grad ? grad : "rgba(255,255,255,0.07)";
+      g.fill();
     };
     if (active) return startFrameLoop(draw);
     // остановлено: один кадр + перерисовка только при изменении размера

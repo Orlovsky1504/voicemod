@@ -7,19 +7,29 @@
 //!
 //! Это лишь пожелание рантайму: на старых версиях WebView2 (до 114) интерфейса нет — тогда вызов тихо ничего не делает.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tauri::{AppHandle, Manager};
 
+/// Какой режим сейчас запрошен у WebView2. Нужен, чтобы не дёргать рантайм на каждое событие изменения размера окна.
+#[cfg_attr(not(windows), allow(dead_code))]
+static LOW: AtomicBool = AtomicBool::new(false);
+
 /// Попросить WebView2 снизить (`low = true`) или вернуть обычное потребление памяти. Ошибки игнорируются.
+/// Повторный вызов с тем же значением ничего не делает.
 pub fn set_low(app: &AppHandle, low: bool) {
     #[cfg(windows)]
     {
         if let Some(w) = app.get_webview_window("main") {
-            let _ = w.with_webview(move |webview| imp::apply(&webview, low));
+            if LOW.swap(low, Ordering::SeqCst) != low {
+                let _ = w.with_webview(move |webview| imp::apply(&webview, low));
+            }
         }
     }
     #[cfg(not(windows))]
     {
         let _ = (app, low);
+        let _ = LOW.load(Ordering::SeqCst);
     }
 }
 

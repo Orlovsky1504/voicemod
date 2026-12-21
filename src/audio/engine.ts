@@ -148,6 +148,8 @@ function makeStaticNoise(ctx: BaseAudioContext) {
   return buf;
 }
 
+const ZERO_LEVELS: Readonly<{ input: number; output: number; post: number }> = Object.freeze({ input: 0, output: 0, post: 0 });
+
 export class VoiceEngine {
   ctx: SinkContext | null = null;
   running = false;
@@ -1074,9 +1076,25 @@ export class VoiceEngine {
     if (this.running && this.monitorEl === el) this.applyMonitor();
   }
 
-  /** Уровень входа/выхода 0..1 (RMS) */
+  /** Последний посчитанный срез уровней (см. getLevels). */
+  private levels = { input: 0, output: 0, post: 0 };
+  private levelsAt = -Infinity;
+
+  /**
+   * Уровень входа/выхода 0..1 (RMS).
+   * Каждый индикатор (вход, выход, «после кабеля») раньше звал это по отдельности, и каждый вызов заново читал все три
+   * анализатора (по 2048 отсчётов) и создавал новый объект — десятки чтений и тысячи объектов в секунду впустую.
+   * Теперь в пределах одного кадра (< 8 мс) возвращается один и тот же посчитанный срез. Возвращаемый объект — общий:
+   * читать, не изменять.
+   */
   getLevels() {
-    if (!this.running) return { input: 0, output: 0, post: 0 };
+    if (!this.running) {
+      this.levelsAt = -Infinity;
+      return ZERO_LEVELS;
+    }
+    const now = performance.now();
+    if (now - this.levelsAt < 8) return this.levels;
+    this.levelsAt = now;
     const rms = (a: AnalyserNode) => {
       // буфер ровно под окно анализатора: иначе читается только часть окна (старейшие отсчёты)
       const n = a.fftSize;
@@ -1086,11 +1104,12 @@ export class VoiceEngine {
       for (let i = 0; i < n; i++) s += this.tdBuf[i] * this.tdBuf[i];
       return Math.sqrt(s / n);
     };
-    return {
+    this.levels = {
       input: rms(this.inAnalyser),
       output: rms(this.outAnalyser),
       post: this.postActive && this.postAnalyser ? rms(this.postAnalyser) : 0,
     };
+    return this.levels;
   }
 
   /** Спектр сигнала после внешней обработки (если захват включён). */

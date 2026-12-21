@@ -89,20 +89,34 @@ input:focus-visible {
   border-radius: 8px;
 }
 
+/* Пульсация «в эфире». Раньше анимировался box-shadow — браузер перерисовывал точку (paint) на каждом кадре;
+   теперь анимируются только transform и opacity на псевдоэлементе — это делает композитор без перерисовки. */
 @keyframes vm-pulse-ring {
   0% {
-    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55);
+    transform: scale(1);
+    opacity: 0.55;
   }
   100% {
-    box-shadow: 0 0 0 10px rgba(52, 211, 153, 0);
+    transform: scale(3.2);
+    opacity: 0;
   }
 }
 .vm-live {
+  position: relative;
+}
+.vm-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: rgb(52, 211, 153);
+  pointer-events: none;
   animation: vm-pulse-ring 1.6s ease-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vm-live {
+  .vm-live::after {
     animation: none;
+    opacity: 0;
   }
 }
