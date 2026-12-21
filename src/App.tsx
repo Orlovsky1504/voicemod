@@ -473,9 +473,11 @@ export default function App() {
     if (runningRef.current) {
       await stopRef.current();
     } else {
-      await startNormalRef.current();
+      // Итог берём из результата запуска, а не из runningRef: тот обновляется только при следующей перерисовке React
+      // и сразу после `await` мог ещё хранить «не запущено» — окно выскакивало бы из трея и при удачном запуске.
+      const ok = await startNormalRef.current();
       // не запустилось (нет кабеля, микрофон занят…) — показываем окно, чтобы было видно причину
-      if (!runningRef.current) void showWindow();
+      if (!ok) void showWindow();
     }
   }), []);
 

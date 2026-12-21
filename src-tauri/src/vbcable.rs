@@ -47,9 +47,22 @@ pub fn info() -> VbCableInfo {
 }
 
 /// Экранирование строки для одинарных кавычек PowerShell.
+///
+/// PowerShell считает кавычкой не только ASCII `'`, но и типографские `‘` `’` `‚` `‛` (U+2018, U+2019, U+201A, U+201B).
+/// Путь к временной папке может содержать любую из них (например, имя пользователя `O’Brien`), и без удвоения такая
+/// кавычка закрывала бы строку раньше времени: распаковка и запуск установщика VB-CABLE падали бы с ошибкой разбора.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        out.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c); // удвоенная кавычка — это сама кавычка
+        }
+    }
+    out.push('\'');
+    out
 }
 
 #[cfg(windows)]
@@ -164,6 +177,13 @@ mod tests {
     fn quotes_single_quotes_for_powershell() {
         assert_eq!(ps_quote(r"C:\Users\O'Brien\Temp"), r"'C:\Users\O''Brien\Temp'");
         assert_eq!(ps_quote("plain"), "'plain'");
+    }
+
+    #[test]
+    fn quotes_typographic_quotes_for_powershell() {
+        // PowerShell воспринимает ‘ ’ ‚ ‛ как одинарную кавычку — их тоже нужно удваивать
+        assert_eq!(ps_quote("C:\\Users\\O\u{2019}Brien\\Temp"), "'C:\\Users\\O\u{2019}\u{2019}Brien\\Temp'");
+        assert_eq!(ps_quote("\u{2018}a\u{201A}\u{201B}"), "'\u{2018}\u{2018}a\u{201A}\u{201A}\u{201B}\u{201B}'");
     }
 
     #[test]
