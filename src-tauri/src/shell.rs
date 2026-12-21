@@ -58,6 +58,7 @@ impl ShellState {
 /// Показывает главное окно (из трея, из второго запуска).
 pub fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(MAIN) {
+        crate::memory::set_low(app, false); // окно снова видно — обычный режим памяти
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -125,7 +126,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         }
         if state.close_to_tray.load(Ordering::SeqCst) && state.tray_ok() {
             api.prevent_close();
-            let _ = window.hide();
+            if window.hide().is_ok() {
+                crate::memory::set_low(window.app_handle(), true);
+            }
         }
     }
 }
@@ -171,7 +174,11 @@ pub fn shell_set_close_to_tray(enabled: bool, state: State<'_, ShellState>) -> b
 #[tauri::command]
 pub fn shell_hide_to_tray(window: tauri::WebviewWindow, state: State<'_, ShellState>) -> bool {
     if state.tray_ok() {
-        window.hide().is_ok()
+        let hidden = window.hide().is_ok();
+        if hidden {
+            crate::memory::set_low(window.app_handle(), true);
+        }
+        hidden
     } else {
         false
     }

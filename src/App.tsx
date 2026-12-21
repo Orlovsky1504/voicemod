@@ -583,13 +583,21 @@ export default function App() {
 
   return (
     <div ref={rootRef} className="min-h-screen bg-ink-950 text-zinc-100">
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -left-32 -top-40 h-[420px] w-[520px] rounded-full bg-accent/[0.12] blur-[130px]" />
-        <div className="absolute -right-32 top-1/2 h-[380px] w-[420px] rounded-full bg-accent-2/[0.07] blur-[130px]" />
-      </div>
+      {/* Фон: два мягких пятна обычными радиальными градиентами. Раньше это были блоки с blur-[130px], которые браузер
+          держал в отдельных слоях GPU и перерисовывал вместе с анимацией индикаторов (десятки МБ видеопамяти). */}
+      <div
+        className="pointer-events-none fixed inset-0"
+        style={{
+          backgroundImage:
+            "radial-gradient(closest-side at 0% 0%, rgba(109,124,255,0.12), transparent), radial-gradient(closest-side at 100% 55%, rgba(34,211,238,0.07), transparent)",
+          backgroundSize: "900px 700px, 800px 650px",
+          backgroundPosition: "-260px -300px, calc(100% + 260px) 50%",
+          backgroundRepeat: "no-repeat",
+        }}
+      />
 
       {/* Шапка */}
-      <header ref={headerRef} className="sticky top-0 z-30 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur-xl">
+      <header ref={headerRef} className="sticky top-0 z-30 border-b border-white/[0.07] bg-ink-950/95">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent-2 text-xl shadow-lg shadow-accent/25">🎛️</div>

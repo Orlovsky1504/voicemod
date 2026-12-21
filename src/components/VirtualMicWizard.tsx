@@ -201,7 +201,7 @@ export function VirtualMicWizard(p: Props) {
   const live = ready && p.running;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()} onKeyDown={trapTab}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()} onKeyDown={trapTab}>
       <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="vm-wizard-title" className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-white/10 bg-ink-800 p-5 shadow-2xl shadow-black/60 outline-none">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">

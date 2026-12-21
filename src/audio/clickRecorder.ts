@@ -56,6 +56,14 @@ function attachTap(ctx: AudioContext, source: AudioNode, onChunk: (c: Float32Arr
   mute.connect(ctx.destination);
   return () => {
     tap.port.onmessage = null;
+    try {
+      source.disconnect(tap);
+      tap.disconnect();
+      mute.disconnect();
+      tap.port.close();
+    } catch {
+      /* контекст уже закрыт */
+    }
   };
 }
 
@@ -285,6 +293,15 @@ export class ClickRecording {
     this.tap = null;
   }
 
+  /** Отмена записи: накопленный звук отбрасывается сразу, а не когда сборщик мусора доберётся до объекта. */
+  discard() {
+    this.cancel();
+    this.chunks = [];
+    this.marks = [];
+    this.events = [];
+    this.total = 0;
+  }
+
   /** Завершить запись и построить профиль. */
   finish(): { analysis: ClickAnalysis; seconds: number; events: number } {
     const sr = this.tap?.sampleRate ?? 48000;
@@ -295,6 +312,7 @@ export class ClickRecording {
       samples.set(c, o);
       o += c.length;
     }
+    this.chunks = []; // блоки (до 2 минут звука) больше не нужны — копия уже в `samples`
     // линейка время → отсчёт: index = a + sr·(t − t0)/1000, a — медиана смещений по приходу блоков
     const offsets = this.marks.map((m) => m.total - (sr * (m.perf - this.firstPerf)) / 1000);
     const a = median(offsets);

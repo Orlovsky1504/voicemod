@@ -19,6 +19,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod memory;
 mod native_mic;
 mod shell;
 mod vbcable;
@@ -129,6 +130,9 @@ fn main() {
                 builder = builder.data_directory(dir.clone());
             }
             builder.build()?;
+            if start_hidden {
+                memory::set_low(app.handle(), true); // стартовали скрыто, в трее — интерфейс никто не видит
+            }
             Ok(())
         })
         .run(tauri::generate_context!())

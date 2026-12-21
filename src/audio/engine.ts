@@ -796,8 +796,74 @@ export class VoiceEngine {
       el.srcObject = null;
     }
     if (ctx && ctx.state !== "closed") await ctx.close().catch(() => undefined);
+    this.releaseGraph();
     this.lastReverbSize = -1;
     this.lastDistortion = -1;
+  }
+
+  /**
+   * Отпускает ссылки на узлы остановленного графа. Движок живёт всё время работы программы, а поля с узлами раньше
+   * оставались заполненными и после остановки: закрытый AudioContext, импульс реверберации (до 4 с стерео), буфер шума
+   * эфира и воркеты висели в памяти до следующего запуска — а при смене микрофона/кабеля граф пересоздаётся.
+   */
+  private releaseGraph() {
+    try {
+      this.source?.disconnect();
+    } catch {
+      /* уже отключён */
+    }
+    for (const w of [this.pitch, this.gateNode]) {
+      try {
+        w?.port.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.source = null;
+    this.gateNode = null;
+    const g = this as unknown as Record<string, unknown>;
+    g.inputGain = undefined;
+    g.gateSend = undefined;
+    g.gateDirect = undefined;
+    g.cleanBus = undefined;
+    g.inAnalyser = undefined;
+    g.pitch = undefined;
+    g.ringOsc = undefined;
+    g.ringMul = undefined;
+    g.ringWet = undefined;
+    g.ringDry = undefined;
+    g.ringSum = undefined;
+    g.shaper = undefined;
+    g.radioDry = undefined;
+    g.radioHp = undefined;
+    g.radioHp2 = undefined;
+    g.radioLp = undefined;
+    g.radioLp2 = undefined;
+    g.radioPeak = undefined;
+    g.radioSat = undefined;
+    g.radioMakeup = undefined;
+    g.radioWet = undefined;
+    g.radioSum = undefined;
+    g.noiseSrc = undefined;
+    g.noiseBand = undefined;
+    g.noiseGain = undefined;
+    g.echoDelay = undefined;
+    g.echoFb = undefined;
+    g.echoWet = undefined;
+    g.echoDry = undefined;
+    g.echoSum = undefined;
+    g.reverb = undefined;
+    g.revWet = undefined;
+    g.revDry = undefined;
+    g.revSum = undefined;
+    g.wetGain = undefined;
+    g.dryGain = undefined;
+    g.master = undefined;
+    g.limiter = undefined;
+    g.outAnalyser = undefined;
+    g.monitorGain = undefined;
+    g.monitorDest = undefined;
+    this.tdBuf = new Float32Array(ANALYSER_FFT);
   }
 
   setParams(p: VoiceParams) {
@@ -897,6 +963,7 @@ export class VoiceEngine {
         tap.port.onmessage = null;
         try { this.inputGain?.disconnect(tap); } catch { /* граф уже разобран */ }
         try { tap.disconnect(); mute.disconnect(); } catch { /* ignore */ }
+        try { tap.port.close(); } catch { /* ignore */ }
       },
     };
   }

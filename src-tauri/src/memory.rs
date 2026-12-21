@@ -1,0 +1,46 @@
+//! Экономия памяти WebView2, пока окно спрятано в трей.
+//!
+//! Голос обрабатывается в WebView2 и должен работать при скрытом окне, поэтому страницу нельзя выгрузить. Но интерфейс
+//! в этот момент никто не видит. WebView2 умеет по просьбе «приглушать» себя: `MemoryUsageTargetLevel = Low` заставляет
+//! браузерные процессы сбросить кэши и вытеснить неиспользуемые страницы памяти (звук при этом продолжает идти — так же
+//! Edge экономит память фоновых вкладок). При показе окна возвращается обычный режим.
+//!
+//! Это лишь пожелание рантайму: на старых версиях WebView2 (до 114) интерфейса нет — тогда вызов тихо ничего не делает.
+
+use tauri::{AppHandle, Manager};
+
+/// Попросить WebView2 снизить (`low = true`) или вернуть обычное потребление памяти. Ошибки игнорируются.
+pub fn set_low(app: &AppHandle, low: bool) {
+    #[cfg(windows)]
+    {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.with_webview(move |webview| imp::apply(&webview, low));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, low);
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+
+    pub fn apply(webview: &tauri::webview::PlatformWebview, low: bool) {
+        // SAFETY: вызываем методы COM-интерфейсов WebView2 из потока интерфейса (with_webview выполняется в нём).
+        unsafe {
+            let Ok(core) = webview.controller().CoreWebView2() else { return };
+            let Ok(core19) = core.cast::<ICoreWebView2_19>() else { return };
+            let level = if low {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            };
+            let _ = core19.SetMemoryUsageTargetLevel(level);
+        }
+    }
+}

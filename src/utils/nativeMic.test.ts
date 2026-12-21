@@ -28,3 +28,51 @@ describe("мост захвата микрофона через Windows", () => 
     await expect(stopNativeMic()).resolves.toBeUndefined();
   });
 });
+
+describe("захват микрофона в Windows-приложении: утечка колбэка канала", () => {
+  it("колбэк канала снимается с window при остановке и при ошибке запуска", async () => {
+    const registered = new Map<number, unknown>();
+    let next = 1;
+    let failStart = false;
+    const w = {
+      __TAURI_INTERNALS__: {
+        transformCallback: (cb: unknown) => {
+          const id = next++;
+          registered.set(id, cb);
+          return id;
+        },
+        unregisterCallback: (id: number) => void registered.delete(id),
+        invoke: async (cmd: string) => {
+          if (cmd === "native_mic_start") {
+            if (failStart) throw "нет микрофона";
+            return { device: "Mic", sampleRate: 48000, channels: 1 };
+          }
+          return true;
+        },
+      },
+    };
+    (globalThis as unknown as { window: unknown }).window = w;
+    try {
+      // обычный цикл: запуск → остановка
+      await startNativeMic("Mic", () => undefined);
+      expect(registered.size).toBe(1);
+      await stopNativeMic();
+      expect(registered.size).toBe(0);
+
+      // перезапуск без явной остановки не копит колбэки
+      await startNativeMic("Mic", () => undefined);
+      await startNativeMic("Mic", () => undefined);
+      await startNativeMic("Mic", () => undefined);
+      expect(registered.size).toBe(1);
+      await stopNativeMic();
+      expect(registered.size).toBe(0);
+
+      // неудачный запуск тоже не оставляет колбэк
+      failStart = true;
+      await expect(startNativeMic("Mic", () => undefined)).rejects.toThrow(/нет микрофона/);
+      expect(registered.size).toBe(0);
+    } finally {
+      delete (globalThis as unknown as { window?: unknown }).window;
+    }
+  });
+});

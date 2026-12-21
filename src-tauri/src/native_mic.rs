@@ -158,7 +158,8 @@ mod imp {
 
         // Из обработчика звука WASAPI ничего тяжёлого не делаем: кладём блок в очередь,
         // а отдельный поток собирает блоки не меньше ~5 мс и отправляет их в окно.
-        let (tx, rx) = mpsc::channel::<Vec<f32>>();
+        // Очередь ограничена (≈ 2,5 с звука): если окно надолго «зависло», лишние блоки отбрасываются, а не копятся в памяти.
+        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(256);
         let chunk = ((rate / 200) as usize).max(64);
         std::thread::Builder::new()
             .name("native-mic-forward".into())
@@ -185,7 +186,7 @@ mod imp {
             SampleFormat::F32 => device.build_input_stream(
                 &config,
                 move |d: &[f32], _: &cpal::InputCallbackInfo| {
-                    let _ = tx.send(downmix(d, channels, |x| x));
+                    let _ = tx.try_send(downmix(d, channels, |x| x));
                 },
                 err_fn,
                 None,
@@ -193,7 +194,7 @@ mod imp {
             SampleFormat::I16 => device.build_input_stream(
                 &config,
                 move |d: &[i16], _: &cpal::InputCallbackInfo| {
-                    let _ = tx.send(downmix(d, channels, |x| x as f32 / 32768.0));
+                    let _ = tx.try_send(downmix(d, channels, |x| x as f32 / 32768.0));
                 },
                 err_fn,
                 None,
@@ -201,7 +202,7 @@ mod imp {
             SampleFormat::I32 => device.build_input_stream(
                 &config,
                 move |d: &[i32], _: &cpal::InputCallbackInfo| {
-                    let _ = tx.send(downmix(d, channels, |x| x as f32 / 2_147_483_648.0));
+                    let _ = tx.try_send(downmix(d, channels, |x| x as f32 / 2_147_483_648.0));
                 },
                 err_fn,
                 None,
@@ -209,7 +210,7 @@ mod imp {
             SampleFormat::U16 => device.build_input_stream(
                 &config,
                 move |d: &[u16], _: &cpal::InputCallbackInfo| {
-                    let _ = tx.send(downmix(d, channels, |x| (x as f32 - 32768.0) / 32768.0));
+                    let _ = tx.try_send(downmix(d, channels, |x| (x as f32 - 32768.0) / 32768.0));
                 },
                 err_fn,
                 None,

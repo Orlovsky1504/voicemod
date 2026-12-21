@@ -1,6 +1,26 @@
 import { ReactNode, useEffect, useRef } from "react";
 import { cn } from "@/utils/cn";
 
+/** Индикаторам хватает 30 кадров/с; цикл не работает, пока окно скрыто (трей / свёрнуто). */
+const FRAME_MS = 1000 / 30;
+function startFrameLoop(tick: () => void): () => void {
+  let raf = 0;
+  let last = 0;
+  let stopped = false;
+  const loop = (t: number) => {
+    if (stopped) return;
+    raf = requestAnimationFrame(loop);
+    if (document.hidden || t - last < FRAME_MS - 2) return;
+    last = t;
+    tick();
+  };
+  raf = requestAnimationFrame(loop);
+  return () => {
+    stopped = true;
+    cancelAnimationFrame(raf);
+  };
+}
+
 export function Card({
   title,
   subtitle,
@@ -233,7 +253,7 @@ export function Meter({ label, getValue, active = true }: { label: string; getVa
   const getRef = useRef(getValue);
   getRef.current = getValue;
   useEffect(() => {
-    let raf = 0;
+    let stop: (() => void) | null = null;
     let last = -1;
     // Градиент лежит на полной ширине дорожки, а уровень лишь «открывает» её часть (clip-path).
     // Раньше менялась ширина самой полоски, и градиент сжимался: тихий сигнал сразу был красным.
@@ -242,15 +262,14 @@ export function Meter({ label, getValue, active = true }: { label: string; getVa
       last = v;
       if (bar.current) bar.current.style.clipPath = `inset(0 ${((1 - v) * 100).toFixed(2)}% 0 0)`;
     };
-    const loop = () => {
+    const tick = () => {
       const rms = getRef.current();
       const db = 20 * Math.log10(Math.max(rms, 1e-5));
       paint(Math.min(1, Math.max(0, (db + 60) / 60)));
-      raf = requestAnimationFrame(loop);
     };
-    if (active) raf = requestAnimationFrame(loop);
-    else paint(0); // остановлено — рисуем «тишину» один раз, без цикла 60 раз в секунду
-    return () => cancelAnimationFrame(raf);
+    if (active) stop = startFrameLoop(tick);
+    else paint(0); // остановлено — рисуем «тишину» один раз, без цикла
+    return () => stop?.();
   }, [active]);
   return (
     <div className="flex items-center gap-3">
@@ -306,15 +325,7 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
         g.fill();
       }
     };
-    if (active) {
-      let raf = 0;
-      const loop = () => {
-        draw();
-        raf = requestAnimationFrame(loop);
-      };
-      raf = requestAnimationFrame(loop);
-      return () => cancelAnimationFrame(raf);
-    }
+    if (active) return startFrameLoop(draw);
     // остановлено: один кадр + перерисовка только при изменении размера
     draw();
     if (typeof ResizeObserver === "undefined") return;

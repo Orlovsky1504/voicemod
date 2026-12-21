@@ -89,7 +89,7 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
     const kind = recKind;
     setRecKind(null);
     if (!r || !kind) return;
-    if (!save) { r.cancel(); return; }
+    if (!save) { r.discard(); return; }
     const { analysis, seconds, events } = r.finish();
     const found = analysis.profiles[kind];
     const profile = found ? { ...found, via: chainSignature(r.captureVia, pre) } : null;
@@ -157,7 +157,7 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
   useEffect(() => {
     if (recKind && status.seconds >= MAX_RECORD_SECONDS) stop(true);
   }, [recKind, status.seconds, stop]);
-  useEffect(() => () => { rec.current?.cancel(); rec.current = null; }, []);
+  useEffect(() => () => { rec.current?.discard(); rec.current = null; }, []);
 
   const remove = (kind: ClickKind) => setSettings({ ...settings, profiles: { ...settings.profiles, [kind]: null } });
   const hasProfile = !!settings.profiles.key || !!settings.profiles.mouse;
