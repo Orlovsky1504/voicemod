@@ -28,8 +28,9 @@ function LatencyBadge({ getLatency, active }: { getLatency: () => LatencyInfo | 
       setInfo(null);
       return;
     }
+    // окно спрятано в трей — таймеры не притормаживаются (см. аргументы WebView2), поэтому лишнюю работу пропускаем сами
     const tick = () =>
-      setInfo((prev) => {
+      document.hidden ? undefined : setInfo((prev) => {
         const next = getLatency();
         if (prev && next && prev.total === next.total && prev.underruns === next.underruns && prev.outputKnown === next.outputKnown) return prev;
         return next;

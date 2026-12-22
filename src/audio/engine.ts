@@ -75,6 +75,9 @@ export interface StartOptions {
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 
+/** Ниже этой доли реверб считается выключенным (импульс не нужен). */
+const REVERB_OFF_EPS = 0.001;
+
 /** Единый размер окна всех анализаторов (вход, выход, «после кабеля»). */
 const ANALYSER_FFT = 2048;
 
@@ -208,6 +211,9 @@ export class VoiceEngine {
   private source: AudioNode | null = null;
   private inputGain!: GainNode;
   private gateNode: AudioWorkletNode | null = null;
+  /** Подавитель выключен и его обработчик «спит» (не считает БПФ). */
+  private gateAsleep = false;
+  private gateSleepTimer: ReturnType<typeof setTimeout> | null = null;
   private gateSend!: GainNode;
   private gateDirect!: GainNode;
   private cleanBus!: GainNode;
@@ -268,6 +274,8 @@ export class VoiceEngine {
   private monitorPost = false;
   private lastReverbSize = -1;
   private reverbTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Отложенное освобождение импульса реверба после его выключения. */
+  private reverbIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private lastDistortion = -1;
   private params: VoiceParams = { ...DEFAULT_PARAMS };
   private bypass = false;
@@ -506,7 +514,7 @@ export class VoiceEngine {
     this.noiseGain.gain.value = 0;
 
     // эхо
-    this.echoDelay = ctx.createDelay(2);
+    this.echoDelay = ctx.createDelay(1); // эхо ≤ 1 с (см. PARAM_RANGES.echoTime) — линия на 2 с держала лишнюю память
     this.echoFb = ctx.createGain();
     this.echoWet = ctx.createGain();
     this.echoDry = ctx.createGain();
@@ -814,6 +822,15 @@ export class VoiceEngine {
       clearTimeout(this.reverbTimer);
       this.reverbTimer = null;
     }
+    if (this.reverbIdleTimer) {
+      clearTimeout(this.reverbIdleTimer);
+      this.reverbIdleTimer = null;
+    }
+    if (this.gateSleepTimer) {
+      clearTimeout(this.gateSleepTimer);
+      this.gateSleepTimer = null;
+    }
+    this.gateAsleep = false;
     this.postActive = false;
     this.gateNode?.port.close();
     this.gateNode = null;
@@ -988,22 +1005,46 @@ export class VoiceEngine {
     sm(this.echoWet.gain, p.echoMix);
     sm(this.echoDry.gain, 1);
 
-    if (Math.abs(p.reverbSize - this.lastReverbSize) > 0.01) {
-      if (this.lastReverbSize < 0) {
-        // первый запуск — буфер нужен сразу
-        this.lastReverbSize = p.reverbSize;
-        this.reverb.buffer = makeImpulse(ctx, p.reverbSize);
-      } else {
-        // при движении ползунка не пересоздаём многосекундный импульс на каждый шаг (нагрузка и щелчки) — ждём паузу
-        if (this.reverbTimer) clearTimeout(this.reverbTimer);
-        this.reverbTimer = setTimeout(() => {
-          this.reverbTimer = null;
-          if (this.ctx !== ctx || !this.running) return;
-          const size = this.params.reverbSize;
-          this.lastReverbSize = size;
-          this.reverb.buffer = makeImpulse(ctx, size);
-        }, 150);
+    // Реверб «ленивый»: пока он выключен (reverbMix ≈ 0), импульс не создаётся, а свёртка без буфера почти ничего не стоит.
+    // Раньше многосекундный стерео-импульс и свёртка жили в памяти и считались постоянно, даже на пресете «Оригинал».
+    if (p.reverbMix > REVERB_OFF_EPS) {
+      if (this.reverbIdleTimer) {
+        clearTimeout(this.reverbIdleTimer);
+        this.reverbIdleTimer = null;
       }
+      if (Math.abs(p.reverbSize - this.lastReverbSize) > 0.01) {
+        if (this.lastReverbSize < 0) {
+          // реверб только что включили — буфер нужен сразу
+          this.lastReverbSize = p.reverbSize;
+          this.reverb.buffer = makeImpulse(ctx, p.reverbSize);
+        } else {
+          // при движении ползунка не пересоздаём многосекундный импульс на каждый шаг (нагрузка и щелчки) — ждём паузу
+          if (this.reverbTimer) clearTimeout(this.reverbTimer);
+          this.reverbTimer = setTimeout(() => {
+            this.reverbTimer = null;
+            if (this.ctx !== ctx || !this.running || this.params.reverbMix <= REVERB_OFF_EPS) return;
+            const size = this.params.reverbSize;
+            this.lastReverbSize = size;
+            this.reverb.buffer = makeImpulse(ctx, size);
+          }, 150);
+        }
+      }
+    } else if (this.lastReverbSize >= 0 && !this.reverbIdleTimer) {
+      // реверб выключили — после затухания «мокрой» ветки освобождаем импульс
+      if (this.reverbTimer) {
+        clearTimeout(this.reverbTimer);
+        this.reverbTimer = null;
+      }
+      this.reverbIdleTimer = setTimeout(() => {
+        this.reverbIdleTimer = null;
+        if (this.ctx !== ctx || !this.running || this.params.reverbMix > REVERB_OFF_EPS) return;
+        try {
+          this.reverb.buffer = null;
+        } catch {
+          /* граф уже разобран */
+        }
+        this.lastReverbSize = -1;
+      }, 1500);
     }
     sm(this.revWet.gain, p.reverbMix * 1.4);
     sm(this.revDry.gain, 1 - p.reverbMix * 0.35);
@@ -1023,9 +1064,27 @@ export class VoiceEngine {
     const on = this.clickGate.enabled;
     const t = ctx.currentTime;
     const tc = instant ? 0.001 : 0.012;
-    this.gateSend.gain.setTargetAtTime(on ? 1 : 0, t, tc);
-    this.gateDirect.gain.setTargetAtTime(on ? 0 : 1, t, tc);
-    this.gateNode.port.postMessage(gateMessage(this.clickGate));
+    if (this.gateSleepTimer) {
+      clearTimeout(this.gateSleepTimer);
+      this.gateSleepTimer = null;
+    }
+    // Спящий обработчик сначала будим (ему нужно ≈ 11 мс, чтобы заполнить окно), и только потом плавно переключаем ветки —
+    // иначе при включении был бы провал звука. Выключенный подавитель засыпает: его БПФ не считается впустую.
+    const wasAsleep = this.gateAsleep;
+    const startAt = on && wasAsleep && !instant ? t + 0.05 : t;
+    if (on) this.gateAsleep = false;
+    this.gateSend.gain.setTargetAtTime(on ? 1 : 0, startAt, tc);
+    this.gateDirect.gain.setTargetAtTime(on ? 0 : 1, startAt, tc);
+    this.gateNode.port.postMessage({ ...gateMessage(this.clickGate), ...(on ? { sleep: false } : {}) });
+    if (!on && !this.gateAsleep) {
+      const node = this.gateNode;
+      this.gateSleepTimer = setTimeout(() => {
+        this.gateSleepTimer = null;
+        if (this.gateNode !== node || this.clickGate.enabled) return;
+        this.gateAsleep = true;
+        try { node.port.postMessage({ sleep: true }); } catch { /* порт закрыт */ }
+      }, 250);
+    }
   }
 
   /**

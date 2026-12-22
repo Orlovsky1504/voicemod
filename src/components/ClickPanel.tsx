@@ -82,7 +82,7 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
   // счётчик подавленных щелчков
   useEffect(() => {
     if (!running || !settings.enabled) { setClicks(0); return; }
-    const id = setInterval(() => setClicks(getClicks()), 400);
+    const id = setInterval(() => { if (!document.hidden) setClicks(getClicks()); }, 400);
     return () => clearInterval(id);
   }, [running, settings.enabled, getClicks]);
 

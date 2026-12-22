@@ -230,13 +230,33 @@ export default function App() {
   const warnings = useMemo(() => processingWarnings(merged, { micGainDb: inputGain, clickGate: clickGate.enabled }), [merged, inputGain, clickGate.enabled]);
 
   // сохранение настроек
+  // Запись откладывается: ползунок даёт десятки изменений в секунду, а каждая запись — это сериализация всех настроек
+  // (с профилями щелчков) и синхронная запись в localStorage. Последнее значение гарантированно сохраняется при сворачивании/закрытии.
+  const pendingSave = useRef<SavedState | null>(null);
+  const flushSave = useCallback(() => {
+    if (pendingSave.current) {
+      writeJson(STORE_KEY, pendingSave.current);
+      pendingSave.current = null;
+    }
+  }, []);
   useEffect(() => {
-    const data: SavedState = {
+    pendingSave.current = {
       params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain,
       external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray, clickGate,
     };
-    writeJson(STORE_KEY, data);
-  }, [params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray, clickGate]);
+    const id = window.setTimeout(flushSave, 300);
+    return () => window.clearTimeout(id);
+  }, [flushSave, params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray, clickGate]);
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState !== "visible") flushSave(); };
+    window.addEventListener("pagehide", flushSave);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", flushSave);
+      document.removeEventListener("visibilitychange", onHide);
+      flushSave();
+    };
+  }, [flushSave]);
 
   // синхронизация с аудио-движком
   useEffect(() => { eng.setParams(params); }, [params, eng, running]);

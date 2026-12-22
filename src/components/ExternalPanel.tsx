@@ -75,6 +75,7 @@ function PostCheck(p: Props) {
     let ePost = 0;
     let tick = 0;
     const id = setInterval(() => {
+      if (document.hidden) return; // окно в трее — измерять и перерисовывать некому
       const act = activeRef.current();
       setActive((v) => (v === act ? v : act));
       if (!p.running || !act) {

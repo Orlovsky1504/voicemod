@@ -371,3 +371,35 @@ describe("подавитель щелчков (worklet)", () => {
     expect(posted[1][0]).toBe(8);
   });
 });
+
+describe("сон подавителя (выключен — БПФ не считается)", () => {
+  const feed = (proc: ReturnType<typeof makeProc>, input: Float32Array) => {
+    const n = Math.floor(input.length / 128) * 128; // процессор получает целые блоки по 128
+    const out = new Float32Array(n);
+    for (let b = 0; b < n; b += 128) {
+      const o = new Float32Array(128);
+      proc.process([[input.subarray(b, b + 128)]], [[o]]);
+      out.set(o, b);
+    }
+    return out;
+  };
+  const makeProc = () => new (loadProcessors()[GATE_NAME])();
+
+  it("во сне выдаёт тишину и не падает", () => {
+    const p = makeProc();
+    p.port.onmessage?.({ data: { sleep: true } });
+    const out = feed(p, speech(SR / 2, 3));
+    expect(rms(out, 0, out.length)).toBe(0);
+  });
+
+  it("после пробуждения голос проходит так же, как у свежего обработчика", () => {
+    const sig = speech(SR, 5);
+    const fresh = feed(makeProc(), sig);
+    const p = makeProc();
+    p.port.onmessage?.({ data: { sleep: true } });
+    feed(p, speech(SR / 4, 9)); // поспал под другой звук
+    p.port.onmessage?.({ data: { sleep: false } });
+    const woke = feed(p, sig);
+    for (let i = 0; i < woke.length; i++) expect(woke[i]).toBeCloseTo(fresh[i], 6);
+  });
+});

@@ -80,7 +80,15 @@ class ClickGate extends AudioWorkletProcessor {
     this.d1 = 0;
     this.d2 = 0;
     this.trace = null; // для тестов: журнал решений по кадрам
+    // «сон»: пока подавитель выключен, БПФ не считается (750 кадров/с впустую). Просыпается по сообщению {sleep:false}
+    this.sleep = false;
     this.port.onmessage = (e) => this.configure(e.data);
+  }
+  // чистый перезапуск после сна: окна и история пусты, первые 16 кадров идут напрямую (обычный прогрев)
+  wake() {
+    this.inRing.fill(0); this.acc.fill(0); this.hist.fill(0);
+    this.t = 0; this.frameNo = 0; this.d1 = 0; this.d2 = 0;
+    this.active = false; this.holdLeft = 0; this.conf = 0; this.riseUntil = 0; this.tpl = null;
   }
   // профиль: массив 64 долей (сумма 1) или null — универсальный «щелчок»: клавиатура 1–10 кГц, мышь 0.4–4.5 кГц
   makeProfile(bands, decayMs, kind) {
@@ -116,6 +124,10 @@ class ClickGate extends AudioWorkletProcessor {
   }
   configure(m) {
     if (!m || typeof m !== "object") return;
+    if (typeof m.sleep === "boolean" && m.sleep !== this.sleep) {
+      this.sleep = m.sleep;
+      if (!m.sleep) this.wake();
+    }
     if (typeof m.strength === "number") this.strength = Math.min(1, Math.max(0, m.strength));
     if (typeof m.sensitivity === "number") this.sens = Math.min(1, Math.max(0, m.sensitivity));
     if (m.profiles && typeof m.profiles === "object") {
@@ -296,6 +308,11 @@ class ClickGate extends AudioWorkletProcessor {
   process(inputs, outputs) {
     const out = outputs[0];
     if (!out || !out[0]) return true;
+    if (this.sleep) {
+      out[0].fill(0);
+      for (let c = 1; c < out.length; c++) out[c].fill(0);
+      return true;
+    }
     const inp = inputs[0] && inputs[0][0];
     const o = out[0];
     const mask = this.mask, H = this.H, N = this.N;
