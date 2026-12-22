@@ -25,6 +25,14 @@ describe("обработанные микрофоны сторонних про�
     expect(detectProcessor("")).toBeUndefined();
   });
 
+  it("обычные микрофоны и гарнитуры Elgato / SteelSeries не принимает за «обработку»", () => {
+    expect(detectProcessor("Microphone (Elgato Wave:3)")).toBeUndefined();
+    expect(detectProcessor("Микрофон (Elgato Wave XLR)")).toBeUndefined();
+    expect(detectProcessor("Headset Microphone (SteelSeries Arctis 7)")).toBeUndefined();
+    expect(detectProcessor("Microphone (Elgato Virtual Audio)")?.id).toBe("mixer");
+    expect(detectProcessor("Elgato Wave Link MicrophoneFX")?.id).toBe("mixer");
+  });
+
   it("обработанный микрофон разрешён, а кабель и «Стерео микшер» — нет", () => {
     expect(isUnsuitableMicLabel("SteelSeries Sonar - Microphone (SteelSeries Sonar Virtual Audio Device)")).toBe(false);
     expect(isUnsuitableMicLabel("VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)")).toBe(false);

@@ -104,7 +104,8 @@ export const PROCESSORS: ProcessorInfo[] = [
     caps: ["eq", "gate"],
     stages: ["pre", "post"],
     defaultStage: "pre",
-    deviceRe: /wave\s*link|elgato|sonar|steelseries|goxlr|streamlabs\s*(mic|audio)/i,
+    // только виртуальные устройства микшеров: обычные микрофоны и гарнитуры Elgato (Wave:3) и SteelSeries (Arctis) — не «обработка»
+    deviceRe: /wave\s*link|elgato\s*virtual|sonar|goxlr|streamlabs\s*(mic|audio)/i,
   },
   {
     id: "driver",

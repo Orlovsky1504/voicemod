@@ -733,6 +733,8 @@ export class VoiceEngine {
       return node;
     } catch (e) {
       node?.disconnect();
+      node?.port.close();
+      node = null; // поздние блоки от закрываемого захвата больше не уходят в отключённый узел
       await stopNativeMic();
       this.captureNote = `Не удалось прочитать микрофон средствами Windows (${(e as Error)?.message ?? e}). Микрофон читает браузерная часть (raw-режим) — Equalizer APO на нём не применяется.`;
       return viaBrowser();
