@@ -78,12 +78,23 @@ type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 /** Единый размер окна всех анализаторов (вход, выход, «после кабеля»). */
 const ANALYSER_FFT = 2048;
 
-/** Кривая мягкого ограничителя: линейно до порога, выше — tanh-колено до ±1. Экспортируется для тестов. */
-export function makeLimiterCurve(threshold = 0.8, size = 4097): Float32Array<ArrayBuffer> {
+/**
+ * Запас ограничителя по входу: кривая покрывает ±LIMITER_RANGE (≈ +12 дБ над 0 дБFS). WaveShaper видит вход только в пределах
+ * −1…+1, поэтому перед ним стоит гейн 1/LIMITER_RANGE. Раньше кривая заканчивалась на ±1: всё громче 0 дБFS (усиление микрофона
+ * до +24 дБ, выходная громкость +12 дБ, эффекты) резалось жёстко на уровне 0,952 — а не прижималось мягко.
+ */
+export const LIMITER_RANGE = 4;
+
+/**
+ * Кривая мягкого ограничителя: линейно до порога, выше — tanh-колено до ±1. Экспортируется для тестов.
+ * `range` — какому входному уровню соответствует край кривой (WaveShaper растягивает кривую на вход −1…+1,
+ * поэтому при range > 1 перед шейпером нужен гейн 1/range). Выход всегда в пределах ±1.
+ */
+export function makeLimiterCurve(threshold = 0.8, size = 4097, range = 1): Float32Array<ArrayBuffer> {
   const c = new Float32Array(size);
   const room = 1 - threshold;
   for (let i = 0; i < size; i++) {
-    const x = (i / (size - 1)) * 2 - 1; // WaveShaper растягивает кривую на вход −1…+1; выше входа — крайнее значение
+    const x = ((i / (size - 1)) * 2 - 1) * range; // выше входа ±range — крайнее значение (≈ ±1)
     const a = Math.abs(x);
     c[i] = a <= threshold ? x : Math.sign(x) * (threshold + room * Math.tanh((a - threshold) / room));
   }
@@ -239,6 +250,8 @@ export class VoiceEngine {
   private dryGain!: GainNode;
   private master!: GainNode;
   private limiter!: WaveShaperNode;
+  /** Гейн 1/LIMITER_RANGE перед ограничителем (кривая покрывает уровни выше 0 дБFS). */
+  private limiterPre!: GainNode;
   private outAnalyser!: AnalyserNode;
   private monitorGain!: GainNode;
   private monitorDest!: MediaStreamAudioDestinationNode;
@@ -510,8 +523,10 @@ export class VoiceEngine {
     this.master = ctx.createGain();
     // Защита от перегрузки без задержки: DynamicsCompressor добавлял ≈ 6 мс на опережение, мягкий клиппер — 0 мс.
     // Выше −2 дБ (≈ 0.8) сигнал плавно прижимается к 1.0; ниже — проходит без изменений.
+    this.limiterPre = ctx.createGain();
+    this.limiterPre.gain.value = 1 / LIMITER_RANGE;
     this.limiter = ctx.createWaveShaper();
-    this.limiter.curve = makeLimiterCurve();
+    this.limiter.curve = makeLimiterCurve(0.8, 4097, LIMITER_RANGE);
     this.limiter.oversample = "none";
     this.outAnalyser = ctx.createAnalyser();
     this.outAnalyser.fftSize = ANALYSER_FFT;
@@ -575,7 +590,8 @@ export class VoiceEngine {
     // чистый сигнал (bypass)
     this.cleanBus.connect(this.dryGain);
     this.dryGain.connect(this.master);
-    this.master.connect(this.limiter);
+    this.master.connect(this.limiterPre);
+    this.limiterPre.connect(this.limiter);
     this.limiter.connect(this.outAnalyser);
 
     // Основной выход = виртуальный микрофон. В строгом режиме отказ setSinkId — ошибка запуска:
@@ -901,6 +917,7 @@ export class VoiceEngine {
     g.dryGain = undefined;
     g.master = undefined;
     g.limiter = undefined;
+    g.limiterPre = undefined;
     g.outAnalyser = undefined;
     g.monitorGain = undefined;
     g.monitorDest = undefined;

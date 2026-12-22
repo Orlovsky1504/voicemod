@@ -8,10 +8,13 @@
       'unsafe-inline' требуется, т.к. сборка — один HTML-файл (vite-plugin-singlefile);
       blob: нужен для AudioWorklet-модуля питч-шифтера (загружается из Blob URL).
       ws://localhost — только для dev-сервера Vite (HMR).
+      ipc: и http://ipc.localhost — канал команд Windows-оболочки (Tauri). Браузер применяет ВСЕ политики сразу (эту и ту, что
+      Tauri добавляет из tauri.conf.json), побеждает самая строгая — без этих адресов команды оболочки блокировались бы здесь.
+      В обычном браузере они ни на что не влияют. Совпадение с tauri.conf.json проверяет тест src/csp.test.ts.
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <meta name="referrer" content="no-referrer" />
     <meta name="description" content="Voicemod Studio — изменение голоса в реальном времени с учётом сторонней обработки микрофона (NVIDIA Broadcast, Krisp, Equalizer APO, VoiceMeeter). Всё работает локально." />

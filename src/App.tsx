@@ -27,6 +27,7 @@ import {
 import { nativeMicAvailable } from "@/utils/nativeMic";
 import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
 import { RouteKind, routeKindOf } from "@/audio/routeKind";
+import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
 
@@ -425,14 +426,21 @@ export default function App() {
   useEffect(() => {
     if (!autoStart) return;
     setAutoStart(false);
-    if (!running && !busy) void startNormal();
-  }, [autoStart, running, busy, startNormal]);
+    // Кабель появился, пока шёл тест без кабеля: голос уже «запущен» (running), но в кабель не идёт — переводим его на виртуальный
+    // микрофон. Раньше здесь ничего не происходило, а мастер при этом сообщал, что голос идёт в виртуальный микрофон.
+    const action = wizardActionOnCableReady({ running, preview, busy });
+    if (action === "leave-preview") void leavePreview();
+    else if (action === "start") void startNormal();
+  }, [autoStart, running, preview, busy, startNormal, leavePreview]);
 
   // смена микрофона/шумоподавления требует перезапуска потока
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    if (!runningRef.current) return;
+    // Пока голос только запускается (busy), `running` ещё false — но запуск идёт со старыми настройками. Раньше смена микрофона,
+    // шумодава или режима в этот момент терялась: голос оставался на прежнем устройстве. Остановка встаёт в очередь движка
+    // после текущего запуска, а новый запуск берёт свежие настройки.
+    if (!runningRef.current && !busyRef.current) return;
     const seq = ++restartSeq.current;
     if (!virtualOnlyRef.current) previewRef.current = false; // строгий режим выключили — тест больше не нужен, голос идёт обычным путём
     (async () => {
@@ -886,7 +894,8 @@ export default function App() {
             scanning={wizard.scanning}
             scanError={wizard.error}
             plan={plan}
-            running={running}
+            // тестовый режим — не «голос идёт в виртуальный микрофон»: мастер предлагает запустить его через кабель
+            running={voiceIsLive({ running, preview })}
             busy={busy}
             startError={error}
             cable={
@@ -895,7 +904,7 @@ export default function App() {
                 : undefined
             }
             onRescan={openWizard}
-            onStart={startNormal}
+            onStart={preview ? leavePreview : startNormal}
             onStop={stop}
             onClose={closeWizard}
           />
