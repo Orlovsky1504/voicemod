@@ -14,7 +14,7 @@ export const NATIVE_FEED_MAX_PREBUFFER_MS = 60;
 
 /** Окно питч-шифтера (с). Средняя задержка шифтера ≈ половина окна. Для сильного занижения тона окно длиннее. */
 export function pitchWindowSec(pitchSemitones: number): number {
-  return pitchSemitones < -5 ? 0.04 : 0.025;
+  return pitchSemitones < -5 ? 0.032 : 0.02;
 }
 /** Средняя задержка питч-шифтера (мс) при данном сдвиге тона. */
 export function pitchLatencyMs(pitchSemitones: number): number {

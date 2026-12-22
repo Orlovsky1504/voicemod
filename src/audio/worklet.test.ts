@@ -200,10 +200,10 @@ describe("задержка: уменьшенные запасы", () => {
   });
 
   it("окно питч-шифтера короче прежнего (было 35/50 мс), задержка ≤ 20 мс", () => {
-    expect(pitchWindowSec(3)).toBeLessThan(0.035);
-    expect(pitchWindowSec(-8)).toBeLessThan(0.05);
+    expect(pitchWindowSec(3)).toBeLessThanOrEqual(0.02);
+    expect(pitchWindowSec(-8)).toBeLessThanOrEqual(0.032);
     expect(pitchWindowSec(-8)).toBeGreaterThan(pitchWindowSec(3)); // для низкого голоса окно длиннее
-    expect(pitchLatencyMs(3)).toBeLessThanOrEqual(13);
-    expect(pitchLatencyMs(-8)).toBeLessThanOrEqual(20);
+    expect(pitchLatencyMs(3)).toBeLessThanOrEqual(10);
+    expect(pitchLatencyMs(-8)).toBeLessThanOrEqual(16);
   });
 });
