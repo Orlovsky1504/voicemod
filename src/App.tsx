@@ -20,8 +20,6 @@ import { CableInstallStatus, VirtualMicWizard } from "@/components/VirtualMicWiz
 import { AppPanel } from "@/components/AppPanel";
 import { ClickPanel } from "@/components/ClickPanel";
 import { ClickGateSettings } from "@/audio/clickProfile";
-import { GATE_LATENCY_SAMPLES } from "@/audio/clickGateWorklet";
-import { NATIVE_FEED_PREBUFFER_MS, pitchLatencyMs } from "@/audio/worklet";
 import {
   AppMode, ShellInfo, VbCableInfo, errorText, getAppMode, getShellInfo, getVbCableInfo, hideToTray, installVbCable, isDesktop,
   onTrayAction, quitApp, setAutostart, setCloseToTray, setTrayRunning, showWindow,
@@ -572,10 +570,7 @@ export default function App() {
   const isPostActive = useCallback(() => eng.postActive, [eng]);
   const getPostError = useCallback(() => eng.postError, [eng]);
 
-  // питч-шифтер вносит задержку только при ненулевом сдвиге тона (и если эффекты не обойдены)
-  const pitchActive = !bypass && Math.abs(params.pitch) >= 0.01;
-  const gateMs = clickGate.enabled ? (GATE_LATENCY_SAMPLES / eng.actualSampleRate) * 1000 : 0; // подавитель щелчков
-  const latency = running ? Math.round(eng.baseLatencyMs + (pitchActive ? pitchLatencyMs(params.pitch) : 0) + gateMs + (eng.captureMode === "native" ? NATIVE_FEED_PREBUFFER_MS + 5 : 10)) : 0;
+  const getLatency = useCallback(() => eng.getLatency(), [eng]);
 
   const sinkSelected = devices.outputs.find((d) => d.deviceId === outputId);
   const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel((sinkSelected ?? findVirtualSink(devices.outputs))?.label ?? "");
@@ -842,7 +837,7 @@ export default function App() {
               getIn={getIn}
               getOut={getOut}
               sampleRateKHz={Math.round(eng.actualSampleRate / 100) / 10}
-              latencyMs={latency}
+              getLatency={getLatency}
               externalCount={merged.length}
               noiseOn={nsEff}
             />

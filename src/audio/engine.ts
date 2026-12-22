@@ -1,6 +1,7 @@
 import { DEFAULT_PARAMS, VoiceParams } from "./presets";
-import { NATIVE_FEED_NAME, WORKLET_NAME, WORKLET_SOURCE, pitchWindowSec } from "./worklet";
-import { CLICK_GATE_SOURCE, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
+import { NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, pitchLatencyMs, pitchWindowSec } from "./worklet";
+import { LatencyInfo, computeLatency, shaperLatencyMs, shaperOversample } from "./latency";
+import { CLICK_GATE_SOURCE, GATE_LATENCY_SAMPLES, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
 import { sanitizeParams } from "./sanitize";
 import { createSerialQueue } from "@/utils/serial";
@@ -178,6 +179,10 @@ export class VoiceEngine {
    * «browser» — через getUserMedia (WebView2/Chromium открывает его в raw-режиме, который системную обработку обходит).
    */
   captureMode: "native" | "browser" = "browser";
+  /** Задержка захвата, о которой сообщил браузер (MediaTrackSettings.latency, мс); 0 — не сообщил. */
+  micTrackLatencyMs = 0;
+  /** Отчёт приёмника микрофона из Windows-оболочки: реальная глубина очереди (сглажена), текущий запас, число обрывов. */
+  private feedStats: { depthMs: number; targetMs: number; underruns: number } | null = null;
   /** Почему микрофон читается не через Windows (или что нужно знать об этом режиме). Пусто — всё штатно. */
   captureNote = "";
   /** Название микрофона, как его открыла Windows (только в режиме «native»). */
@@ -204,6 +209,10 @@ export class VoiceEngine {
   private ringDry!: GainNode;
   private ringSum!: GainNode;
   private shaper!: WaveShaperNode;
+  /** Прямая ветка мимо шейпера (0 мс) и «мокрая» через шейпер (+4 мс): между ними плавный кроссфейд при включении искажения. */
+  private shaperDirect!: GainNode;
+  private shaperWet!: GainNode;
+  private shaperSum!: GainNode;
   private radioDry!: GainNode;
   private radioHp!: BiquadFilterNode;
   private radioHp2!: BiquadFilterNode;
@@ -308,6 +317,8 @@ export class VoiceEngine {
     const remember = () => {
       const st = stream.getAudioTracks()[0]?.getSettings?.() ?? {};
       this.micProcessing = { noiseSuppression: st.noiseSuppression, autoGainControl: st.autoGainControl, echoCancellation: st.echoCancellation };
+      const lat = (st as { latency?: number }).latency; // секунды; есть в Chromium
+      this.micTrackLatencyMs = typeof lat === "number" && Number.isFinite(lat) && lat > 0 && lat < 1 ? lat * 1000 : 0;
     };
     if (!isUnsuitableMicLabel(label())) {
       this.micLabel = cleanLabel(label());
@@ -427,7 +438,14 @@ export class VoiceEngine {
 
     // дисторшн
     this.shaper = ctx.createWaveShaper();
+    // Передискретизация WaveShaper даёт задержку 2,7 мс (2x) / 4 мс (4x) ДАЖЕ без кривой (измерено в Chromium), а смена
+    // oversample на ходу даёт щелчок (≈ 0,6 от амплитуды). Поэтому шейпер всегда «4x», но стоит в ПАРАЛЛЕЛЬНОЙ ветке:
+    // пока искажение выключено, звук идёт прямой веткой (0 мс), при включении ветки плавно меняются местами (applyParams).
     this.shaper.oversample = "4x";
+    this.shaperDirect = ctx.createGain();
+    this.shaperWet = ctx.createGain();
+    this.shaperWet.gain.value = 0;
+    this.shaperSum = ctx.createGain();
 
     // «рация»: полоса 400–2800 Гц (две ступени по краям — крутой срез), пик на средних, сильное сжатие.
     // При radioBand = 0 идёт только прямая ветка, сигнал не меняется.
@@ -515,10 +533,14 @@ export class VoiceEngine {
     this.ringDry.connect(this.ringSum);
     this.ringWet.connect(this.ringSum);
     // distortion
+    this.ringSum.connect(this.shaperDirect);
     this.ringSum.connect(this.shaper);
+    this.shaper.connect(this.shaperWet);
+    this.shaperDirect.connect(this.shaperSum);
+    this.shaperWet.connect(this.shaperSum);
     // radio
-    this.shaper.connect(this.radioDry);
-    this.shaper.connect(this.radioHp);
+    this.shaperSum.connect(this.radioDry);
+    this.shaperSum.connect(this.radioHp);
     this.radioHp.connect(this.radioHp2);
     this.radioHp2.connect(this.radioSat);
     this.radioSat.connect(this.radioLp);
@@ -632,6 +654,7 @@ export class VoiceEngine {
     this.captureMode = "browser";
     this.captureNote = "";
     this.nativeDevice = "";
+    this.feedStats = null;
     const viaBrowser = () => ctx.createMediaStreamSource(stream);
     if (opts.nativeCapture === false) {
       this.captureNote = "Захват через Windows выключен: микрофон читает браузерная часть (raw-режим) — Equalizer APO на нём не применяется.";
@@ -670,6 +693,17 @@ export class VoiceEngine {
         outputChannelCount: [1],
         processorOptions: { sourceRate: info.sampleRate },
       });
+      // отчёты приёмника: реальная глубина очереди для индикатора задержки (сглаживаем, чтобы цифра не дёргалась)
+      node.port.onmessage = (e: MessageEvent) => {
+        const d = e.data as { type?: string; depthMs?: number; targetMs?: number; underruns?: number } | null;
+        if (!d || d.type !== "stats" || !Number.isFinite(d.depthMs) || !(d.depthMs! > 0)) return;
+        const prev = this.feedStats;
+        this.feedStats = {
+          depthMs: prev ? prev.depthMs * 0.7 + d.depthMs! * 0.3 : d.depthMs!,
+          targetMs: d.targetMs ?? 0,
+          underruns: d.underruns ?? 0,
+        };
+      };
       for (const c of pending.splice(0)) node.port.postMessage(c, [c.buffer]);
       await Promise.race([first, new Promise<void>((res) => setTimeout(res, 2500))]);
       if (!gotAudio) {
@@ -773,6 +807,8 @@ export class VoiceEngine {
     this.captureMode = "browser";
     this.captureNote = "";
     this.nativeDevice = "";
+    this.feedStats = null;
+    this.micTrackLatencyMs = 0;
     this.monitorBlocked = false;
     this.monitorError = "";
     const postStream = this.postStream;
@@ -836,6 +872,9 @@ export class VoiceEngine {
     g.ringDry = undefined;
     g.ringSum = undefined;
     g.shaper = undefined;
+    g.shaperDirect = undefined;
+    g.shaperWet = undefined;
+    g.shaperSum = undefined;
     g.radioDry = undefined;
     g.radioHp = undefined;
     g.radioHp2 = undefined;
@@ -873,6 +912,31 @@ export class VoiceEngine {
     if (this.running) this.applyParams();
   }
 
+  /**
+   * Задержка голоса «микрофон → кабель» с разбивкой по частям. Берутся измеренные значения: глубина очереди приёмника
+   * (отчёт воркета), задержка захвата браузера, `outputLatency` контекста. Не измеряется только блок чтения WASAPI (≈ 5 мс в среднем).
+   * Не входит: путь прослушивания себя (`<audio>`) и обработка внешними программами (Equalizer APO, VoiceMeeter).
+   */
+  getLatency(): LatencyInfo | null {
+    const ctx = this.ctx;
+    if (!this.running || !ctx) return null;
+    const effects = !this.bypass; // в «Оригинале» звук идёт мимо питч-шифтера и шейпера
+    const pitch = this.params.pitch;
+    const out = typeof ctx.outputLatency === "number" && Number.isFinite(ctx.outputLatency) ? ctx.outputLatency * 1000 : 0;
+    const l = computeLatency({
+      baseMs: this.baseLatencyMs,
+      outputMs: out,
+      captureMode: this.captureMode,
+      queueMs: this.feedStats ? this.feedStats.depthMs : null,
+      trackMs: this.micTrackLatencyMs,
+      pitchMs: effects && Math.abs(pitch) >= 0.01 ? pitchLatencyMs(pitch) : 0,
+      gateMs: this.clickGate.enabled ? (GATE_LATENCY_SAMPLES / ctx.sampleRate) * 1000 : 0,
+      shaperMs: effects ? shaperLatencyMs(shaperOversample(this.params.distortion) === "none" ? "none" : this.shaper.oversample, ctx.sampleRate) : 0,
+      queueFallbackMs: NATIVE_FEED_PREBUFFER_MS,
+    });
+    return { ...l, underruns: this.feedStats?.underruns ?? 0 };
+  }
+
   private applyParams() {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -892,6 +956,9 @@ export class VoiceEngine {
       this.lastDistortion = p.distortion;
       this.shaper.curve = p.distortion < 0.001 ? null : makeDistortionCurve(p.distortion);
     }
+    const distOn = shaperOversample(p.distortion) !== "none";
+    sm(this.shaperWet.gain, distOn ? 1 : 0);
+    sm(this.shaperDirect.gain, distOn ? 0 : 1);
 
     sm(this.radioWet.gain, p.radioBand);
     sm(this.radioDry.gain, 1 - p.radioBand);

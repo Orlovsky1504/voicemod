@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { LatencyInfo, describeLatency } from "@/audio/latency";
 import { Badge, Card, Meter, Spectrum, StatusDot } from "./ui";
 
 interface Props {
@@ -9,9 +11,36 @@ interface Props {
   getIn: () => number;
   getOut: () => number;
   sampleRateKHz: number;
-  latencyMs: number;
+  /** Текущая задержка (измеренная движком); опрашивается раз в полсекунды, чтобы цифра не была «застывшей». */
+  getLatency: () => LatencyInfo | null;
   externalCount: number;
   noiseOn: boolean;
+}
+
+/** Значок «задержка ≈ N мс»: значения живые (очередь приёмника, вывод), поэтому читаются по таймеру, а не при каждой перерисовке. */
+function LatencyBadge({ getLatency, active }: { getLatency: () => LatencyInfo | null; active: boolean }) {
+  const [info, setInfo] = useState<LatencyInfo | null>(null);
+  useEffect(() => {
+    if (!active) {
+      setInfo(null);
+      return;
+    }
+    const tick = () =>
+      setInfo((prev) => {
+        const next = getLatency();
+        if (prev && next && prev.total === next.total && prev.underruns === next.underruns && prev.outputKnown === next.outputKnown) return prev;
+        return next;
+      });
+    tick();
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
+  }, [getLatency, active]);
+  if (!info) return null;
+  return (
+    <Badge title={describeLatency(info)} tone={info.underruns > 0 ? "warn" : "neutral"}>
+      задержка ≈ {info.total} мс{info.outputKnown ? "" : "+"}
+    </Badge>
+  );
 }
 
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
@@ -38,7 +67,7 @@ export function LivePanel(p: Props) {
         {p.running ? (
           <>
             <Badge>{p.sampleRateKHz} кГц</Badge>
-            <Badge>задержка ≈ {p.latencyMs} мс</Badge>
+            <LatencyBadge getLatency={p.getLatency} active={p.running} />
           </>
         ) : (
           <Badge>готово к запуску</Badge>

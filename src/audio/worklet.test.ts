@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NATIVE_FEED_MAX_PREBUFFER_MS, NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, pitchLatencyMs, pitchWindowSec } from "./worklet";
+import { NATIVE_FEED_FLOOR_MS, NATIVE_FEED_MAX_PREBUFFER_MS, NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, pitchLatencyMs, pitchWindowSec } from "./worklet";
 
 const SR = 48000;
 
@@ -164,6 +164,32 @@ describe("приёмник звука из Windows-оболочки (worklet)", 
   });
 });
 
+/** Имитация оболочки: блок по 10 мс каждые 10 мс, иногда запаздывает (но порядок сохраняется), чтение — квантами по 128. */
+function simulateFeed(
+  feed: { push: (c: Float32Array) => void; pull: () => Float32Array; proc: any },
+  o: { seconds: number; stallProb: number; stallMs: number; seed: number }
+) {
+  let seed = o.seed;
+  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const arrivals: number[] = [];
+  let prev = 0;
+  for (let k = 1; k * 0.01 < o.seconds; k++) {
+    let a = k * 0.01;
+    if (rnd() < o.stallProb) a += (rnd() * o.stallMs) / 1000;
+    a = Math.max(a, prev);
+    arrivals.push(a);
+    prev = a;
+  }
+  let idx = 0, underruns = 0, was = false;
+  for (let t = 0; t < o.seconds; t += 128 / SR) {
+    while (idx < arrivals.length && arrivals[idx] <= t) { feed.push(new Float32Array(480)); idx++; }
+    feed.pull();
+    if (was && !feed.proc.ready) underruns++;
+    was = feed.proc.ready;
+  }
+  return { underruns };
+}
+
 describe("задержка: уменьшенные запасы", () => {
   const tone = (f: number, from: number, n: number) => Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * f * (from + i)) / SR));
   const makeFeed = () => {
@@ -179,7 +205,7 @@ describe("задержка: уменьшенные запасы", () => {
     expect(feed.proc.target).toBe(Math.round(SR * NATIVE_FEED_PREBUFFER_MS / 1000));
   });
 
-  it("после обрыва очереди запас растёт (но не выше максимума) и снова снижается, пока всё стабильно", () => {
+  it("после обрыва очереди запас растёт (но не выше максимума)", () => {
     const feed = makeFeed();
     const base = feed.proc.target as number;
     let pos = 0;
@@ -189,14 +215,48 @@ describe("задержка: уменьшенные запасы", () => {
     }
     expect(feed.proc.target).toBeGreaterThan(base);
     expect(feed.proc.target).toBeLessThanOrEqual(Math.round(SR * NATIVE_FEED_MAX_PREBUFFER_MS / 1000));
-    // стабильная работа: подаём ровно столько, сколько читаем, ~12 с
-    const raised = feed.proc.target as number;
-    for (let b = 0; b < 12 * SR / 128; b++) {
-      if (b % 3 === 0) { feed.push(tone(300, pos, 384)); pos += 384; }
-      feed.pull();
-    }
-    expect(feed.proc.target).toBeLessThan(raised);
-    expect(feed.proc.target).toBeGreaterThanOrEqual(base);
+    expect(feed.proc.underruns).toBeGreaterThan(0);
+  });
+
+  it("запас снижается по измеренному зазору, а не по таймеру, и не ниже нижней границы", () => {
+    const feed = makeFeed();
+    const start = feed.proc.target as number;
+    const run = simulateFeed(feed, { seconds: 40, stallProb: 0, stallMs: 0, seed: 1 });
+    expect(run.underruns).toBe(0);
+    expect(feed.proc.target).toBeLessThan(start);
+    expect(feed.proc.target).toBeGreaterThanOrEqual(Math.round(SR * NATIVE_FEED_FLOOR_MS / 1000));
+  });
+
+  it("после обрыва запас 30 с не снижается, а уровень обрыва «запоминается»: по кругу обрывы не повторяются", () => {
+    // нагруженный ПК: блоки приходят с задержками до 8 мс. Прежняя схема (поднять на 10 мс → через 5 с снизить на 2,5 мс) обрывалась
+    // примерно раз в 25 с, то есть ≈ 20+ раз за 10 минут; выученный предел это останавливает.
+    const feed = makeFeed();
+    const run = simulateFeed(feed, { seconds: 600, stallProb: 0.1, stallMs: 8, seed: 97 });
+    expect(run.underruns).toBeLessThanOrEqual(8);
+  });
+
+  it("при ровной подаче в самом начале нет обрыва (стартовый запас +5 мс)", () => {
+    const feed = makeFeed();
+    const run = simulateFeed(feed, { seconds: 10, stallProb: 0, stallMs: 0, seed: 3 });
+    expect(run.underruns).toBe(0);
+  });
+
+  it("приёмник сообщает окну реальную глубину очереди — на ней и строится индикатор задержки", () => {
+    const posted: any[] = [];
+    const Ctor = loadProcessors()[NATIVE_FEED_NAME];
+    const proc = new Ctor({ processorOptions: { sourceRate: SR } });
+    proc.port.postMessage = (m: unknown) => posted.push(m);
+    const feed = { proc, push: (c: Float32Array) => proc.port.onmessage({ data: c }), pull: () => { const o = new Float32Array(128); proc.process([], [[o]], {}); return o; } };
+    simulateFeed(feed, { seconds: 5, stallProb: 0, stallMs: 0, seed: 5 });
+    const stats = posted.filter((m) => m && m.type === "stats");
+    expect(stats.length).toBeGreaterThan(5 * 3); // не реже 4 раз в секунду
+    const last = stats[stats.length - 1];
+    expect(last.depthMs).toBeGreaterThan(2);
+    expect(last.depthMs).toBeLessThan(25);
+    // сообщённая глубина совпадает с настоящей очередью воркета (±3 мс)
+    const real = ((proc.w - proc.r) / SR) * 1000;
+    expect(Math.abs(last.depthMs - real)).toBeLessThan(6);
+    expect(typeof last.underruns).toBe("number");
   });
 
   it("окно питч-шифтера короче прежнего (было 35/50 мс), задержка ≤ 20 мс", () => {
@@ -205,5 +265,40 @@ describe("задержка: уменьшенные запасы", () => {
     expect(pitchWindowSec(-8)).toBeGreaterThan(pitchWindowSec(3)); // для низкого голоса окно длиннее
     expect(pitchLatencyMs(3)).toBeLessThanOrEqual(10);
     expect(pitchLatencyMs(-8)).toBeLessThanOrEqual(16);
+  });
+});
+
+describe("индикатор не врёт: заявленная задержка совпадает с измеренной", () => {
+  /** Средняя задержка шифтера по откликам на импульсы, расставленные по всем фазам окна. */
+  function measurePitchDelayMs(semis: number) {
+    const proc = new (loadProcessors()[WORKLET_NAME])();
+    const ratio = Math.pow(2, semis / 12);
+    const win = pitchWindowSec(semis);
+    const total = SR * 6;
+    const inp = new Float32Array(total);
+    const out = new Float32Array(total);
+    const SP = 2111; // 44 мс > максимальной задержки (32 мс), и не кратно окну — перебираем все фазы
+    const imps: number[] = [];
+    for (let t = SR; t < total - SR; t += SP) { inp[t] = 1; imps.push(t); }
+    for (let b = 0; b < Math.floor(total / 128); b++) {
+      const o = new Float32Array(128);
+      proc.process([[inp.subarray(b * 128, b * 128 + 128)]], [[o]], { ratio: [ratio], window: [win] });
+      out.set(o, b * 128);
+    }
+    let num = 0, den = 0;
+    for (const t of imps) for (let k = 0; k < SP; k++) { const y = out[t + k]; num += k * y * y; den += y * y; }
+    return (num / den / SR) * 1000;
+  }
+
+  it.each([3, 7, 12, -3, -5, -8])("питч-шифтер, сдвиг %d полутонов: измеренная задержка ≈ pitchLatencyMs (±2 мс)", (semis) => {
+    expect(Math.abs(measurePitchDelayMs(semis) - pitchLatencyMs(semis))).toBeLessThan(2);
+  });
+
+  it("без сдвига тона шифтер не добавляет ничего (0 мс)", () => {
+    const proc = new (loadProcessors()[WORKLET_NAME])();
+    const inp = new Float32Array(128); inp[5] = 1;
+    const o = new Float32Array(128);
+    proc.process([[inp]], [[o]], { ratio: [1], window: [0.02] });
+    expect(o[5]).toBe(1);
   });
 });

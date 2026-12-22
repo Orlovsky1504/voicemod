@@ -11,6 +11,19 @@ export const NATIVE_FEED_NAME = "voicemod-native-feed";
 export const NATIVE_FEED_PREBUFFER_MS = 10;
 /** Верхняя граница адаптивного запаса (мс). */
 export const NATIVE_FEED_MAX_PREBUFFER_MS = 60;
+/**
+ * Нижняя граница адаптивного запаса (мс). Запас снижается сам, пока очередь за последнюю секунду ни разу не опускалась
+ * ближе чем на NATIVE_FEED_HEADROOM_MS к опустошению; на «ровном» ПК он ниже стартовых 10 мс, на «рваном» остаётся выше.
+ */
+export const NATIVE_FEED_FLOOR_MS = 6;
+/** Сколько мс звука должно оставаться в очереди в самый «глубокий» момент, чтобы запас можно было снижать дальше. */
+export const NATIVE_FEED_HEADROOM_MS = 2;
+/** После обрыва запас не снижается столько секунд — иначе на «рваном» ПК обрывы повторялись бы по кругу. */
+export const NATIVE_FEED_HOLD_SEC = 30;
+/** Обрыв «запоминается»: ниже уровня, на котором он случился (+2 мс), запас не опускается. Забывается по 1 мс за столько спокойных секунд. */
+export const NATIVE_FEED_FORGET_SEC = 600;
+/** Как часто приёмник сообщает окну реальную глубину очереди (мс). */
+export const NATIVE_FEED_STATS_MS = 250;
 
 /** Окно питч-шифтера (с). Средняя задержка шифтера ≈ половина окна. Для сильного занижения тона окно длиннее. */
 export function pitchWindowSec(pitchSemitones: number): number {
@@ -98,8 +111,25 @@ class NativeFeed extends AudioWorkletProcessor {
     this.base = this.srcRate / sampleRate;
     this.minTarget = Math.round(this.srcRate * (o.prebufferMs > 0 ? o.prebufferMs : ${NATIVE_FEED_PREBUFFER_MS}) / 1000);
     this.maxTarget = Math.max(this.minTarget, Math.round(this.srcRate * ${NATIVE_FEED_MAX_PREBUFFER_MS} / 1000));
-    this.target = this.minTarget; // адаптивный запас: растёт при обрывах, медленно снижается при стабильной работе
-    this.stable = 0;
+    this.floor = Math.min(this.minTarget, Math.round(this.srcRate * ${NATIVE_FEED_FLOOR_MS} / 1000));
+    this.headroom = Math.round(this.srcRate * ${NATIVE_FEED_HEADROOM_MS} / 1000);
+    this.target = this.minTarget; // адаптивный запас: растёт при обрывах, снижается по измеренному зазору очереди
+    // окно наблюдения 1 с: самая малая глубина очереди за секунду показывает, сколько запаса реально лишнее
+    this.winLen = Math.max(1, Math.round(sampleRate));
+    this.winN = 0;
+    this.winMin = 1e9;
+    this.winSum = 0;
+    this.hold = 0; // осталось окон (секунд), в которые снижать запас нельзя
+    this.safe = this.floor; // выученный нижний предел: растёт после обрывов, медленно «забывается»
+    this.calm = 0; // секунд без обрывов
+    this.age = 0; // секунд с запуска: обрывы прогрева (первые 3 с) «безопасный предел» не поднимают
+    this.firstFill = Math.round(this.srcRate * 0.005); // при самом первом старте ждём на 5 мс больше (дальше они сами рассасываются)
+    // отчёт для индикатора задержки: средняя глубина очереди и число обрывов
+    this.statEvery = Math.max(1, Math.round(sampleRate * ${NATIVE_FEED_STATS_MS} / 1000));
+    this.statN = 0;
+    this.depthSum = 0;
+    this.depthCnt = 0;
+    this.underruns = 0;
     this.size = 1 << 17;
     this.buf = new Float32Array(this.size);
     this.w = 0;
@@ -121,16 +151,23 @@ class NativeFeed extends AudioWorkletProcessor {
     for (let i = 0; i < o.length; i++) {
       let avail = this.w - this.r;
       if (!this.ready) {
-        if (avail < this.target) {
+        if (avail < this.target + this.firstFill) {
           o[i] = 0;
           continue;
         }
+        this.firstFill = 0;
         this.ready = true;
       }
       if (avail < 2) {
         // очередь опустела — ждём, пока снова накопится запас, и на будущее делаем запас больше (+10 мс)
         this.ready = false;
-        this.stable = 0;
+        this.underruns++;
+        if (this.age >= 3) this.safe = Math.min(this.maxTarget, Math.max(this.safe, this.target + Math.round(this.srcRate * 0.002)));
+        this.calm = 0;
+        this.hold = ${NATIVE_FEED_HOLD_SEC};
+        this.winN = 0;
+        this.winMin = 1e9;
+        this.winSum = 0;
         this.target = Math.min(this.maxTarget, this.target + Math.round(this.srcRate * 0.01));
         o[i] = 0;
         continue;
@@ -140,19 +177,53 @@ class NativeFeed extends AudioWorkletProcessor {
         this.r = this.w - this.target;
         avail = this.target;
       }
-      // каждые ~5 с без обрывов запас уменьшается на 2.5 мс — до минимального
-      if (++this.stable >= sampleRate * 5) {
-        this.stable = 0;
-        this.target = Math.max(this.minTarget, this.target - Math.round(this.srcRate * 0.0025));
+      // Окно наблюдения 1 с. Очередь «пилит»: блок пришёл — глубина подскочила, потом убывает. Размах пилы (среднее минус минимум)
+      // — это то, сколько звука нужно держать «про запас» при нынешней неровности прихода блоков. Нужный запас = размах + HEADROOM:
+      // тогда самая мелкая точка очереди остаётся на HEADROOM от опустошения. Снижаем не быстрее 1 мс в секунду, не ниже
+      // выученного предела; после обрыва HOLD секунд не снижаем.
+      if (avail < this.winMin) this.winMin = avail;
+      this.winSum += avail;
+      if (++this.winN >= this.winLen) {
+        this.age++;
+        if (++this.calm % ${NATIVE_FEED_FORGET_SEC} === 0) this.safe = Math.max(this.floor, this.safe - Math.round(this.srcRate * 0.001));
+        if (this.hold > 0) this.hold--;
+        else {
+          const need = this.headroom + (this.winSum / this.winN - this.winMin);
+          if (need < this.target && this.target > this.safe) {
+            this.target = Math.max(this.safe, Math.max(Math.ceil(need), this.target - Math.round(this.srcRate * 0.001)));
+          }
+        }
+        this.winN = 0;
+        this.winMin = 1e9;
+        this.winSum = 0;
       }
       const dev = (avail - this.target) / this.srcRate;
-      const adj = 1 + Math.max(-0.005, Math.min(0.005, dev * 0.1));
+      const adj = 1 + Math.max(-0.005, Math.min(0.005, dev * 0.3));
       const i0 = Math.floor(this.r);
       const f = this.r - i0;
       const a = this.buf[i0 % this.size];
       const b = this.buf[(i0 + 1) % this.size];
       o[i] = a + (b - a) * f;
       this.r += this.base * adj;
+    }
+    // отчёт для индикатора задержки: считаем по одному замеру на квант, шлём раз в NATIVE_FEED_STATS_MS
+    if (this.ready) {
+      this.depthSum += (this.w - this.r) / this.srcRate;
+      this.depthCnt++;
+    }
+    this.statN += o.length;
+    if (this.statN >= this.statEvery) {
+      this.statN = 0;
+      if (this.port && typeof this.port.postMessage === "function") {
+        this.port.postMessage({
+          type: "stats",
+          depthMs: this.depthCnt ? (this.depthSum / this.depthCnt) * 1000 : 0,
+          targetMs: (this.target / this.srcRate) * 1000,
+          underruns: this.underruns,
+        });
+      }
+      this.depthSum = 0;
+      this.depthCnt = 0;
     }
     for (let c = 1; c < out.length; c++) out[c].set(o);
     return true;
