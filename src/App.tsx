@@ -25,7 +25,8 @@ import {
   onTrayAction, quitApp, setAutostart, setCloseToTray, setTrayRunning, showWindow,
 } from "@/utils/desktop";
 import { nativeMicAvailable } from "@/utils/nativeMic";
-import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
+import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
+import { RouteKind, routeKindOf } from "@/audio/routeKind";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
 
@@ -75,6 +76,10 @@ export default function App() {
   const [bypass, setBypass] = useState(false);
   const [muted, setMuted] = useState(false);
   const [monitor, setMonitor] = useState(false);
+  const monitorRef = useRef(false);
+  monitorRef.current = monitor;
+  /** Значение «Слушать свой голос» до тестового запуска (null — тест не запускали). */
+  const monitorBeforePreview = useRef<boolean | null>(null);
   const [devices, setDevices] = useState<DeviceLists>({ inputs: [], outputs: [] });
   const [inputId, setInputId] = useState(initial.inputId);
   const [outputId, setOutputId] = useState(initial.outputId);
@@ -261,7 +266,15 @@ export default function App() {
       // движок мог сам найти кабель (первый запуск до выдачи прав на метки устройств) — запоминаем его
       if (virtualOnly && eng.virtualMicId && eng.virtualMicId !== outputId) setOutputId(eng.virtualMicId);
       setPreview(wantPreview);
-      if (wantPreview) setMonitor(true); // без кабеля слышно только прослушивание
+      if (wantPreview) {
+        // без кабеля слышно только прослушивание; прежнее значение запоминаем, чтобы вернуть его после теста
+        if (monitorBeforePreview.current === null) monitorBeforePreview.current = monitorRef.current;
+        setMonitor(true);
+      } else if (monitorBeforePreview.current !== null) {
+        // тест закончился — прослушивание не должно «залипнуть» включённым (иначе свой голос в динамиках без просьбы)
+        setMonitor(monitorBeforePreview.current);
+        monitorBeforePreview.current = null;
+      }
       setRunning(true);
       setMonitorWarn(eng.monitorError);
       await refreshDevices();
@@ -306,6 +319,11 @@ export default function App() {
     await eng.stop();
     setRunning(false);
     setPreview(false);
+    if (monitorBeforePreview.current !== null) {
+      // тест остановлен — возвращаем «Слушать свой голос» как было до теста
+      setMonitor(monitorBeforePreview.current);
+      monitorBeforePreview.current = null;
+    }
   }, [eng, cancelAutoRun]);
 
   // обычный запуск (через виртуальный микрофон) и тестовый (без кабеля, только прослушивание)
@@ -574,7 +592,10 @@ export default function App() {
 
   const sinkSelected = devices.outputs.find((d) => d.deviceId === outputId);
   const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel((sinkSelected ?? findVirtualSink(devices.outputs))?.label ?? "");
-  const appMicLabel = pairedMicName(sinkName);
+  const routeKind: RouteKind = routeKindOf({ running, preview, virtualOnly, sinkId: eng.virtualMicId, sinkLabel: eng.virtualMicLabel });
+  // Парное устройство записи («CABLE Output») существует только у виртуального кабеля. Для обычного выхода (динамики)
+  // имя «микрофона для Discord» выдумывать нельзя — раньше там показывалось название самих динамиков.
+  const appMicLabel = routeKind === "speakers" ? "" : isVirtualLabel(sinkName) ? pairedMicName(sinkName) : "";
 
   const virtualMicActive = running && virtualOnly && !!eng.virtualMicLabel;
 
@@ -703,7 +724,7 @@ export default function App() {
             </span>
             <span className="flex shrink-0 gap-2">
               <button
-                onClick={() => { void toggleAutostart(false); setAutostartBanner(false); }}
+                onClick={() => { void toggleAutostart(false); setAutoStartVoice(false); setAutostartBanner(false); }}
                 className="rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/[0.1]"
               >
                 Отключить автозапуск
@@ -739,6 +760,8 @@ export default function App() {
           bypass={bypass}
           micLabel={micName}
           appMicLabel={appMicLabel}
+          routeKind={routeKind}
+          sinkName={sinkName}
           pre={pre}
           post={post}
           clickGate={clickGate.enabled}
@@ -781,6 +804,7 @@ export default function App() {
                 captureNote={running ? eng.captureNote : ""}
                 nativeDevice={running ? eng.nativeDevice : ""}
                 sinkLabel={running ? eng.virtualMicLabel : ""}
+                routeKind={routeKind}
                 onOpenExternal={() => setTab("external")}
                 onCreateVirtualMic={openWizard}
               />
@@ -831,6 +855,7 @@ export default function App() {
             <LivePanel
               running={running}
               preview={preview}
+              routeKind={routeKind}
               bypass={bypass}
               muted={muted}
               getSpectrum={getSpectrum}

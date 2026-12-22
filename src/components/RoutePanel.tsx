@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Badge, Card, Field, Notice, Select, Slider, Toggle } from "./ui";
 import { NoiseDecision, ProcessorInfo, detectProcessor, getProcessor } from "@/audio/external";
+import type { RouteKind } from "@/audio/routeKind";
 import { cleanLabel, findVirtualSink, isAliasDevice, isVirtualLabel, monitorHitsVirtualMic, pairedMicName } from "@/audio/virtualMic";
 
 interface MicProcessing {
@@ -44,6 +45,8 @@ interface Props {
   nativeDevice: string;
   /** Название устройства виртуального микрофона, в которое идёт голос (после запуска). */
   sinkLabel: string;
+  /** Куда голос уходит на самом деле (после запуска). */
+  routeKind: RouteKind;
   onOpenExternal: () => void;
   /** Мастер «Создать виртуальный микрофон». */
   onCreateVirtualMic: () => void;
@@ -196,8 +199,16 @@ export function RoutePanel(p: Props) {
           title="Виртуальный микрофон"
           subtitle="Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда"
           right={
-            <Badge tone={p.running ? "ok" : found ? "neutral" : "warn"}>
-              {p.running ? "голос идёт в кабель" : found ? "кабель найден" : "кабель не найден"}
+            <Badge tone={p.routeKind === "virtual" ? "ok" : p.running ? "warn" : found ? "neutral" : "warn"}>
+              {p.routeKind === "virtual"
+                ? "голос идёт в кабель"
+                : p.routeKind === "preview"
+                ? "тест: в кабель не идёт"
+                : p.routeKind === "speakers"
+                ? "голос идёт НЕ в кабель"
+                : found
+                ? "кабель найден"
+                : "кабель не найден"}
             </Badge>
           }
         >
@@ -240,10 +251,20 @@ export function RoutePanel(p: Props) {
               )}
             </Field>
 
-            <div className="rounded-xl border border-white/10 bg-black/20 px-3.5 py-3">
-              <div className="text-[11px] uppercase tracking-wider text-zinc-500">В Discord / OBS / игре выберите микрофон</div>
-              <div className="mt-0.5 truncate text-sm font-semibold text-cyan-300">{micForApps || "CABLE Output"}</div>
-            </div>
+            {p.routeKind === "preview" ? (
+              <div className="rounded-xl border border-cyan-400/20 bg-cyan-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-cyan-100">
+                Тестовый режим: голос слышен только в прослушивании и в Discord / OBS / игры не попадает. Чтобы его отдать, установите кабель и запустите обычный режим.
+              </div>
+            ) : shown && !isVirtualLabel(shown) ? (
+              <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3.5 py-3 text-xs leading-relaxed text-amber-200">
+                «{shown}» — не виртуальный кабель, у него нет парного микрофона: Discord / OBS / игры этот голос не услышат. Выберите «CABLE Input» в списке выше.
+              </div>
+            ) : (
+              <div className="rounded-xl border border-white/10 bg-black/20 px-3.5 py-3">
+                <div className="text-[11px] uppercase tracking-wider text-zinc-500">В Discord / OBS / игре выберите микрофон</div>
+                <div className="mt-0.5 truncate text-sm font-semibold text-cyan-300">{micForApps || "CABLE Output"}</div>
+              </div>
+            )}
 
             <Toggle
               checked={p.virtualOnly}

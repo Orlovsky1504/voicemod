@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { LatencyInfo, describeLatency } from "@/audio/latency";
+import type { RouteKind } from "@/audio/routeKind";
 import { Badge, Card, Meter, Spectrum, StatusDot } from "./ui";
 
 interface Props {
   running: boolean;
   preview?: boolean;
+  /** Куда реально уходит голос (кабель / динамики / тест). */
+  routeKind?: RouteKind;
   bypass: boolean;
   muted: boolean;
   getSpectrum: () => Uint8Array | null;
@@ -45,7 +48,7 @@ function LatencyBadge({ getLatency, active }: { getLatency: () => LatencyInfo | 
 
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
 export function LivePanel(p: Props) {
-  const state = !p.running ? "Остановлено" : p.muted ? "Микрофон выключен" : p.bypass ? "Оригинал (без эффектов)" : p.preview ? "Тест (наушники)" : "В эфире";
+  const state = !p.running ? "Остановлено" : p.muted ? "Микрофон выключен" : p.bypass ? "Оригинал (без эффектов)" : p.preview ? "Тест (наушники)" : p.routeKind === "speakers" ? "В динамики (не в кабель)" : "В эфире";
   return (
     <Card
       title="Студия"
@@ -61,7 +64,7 @@ export function LivePanel(p: Props) {
       </div>
       <div className="mt-4 space-y-2.5">
         <Meter label="Микрофон" getValue={p.getIn} active={p.running} />
-        <Meter label={p.preview ? "Результат" : "В кабель"} getValue={p.getOut} active={p.running} />
+        <Meter label={p.preview ? "Результат" : p.routeKind === "speakers" ? "В динамики" : "В кабель"} getValue={p.getOut} active={p.running} />
       </div>
       <div className="mt-4 flex flex-wrap gap-1.5">
         {p.running ? (

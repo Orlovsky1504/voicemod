@@ -1,5 +1,6 @@
 import { ReactNode } from "react";
 import { MergedEntry, getProcessor } from "@/audio/external";
+import type { RouteKind } from "@/audio/routeKind";
 import { cn } from "@/utils/cn";
 
 interface Props {
@@ -11,6 +12,10 @@ interface Props {
   micLabel: string;
   /** Что выбирать микрофоном в Discord/OBS (парное устройство кабеля). */
   appMicLabel: string;
+  /** Куда голос уходит на самом деле: в кабель, в обычное устройство вывода или только в тест. */
+  routeKind?: RouteKind;
+  /** Название выбранного устройства вывода (для показа, когда это не кабель). */
+  sinkName?: string;
   pre: MergedEntry[];
   post: MergedEntry[];
   /** Подавитель щелчков клавиатуры и мыши включён. */
@@ -45,7 +50,7 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, preview = false, bypass, micLabel, appMicLabel, pre, post, clickGate = false, onOpenExternal }: Props) {
+export function SignalChain({ running, preview = false, bypass, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, onOpenExternal }: Props) {
   const ext = (e: MergedEntry) => {
     const p = getProcessor(e.id);
     return <Node key={e.id} icon={p.emoji} title={p.name} sub={e.auto ? "найдено автоматически" : "внешняя обработка"} tone="ext" />;
@@ -71,16 +76,18 @@ export function SignalChain({ running, preview = false, bypass, micLabel, appMic
         <Arrow on={running} />
         {preview ? (
           <Node icon="🎧" title="Наушники" sub="тест: только прослушивание" tone="on" wide />
+        ) : routeKind === "speakers" ? (
+          <Node icon="🔊" title={sinkName || "Динамики по умолчанию"} sub="не виртуальный микрофон" tone="idle" wide />
         ) : (
           <Node icon="🔌" title={appMicLabel || "CABLE Output"} sub="виртуальный микрофон" tone={running ? "on" : "idle"} wide />
         )}
-        {!preview && post.map((e) => (
+        {!preview && routeKind !== "speakers" && post.map((e) => (
           <div key={e.id} className="flex items-center gap-2">
             <Arrow on={running} />
             {ext(e)}
           </div>
         ))}
-        {!preview && (
+        {!preview && routeKind !== "speakers" && (
           <>
             <Arrow on={running} />
             <Node icon="💬" title="Discord · OBS · игра" sub="получают голос" tone="idle" />
