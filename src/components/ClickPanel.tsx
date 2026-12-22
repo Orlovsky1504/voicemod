@@ -19,6 +19,9 @@ interface Props {
   pre: string[];
 }
 
+/** Сколько мс без звука считаем обрывом записи. */
+const STALL_MS = 2500;
+
 const KIND_INFO: Record<ClickKind, { title: string; icon: string; what: string; how: string; unit: string }> = {
   key: {
     title: "Клавиатура",
@@ -158,6 +161,18 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
     if (recKind && status.seconds >= MAX_RECORD_SECONDS) stop(true);
   }, [recKind, status.seconds, stop]);
   useEffect(() => () => { rec.current?.discard(); rec.current = null; }, []);
+  // Звук перестал поступать (голос остановили или перезапустили во время записи, микрофон отключили): раньше счётчик секунд
+  // продолжал идти, а запись молча была пустой, — теперь она отменяется с понятным сообщением
+  useEffect(() => {
+    if (!recKind) return;
+    const id = setInterval(() => {
+      const r = rec.current;
+      if (!r || r.stalledMs() < STALL_MS) return;
+      stop(false);
+      setError("Звук с микрофона перестал поступать (голос остановили или перезапустили, либо микрофон отключён) — запись отменена. Начните заново.");
+    }, 500);
+    return () => clearInterval(id);
+  }, [recKind, stop]);
 
   const remove = (kind: ClickKind) => setSettings({ ...settings, profiles: { ...settings.profiles, [kind]: null } });
   const hasProfile = !!settings.profiles.key || !!settings.profiles.mouse;

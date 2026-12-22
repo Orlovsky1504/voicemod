@@ -25,6 +25,8 @@ interface Props {
   noise: NoiseDecision;
   warnings: string[];
   running: boolean;
+  /** Тестовый режим: голос в кабель не уходит, сравнивать «после кабеля» не с чем. */
+  preview?: boolean;
   inputs: MediaDeviceInfo[];
   postOn: boolean;
   setPostOn: (v: boolean) => void;
@@ -88,6 +90,11 @@ function PostCheck(p: Props) {
     return () => clearInterval(id);
   }, [p.running]);
 
+  // после остановки прежний вердикт («обработка применяется…») не должен висеть до следующего замера
+  useEffect(() => {
+    if (!p.running) setVerdict({ state: "waiting", text: "Запустите приложение" });
+  }, [p.running]);
+
   useEffect(() => {
     if (!p.running) { setErr(""); return; }
     const t = setTimeout(() => setErr(errRef.current()), 400);
@@ -117,7 +124,11 @@ function PostCheck(p: Props) {
           {p.running && active && (
             <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/20 p-3">
               <Meter label="После кабеля" getValue={() => getRef.current().post} active={p.running} />
-              <Notice tone={VERDICT_TONE[verdict.state]}>{verdict.text}</Notice>
+              {p.preview ? (
+                <Notice tone="neutral">Тестовый режим: голос в кабель не отправляется, поэтому «после кабеля» сравнивать не с чем. Запустите через виртуальный микрофон — тогда здесь появится проверка.</Notice>
+              ) : (
+                <Notice tone={VERDICT_TONE[verdict.state]}>{verdict.text}</Notice>
+              )}
             </div>
           )}
           {p.running && !active && (

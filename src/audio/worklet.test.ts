@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NATIVE_FEED_FLOOR_MS, NATIVE_FEED_MAX_PREBUFFER_MS, NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, pitchLatencyMs, pitchWindowSec } from "./worklet";
+import { NATIVE_FEED_FLOOR_MS, NATIVE_FEED_MAX_PREBUFFER_MS, NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, PITCH_BYPASS_EPS, pitchLatencyMs, pitchShifterActive, pitchWindowSec } from "./worklet";
 
 const SR = 48000;
 
@@ -300,5 +300,20 @@ describe("индикатор не врёт: заявленная задержк�
     const o = new Float32Array(128);
     proc.process([[inp]], [[o]], { ratio: [1], window: [0.02] });
     expect(o[5]).toBe(1);
+  });
+});
+
+describe("порог выключения питч-шифтера", () => {
+  it("индикатор задержки и процессор используют один и тот же порог", () => {
+    expect(WORKLET_SOURCE).toContain(`Math.abs(ratio - 1) < ${PITCH_BYPASS_EPS}`);
+  });
+
+  it("сдвиг около нуля шифтер не включает (нет задержки), заметный сдвиг — включает", () => {
+    expect(pitchShifterActive(0)).toBe(false);
+    expect(pitchShifterActive(0.01)).toBe(false); // ratio − 1 ≈ 0,0006 < порога: процессор пропускает звук напрямую
+    expect(pitchShifterActive(-0.01)).toBe(false);
+    expect(pitchShifterActive(0.05)).toBe(true);
+    expect(pitchShifterActive(-4)).toBe(true);
+    expect(pitchShifterActive(12)).toBe(true);
   });
 });

@@ -255,6 +255,11 @@ export function RoutePanel(p: Props) {
               <div className="rounded-xl border border-cyan-400/20 bg-cyan-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-cyan-100">
                 Тестовый режим: голос слышен только в прослушивании и в Discord / OBS / игры не попадает. Чтобы его отдать, установите кабель и запустите обычный режим.
               </div>
+            ) : p.routeKind === "speakers" ? (
+              <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3.5 py-3 text-xs leading-relaxed text-amber-200">
+                Голос сейчас идёт в «{shown || "системный выход по умолчанию"}», а не в виртуальный кабель: Discord / OBS / игры его не услышат, а вы можете услышать себя в колонках.
+                Включите «Только через виртуальный микрофон» и выберите «CABLE Input» — тогда микрофоном в других программах будет «{micForApps || "CABLE Output"}».
+              </div>
             ) : shown && !isVirtualLabel(shown) ? (
               <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3.5 py-3 text-xs leading-relaxed text-amber-200">
                 «{shown}» — не виртуальный кабель, у него нет парного микрофона: Discord / OBS / игры этот голос не услышат. Выберите «CABLE Input» в списке выше.

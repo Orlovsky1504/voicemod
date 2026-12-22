@@ -188,6 +188,8 @@ export class ClickRecording {
   captureVia: "native" | "browser" = "browser";
   private done = false;
   private readonly started = performance.now();
+  /** Когда пришёл последний блок звука — по нему видно, что поток оборвался (голос остановили или перезапустили, микрофон отключили). */
+  private lastChunkAt = performance.now();
 
   private constructor(private readonly opts: RecorderOptions) {}
 
@@ -206,9 +208,15 @@ export class ClickRecording {
     return this.opts.engine.running;
   }
 
+  /** Сколько мс не приходит звук. Большое значение — поток источника оборвался, и запись идёт «вхолостую». */
+  stalledMs(): number {
+    return this.done ? 0 : performance.now() - this.lastChunkAt;
+  }
+
   private push(c: Float32Array) {
     if (this.done) return;
     const now = performance.now();
+    this.lastChunkAt = now;
     if (!this.chunks.length) this.firstPerf = now;
     this.chunks.push(c);
     this.total += c.length;

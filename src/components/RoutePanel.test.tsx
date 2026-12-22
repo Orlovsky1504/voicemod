@@ -60,3 +60,18 @@ describe("вкладка «Маршрут»: предупреждение о ш�
     expect(html).not.toContain(WARN);
   });
 });
+
+describe("вкладка «Маршрут»: подсказка про микрофон для Discord", () => {
+  const noise = decideNoiseSuppression(false, []);
+  it("голос идёт в динамики, а не в кабель — не советуем выбирать «CABLE Output», а честно предупреждаем", () => {
+    const html = renderToStaticMarkup(<RoutePanel {...base} running virtualOnly={false} routeKind="speakers" noiseSuppression={false} noise={noise} />);
+    expect(html).toContain("а не в виртуальный кабель");
+    expect(html).not.toContain("выберите микрофон");
+  });
+
+  it("голос идёт в кабель — подсказка «в Discord выберите микрофон CABLE Output» показывается", () => {
+    const html = renderToStaticMarkup(<RoutePanel {...base} running routeKind="virtual" sinkLabel="CABLE Input (VB-Audio Virtual Cable)" noiseSuppression={false} noise={noise} />);
+    expect(html).toContain("CABLE Output (VB-Audio Virtual Cable)");
+    expect(html).not.toContain("а не в виртуальный кабель");
+  });
+});

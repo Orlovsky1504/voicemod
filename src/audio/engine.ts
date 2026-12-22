@@ -1,5 +1,5 @@
 import { DEFAULT_PARAMS, VoiceParams } from "./presets";
-import { NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, pitchLatencyMs, pitchWindowSec } from "./worklet";
+import { NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, pitchLatencyMs, pitchShifterActive, pitchWindowSec } from "./worklet";
 import { LatencyInfo, computeLatency, shaperLatencyMs, shaperOversample } from "./latency";
 import { CLICK_GATE_SOURCE, GATE_LATENCY_SAMPLES, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
@@ -946,7 +946,7 @@ export class VoiceEngine {
       captureMode: this.captureMode,
       queueMs: this.feedStats ? this.feedStats.depthMs : null,
       trackMs: this.micTrackLatencyMs,
-      pitchMs: effects && Math.abs(pitch) >= 0.01 ? pitchLatencyMs(pitch) : 0,
+      pitchMs: effects && pitchShifterActive(pitch) ? pitchLatencyMs(pitch) : 0,
       gateMs: this.clickGate.enabled ? (GATE_LATENCY_SAMPLES / ctx.sampleRate) * 1000 : 0,
       shaperMs: effects ? shaperLatencyMs(shaperOversample(this.params.distortion) === "none" ? "none" : this.shaper.oversample, ctx.sampleRate) : 0,
       queueFallbackMs: NATIVE_FEED_PREBUFFER_MS,

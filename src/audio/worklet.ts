@@ -25,6 +25,17 @@ export const NATIVE_FEED_FORGET_SEC = 600;
 /** Как часто приёмник сообщает окну реальную глубину очереди (мс). */
 export const NATIVE_FEED_STATS_MS = 250;
 
+/**
+ * Порог, ниже которого питч-шифтер не нужен: при |ratio − 1| < PITCH_BYPASS_EPS звук идёт напрямую, без линии задержки.
+ * Одно значение для процессора (WORKLET_SOURCE) и для индикатора задержки — иначе индикатор приписывал бы шифтеру ≈ 10 мс там,
+ * где он уже выключен (сдвиг около 0,01 полутона).
+ */
+export const PITCH_BYPASS_EPS = 0.001;
+/** Работает ли питч-шифтер (а значит, и его задержка) при данном сдвиге тона. */
+export function pitchShifterActive(pitchSemitones: number): boolean {
+  return Math.abs(Math.pow(2, pitchSemitones / 12) - 1) >= PITCH_BYPASS_EPS;
+}
+
 /** Окно питч-шифтера (с). Средняя задержка шифтера ≈ половина окна. Для сильного занижения тона окно длиннее. */
 export function pitchWindowSec(pitchSemitones: number): number {
   return pitchSemitones < -5 ? 0.032 : 0.02;
@@ -69,7 +80,7 @@ class PitchShifter extends AudioWorkletProcessor {
     const step = (1 - ratio) / win;
     const TWO_PI = Math.PI * 2;
     // при нулевом сдвиге тон не меняется — шифтер не нужен, а его линия задержки добавляла бы ~25 мс на ровном месте
-    const target = Math.abs(ratio - 1) < 0.001 ? 1 : 0;
+    const target = Math.abs(ratio - 1) < ${PITCH_BYPASS_EPS} ? 1 : 0;
     const dStep = 1 / Math.max(1, sampleRate * 0.02); // плавный переход 20 мс, без щелчков
     for (let i = 0; i < o.length; i++) {
       const x = inp ? inp[i] : 0;

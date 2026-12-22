@@ -837,6 +837,7 @@ export default function App() {
                 noise={noise}
                 warnings={warnings}
                 running={running}
+                preview={preview}
                 inputs={devices.inputs}
                 postOn={postOn}
                 setPostOn={setPostOn}

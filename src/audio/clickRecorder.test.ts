@@ -84,3 +84,19 @@ describe("запись кликов: события", () => {
     for (const t of ["keydown", "keyup", "mousedown", "mouseup", "contextmenu"]) expect(win.count(t)).toBe(0);
   });
 });
+
+describe("запись образцов: обрыв звука", () => {
+  it("пока блоки приходят — запись не «застывшая»; перестали приходить — stalledMs растёт", async () => {
+    let onChunk: ((c: Float32Array) => void) | null = null;
+    const eng = { running: true, openTap: async (cb: (c: Float32Array) => void) => { onChunk = cb; return { sampleRate: 48000, close: () => undefined }; } } as unknown as VoiceEngine;
+    const rec = await ClickRecording.start({ kind: "key", engine: eng, inputId: "", onStatus: () => undefined });
+    onChunk!(new Float32Array(1024));
+    expect(rec.stalledMs()).toBeLessThan(200);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(rec.stalledMs()).toBeGreaterThanOrEqual(50);
+    onChunk!(new Float32Array(1024));
+    expect(rec.stalledMs()).toBeLessThan(50);
+    rec.discard();
+    expect(rec.stalledMs()).toBe(0);
+  });
+});
