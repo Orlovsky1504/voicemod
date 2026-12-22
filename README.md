@@ -110,7 +110,7 @@ src/audio/external.ts   сторонняя обработка: каталог п
 src/audio/virtualMic.ts виртуальный микрофон: распознавание кабелей, защита от петли
 src/audio/presets.ts    пресеты голоса
 src/audio/sanitize.ts   валидация данных из localStorage (с миграцией старых настроек)
-src/components/*        интерфейс (Голос · Маршрут · Обработка · Справка)
+src/components/*        интерфейс (Голос · Клики · Маршрут · Обработка · Программа · Справка)
 src/utils/desktop.ts    мост к Windows-оболочке (установка VB-CABLE, портативный режим)
 src-tauri/              оболочка на Rust (Tauri 2): один экземпляр, блок внешней навигации, строгий CSP, установка VB-CABLE
 vendor/vb-cable/        оригинальный пакет VB-CABLE (VB-Audio, donationware) + контрольная сумма и условия

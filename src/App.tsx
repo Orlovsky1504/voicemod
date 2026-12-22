@@ -250,6 +250,12 @@ export default function App() {
   useEffect(() => {
     eng.onEnded = () => {
       setRunning(false);
+      setPreview(false);
+      if (monitorBeforePreview.current !== null) {
+        // микрофон пропал во время теста — прослушивание не должно остаться включённым «насовсем»
+        setMonitor(monitorBeforePreview.current);
+        monitorBeforePreview.current = null;
+      }
       setError("Микрофон отключён или недоступен. Подключите устройство и нажмите «Запустить».");
       rearmAutoRun();
     };
@@ -284,6 +290,11 @@ export default function App() {
       if (e?.name === "NotAllowedError") autoRun.current.left = 0; // доступ к микрофону запрещён — повторы бессмысленны
       setRunning(false);
       setPreview(false);
+      if (monitorBeforePreview.current !== null) {
+        // запуск не удался (микрофон пропал при перезапуске теста) — «Слушать свой голос» возвращаем как было до теста
+        setMonitor(monitorBeforePreview.current);
+        monitorBeforePreview.current = null;
+      }
       setNoCable(e?.name === "VirtualMicError" && e?.problem === "no-virtual" && !wantPreview);
       setError(
         e?.name === "VirtualMicError"

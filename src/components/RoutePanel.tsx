@@ -153,7 +153,7 @@ export function RoutePanel(p: Props) {
                 </Notice>
               )}
               {p.captureNote && <Notice tone="warn">{p.captureNote}</Notice>}
-              {!p.running && p.nativeCapture && p.noiseSuppression && (
+              {!p.running && p.nativeCapture && p.noise.effective && (
                 <Notice tone="warn">Шумоподавление браузера включено — при нём микрофон читается напрямую (raw), и Equalizer APO обходится. Выключите его.</Notice>
               )}
             </div>
