@@ -36,9 +36,24 @@ export function pitchShifterActive(pitchSemitones: number): boolean {
   return Math.abs(Math.pow(2, pitchSemitones / 12) - 1) >= PITCH_BYPASS_EPS;
 }
 
-/** Окно питч-шифтера (с). Средняя задержка шифтера ≈ половина окна. Для сильного занижения тона окно длиннее. */
+/**
+ * Окно питч-шифтера (с). Средняя задержка шифтера ≈ половина окна.
+ *
+ * Раньше окно было фиксированным (20 мс, для сильного занижения 32 мс), то есть 10–16 мс задержки при ЛЮБОМ сдвиге.
+ * Но задержка отвода меняется со скоростью |1 − ratio| отсчёта на отсчёт, поэтому «зерно» звука, которое слышно с одного отвода,
+ * длится окно / |1 − ratio|. Для малых сдвигов зерно и так длинное, и окно можно сильно сократить, не ухудшая звук: достаточно,
+ * чтобы зерно было ≈ 100 мс (в окне стенда: «Диктор −1,5», «SCP-049 −2», «Далек +1» — задержка 10 → ≈ 4–5 мс при том же качестве).
+ * Для больших сдвигов действует верхняя граница (18 мс вверх, 28 мс при занижении ниже −5 полутонов): это на 1–2 мс короче
+ * прежних 20/32 мс при небольшой потере чистоты (измерено на синтетическом голосе, см. CHANGELOG v1.14.0).
+ */
+export const PITCH_WINDOW_MIN_SEC = 0.008;
+export const PITCH_WINDOW_MAX_UP_SEC = 0.018;
+export const PITCH_WINDOW_MAX_DOWN_SEC = 0.028;
+const PITCH_GRAIN_SEC = 0.1;
 export function pitchWindowSec(pitchSemitones: number): number {
-  return pitchSemitones < -5 ? 0.032 : 0.02;
+  const spread = Math.abs(Math.pow(2, pitchSemitones / 12) - 1);
+  const cap = pitchSemitones < -5 ? PITCH_WINDOW_MAX_DOWN_SEC : PITCH_WINDOW_MAX_UP_SEC;
+  return Math.min(cap, Math.max(PITCH_WINDOW_MIN_SEC, PITCH_GRAIN_SEC * spread));
 }
 /** Средняя задержка питч-шифтера (мс) при данном сдвиге тона. */
 export function pitchLatencyMs(pitchSemitones: number): number {
@@ -50,7 +65,7 @@ class PitchShifter extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
       { name: "ratio", defaultValue: 1, minValue: 0.25, maxValue: 4, automationRate: "k-rate" },
-      { name: "window", defaultValue: 0.025, minValue: 0.02, maxValue: 0.12, automationRate: "k-rate" },
+      { name: "window", defaultValue: 0.02, minValue: 0.004, maxValue: 0.12, automationRate: "k-rate" },
     ];
   }
   constructor() {
@@ -62,6 +77,9 @@ class PitchShifter extends AudioWorkletProcessor {
     this.phase = 0;
     // доля «прямого» сигнала: 1 — звук идёт напрямую без задержки (нулевой сдвиг тона), 0 — через питч-шифтер
     this.dry = 1;
+    // Рабочее окно (с) плавно подтягивается к заданному: раньше окно менялось скачком (смена пресета −4 → −8 переставляла
+    // отводы на ≈ 10 мс — слышный щелчок), теперь оно «едет» с постоянной времени ≈ 40 мс, отводы смещаются почти незаметно.
+    this.win = 0;
   }
   read(pos) {
     const i0 = Math.floor(pos);
@@ -76,8 +94,9 @@ class PitchShifter extends AudioWorkletProcessor {
     const inp = inputs[0] && inputs[0][0];
     const o = out[0];
     const ratio = parameters.ratio[0];
-    const win = Math.min(this.size / 2 - 4, Math.max(256, Math.round(sampleRate * parameters.window[0])));
-    const step = (1 - ratio) / win;
+    const winTarget = Math.min(this.size / 2 - 4, Math.max(96, sampleRate * parameters.window[0]));
+    if (!(this.win > 0)) this.win = winTarget;
+    const winK = 1 / Math.max(1, sampleRate * 0.04); // посэмпловое сглаживание: блочное давало ступеньки отводов (щелчок)
     const TWO_PI = Math.PI * 2;
     // при нулевом сдвиге тон не меняется — шифтер не нужен, а его линия задержки добавляла бы ~25 мс на ровном месте
     const target = Math.abs(ratio - 1) < ${PITCH_BYPASS_EPS} ? 1 : 0;
@@ -85,6 +104,7 @@ class PitchShifter extends AudioWorkletProcessor {
     for (let i = 0; i < o.length; i++) {
       const x = inp ? inp[i] : 0;
       this.buf[this.w] = x;
+      this.win += (winTarget - this.win) * winK;
       if (this.dry < target) this.dry = Math.min(target, this.dry + dStep);
       else if (this.dry > target) this.dry = Math.max(target, this.dry - dStep);
       if (this.dry >= 1) {
@@ -92,6 +112,7 @@ class PitchShifter extends AudioWorkletProcessor {
         this.w = (this.w + 1) & this.mask;
         continue;
       }
+      const win = this.win;
       let p1 = this.phase;
       let p2 = p1 + 0.5;
       if (p2 >= 1) p2 -= 1;
@@ -102,7 +123,7 @@ class PitchShifter extends AudioWorkletProcessor {
       const wet = s1 * g1 + s2 * g2;
       o[i] = this.dry > 0 ? x * this.dry + wet * (1 - this.dry) : wet;
       this.w = (this.w + 1) & this.mask;
-      this.phase += step;
+      this.phase += (1 - ratio) / win;
       if (this.phase >= 1) this.phase -= 1;
       else if (this.phase < 0) this.phase += 1;
     }

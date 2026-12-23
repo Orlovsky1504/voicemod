@@ -117,6 +117,20 @@ mod imp {
 
     static CURRENT: Mutex<Option<Running>> = Mutex::new(None);
 
+    extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+    }
+
+    /// THREAD_PRIORITY_HIGHEST для текущего потока (kernel32, всегда доступна; сбой не критичен — работаем с обычным приоритетом).
+    fn raise_thread_priority() {
+        const THREAD_PRIORITY_HIGHEST: i32 = 2;
+        // SAFETY: обе функции — обычный WinAPI без указателей; псевдодескриптор текущего потока не требует закрытия.
+        unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        }
+    }
+
     pub fn list() -> Vec<String> {
         let host = cpal::default_host();
         host.input_devices()
@@ -164,6 +178,9 @@ mod imp {
         std::thread::Builder::new()
             .name("native-mic-forward".into())
             .spawn(move || {
+                // Поток пересылки делает мало работы, но ждать своей очереди он не должен: в игре процессор занят, обычный поток
+                // просыпается с опозданием, блоки приходят в окно пачками, приёмник «рвётся» и сам увеличивает запас (то есть задержку).
+                raise_thread_priority();
                 let mut acc: Vec<f32> = Vec::with_capacity(chunk * 4);
                 while let Ok(block) = rx.recv() {
                     acc.extend_from_slice(&block);

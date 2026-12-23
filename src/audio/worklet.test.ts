@@ -259,12 +259,50 @@ describe("задержка: уменьшенные запасы", () => {
     expect(typeof last.underruns).toBe("number");
   });
 
-  it("окно питч-шифтера короче прежнего (было 35/50 мс), задержка ≤ 20 мс", () => {
-    expect(pitchWindowSec(3)).toBeLessThanOrEqual(0.02);
-    expect(pitchWindowSec(-8)).toBeLessThanOrEqual(0.032);
+  it("окно питч-шифтера: большие сдвиги ≤ 18/28 мс, малые — заметно короче (задержка падает с ~10 до ~4–5 мс)", () => {
+    expect(pitchWindowSec(3)).toBeLessThanOrEqual(0.018);
+    expect(pitchWindowSec(11)).toBeLessThanOrEqual(0.018);
+    expect(pitchWindowSec(-8)).toBeLessThanOrEqual(0.028);
     expect(pitchWindowSec(-8)).toBeGreaterThan(pitchWindowSec(3)); // для низкого голоса окно длиннее
-    expect(pitchLatencyMs(3)).toBeLessThanOrEqual(10);
-    expect(pitchLatencyMs(-8)).toBeLessThanOrEqual(16);
+    expect(pitchLatencyMs(3)).toBeLessThanOrEqual(9);
+    expect(pitchLatencyMs(-8)).toBeLessThanOrEqual(14);
+    // малые сдвиги («Диктор» −1,5, «SCP-049» −2, «Далек» +1): раньше 10 мс, теперь в разы короче
+    expect(pitchLatencyMs(-1.5)).toBeLessThan(5);
+    expect(pitchLatencyMs(-2)).toBeLessThan(6);
+    expect(pitchLatencyMs(1)).toBeLessThan(4.5);
+  });
+
+  it("окно растёт вместе со сдвигом и не выходит за границы", () => {
+    let prev = 0;
+    for (const s of [0.05, 0.5, 1, 2, 3, 4, 6, 12]) {
+      const w = pitchWindowSec(s);
+      expect(w).toBeGreaterThanOrEqual(prev);
+      expect(w).toBeGreaterThanOrEqual(0.008);
+      prev = w;
+    }
+    for (let s = -12; s <= 12; s += 0.25) {
+      const w = pitchWindowSec(s);
+      expect(w).toBeGreaterThanOrEqual(0.008);
+      expect(w).toBeLessThanOrEqual(0.028);
+    }
+  });
+
+  it("смена окна на ходу сглажена: смена пресета не даёт скачка сигнала", () => {
+    const proc = new (loadProcessors()[WORKLET_NAME])();
+    const f = 150;
+    const ratio = Math.pow(2, -4 / 12);
+    let pos = 0, last = 0, maxJump = 0;
+    const run = (blocks: number, win: number, measure: boolean) => {
+      for (let b = 0; b < blocks; b++, pos += 128) {
+        const o = new Float32Array(128);
+        proc.process([[sine(f, pos, 128)]], [[o]], { ratio: [ratio], window: [win] });
+        if (measure) for (let i = 0; i < 128; i++) { maxJump = Math.max(maxJump, Math.abs(o[i] - last)); last = o[i]; } else last = o[127];
+      }
+    };
+    run(400, pitchWindowSec(-4), false); // прогрев на одном окне
+    run(40, 0.028, true); // окно резко заказано другое (как при смене пресета)
+    // пик синуса 0,5 на 150 Гц меняется за отсчёт не больше 2π·150/48000·0,5 ≈ 0,01; скачок окна дал бы >0,1
+    expect(maxJump).toBeLessThan(0.04);
   });
 });
 

@@ -405,7 +405,10 @@ export class VoiceEngine {
       })
     );
 
-    const ctx: SinkContext = new AudioContext({ latencyHint: "interactive" });
+    // latencyHint: 0 — «как можно меньше». В Chromium это 128 отсчётов (≈ 2,9 мс) вместо 10 мс у "interactive" там, где звуковое
+    // устройство это умеет; где не умеет (обычный WASAPI в Windows — период устройства 10 мс), Chromium сам поднимает значение до
+    // минимума железа, так что хуже не становится. Реально полученное значение — в ctx.baseLatency (попадает в индикатор задержки).
+    const ctx: SinkContext = new AudioContext({ latencyHint: 0 });
     this.ctx = ctx;
     this.actualSampleRate = ctx.sampleRate;
     this.baseLatencyMs = (ctx.baseLatency || 0) * 1000;
