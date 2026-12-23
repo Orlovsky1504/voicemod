@@ -54,6 +54,8 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 /** Автозапуск голоса: сколько раз пробуем и как часто (при входе в Windows звук и кабель могут появиться не сразу). */
 const AUTO_TRIES = 24;
 const AUTO_RETRY_MS = 5000;
+/** Через сколько мс скрытого окна интерфейс выгружается из памяти (см. uiAsleep в App). */
+const UI_SLEEP_DELAY_MS = 3000;
 
 export default function App() {
   const initial = useMemo(load, []);
@@ -152,6 +154,46 @@ export default function App() {
     }
   }, []);
 
+  // Окно спрятано в трей / свёрнуто — интерфейс никто не видит. Голос живёт в движке (вне React), поэтому всё дерево
+  // интерфейса (DOM, фибры, спектр, панели) можно выгрузить и вернуть при показе окна: это десятки МБ в процессе WebView2.
+  // Задержка 3 с — чтобы быстрое сворачивание/разворачивание не пересоздавало интерфейс. Только в Windows-приложении.
+  const [uiAsleep, setUiAsleep] = useState(false);
+  const savedScroll = useRef(0);
+  useEffect(() => {
+    if (!desktop) return;
+    let timer = 0;
+    const sync = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) {
+        timer = window.setTimeout(() => {
+          if (!document.hidden) return;
+          savedScroll.current = window.scrollY;
+          setUiAsleep(true);
+        }, UI_SLEEP_DELAY_MS);
+      } else {
+        setUiAsleep(false);
+      }
+    };
+    document.addEventListener("visibilitychange", sync);
+    sync();
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [desktop]);
+  // Сразу после выгрузки интерфейса просим V8 собрать мусор (флаг --expose-gc задан в tauri.conf.json; без него вызова нет)
+  useEffect(() => {
+    if (!uiAsleep) return;
+    const id = window.setTimeout(() => (window as unknown as { gc?: () => void }).gc?.(), 400);
+    return () => window.clearTimeout(id);
+  }, [uiAsleep]);
+  useLayoutEffect(() => {
+    if (!uiAsleep && savedScroll.current > 0) {
+      window.scrollTo(0, savedScroll.current);
+      savedScroll.current = 0;
+    }
+  }, [uiAsleep]);
+
   // Высота шапки меняется (кнопки и вкладки переносятся на вторую строку) — боковая панель «Студия» липнет прямо под ней
   useLayoutEffect(() => {
     const header = headerRef.current;
@@ -166,7 +208,7 @@ export default function App() {
     const ro = new ResizeObserver(apply);
     ro.observe(header);
     return () => ro.disconnect();
-  }, []);
+  }, [uiAsleep]);
 
   const virtualOnlyRef = useRef(virtualOnly);
   virtualOnlyRef.current = virtualOnly;
@@ -637,6 +679,8 @@ export default function App() {
   const appMicLabel = routeKind === "speakers" ? "" : isVirtualLabel(sinkName) ? pairedMicName(sinkName) : "";
 
   const virtualMicActive = running && virtualOnly && !!eng.virtualMicLabel;
+
+  if (uiAsleep) return <div ref={rootRef} className="min-h-screen bg-ink-950" />;
 
   return (
     <div ref={rootRef} className="min-h-screen bg-ink-950 text-zinc-100">
