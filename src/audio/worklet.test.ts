@@ -90,6 +90,34 @@ describe("приёмник звука из Windows-оболочки (worklet)", 
     Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * f * (from + i)) / rate));
   const zc = (a: Float32Array) => { let n = 0; for (let i = 1; i < a.length; i++) if (a[i - 1] < 0 && a[i] >= 0) n++; return n; };
 
+  it("кольцо приёмника переживает много оборотов: счётчики растут дальше размера кольца, звук непрерывен", () => {
+    const feed = makeFeed(SR);
+    // 20 с медленного синуса блоками по 480 отсчётов (10 мс): кольцо на 32768 отсчётов оборачивается ≈ 29 раз.
+    // Шаг синуса 100 Гц между соседними отсчётами ≤ 0,0066; любая порча кольца (неверная маска, перезапись) дала бы скачок на порядок больше.
+    const total = SR * 20;
+    let pos = 0;
+    let prev = 0;
+    let maxStep = 0;
+    let checked = 0;
+    for (let n = 0; n < total / 128; n++) {
+      while (pos < (n + 1) * 128 + 480) {
+        feed.push(tone(100, SR, pos, 480));
+        pos += 480;
+      }
+      const out = feed.pull();
+      if (n >= 60) {
+        for (let i = 0; i < 128; i++) {
+          maxStep = Math.max(maxStep, Math.abs(out[i] - (i === 0 ? prev : out[i - 1])));
+          checked++;
+        }
+      }
+      prev = out[127];
+    }
+    expect(checked).toBeGreaterThan(SR * 18);
+    expect(maxStep).toBeLessThan(0.01);
+    expect(feed.proc.underruns).toBe(0);
+  });
+
   it("молчит, пока не накоплен запас, потом отдаёт звук без потерь", () => {
     const feed = makeFeed(SR);
     const first = feed.pull();

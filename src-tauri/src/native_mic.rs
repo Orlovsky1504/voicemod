@@ -122,12 +122,38 @@ mod imp {
         fn SetThreadPriority(thread: isize, priority: i32) -> i32;
     }
 
-    /// THREAD_PRIORITY_HIGHEST для текущего потока (kernel32, всегда доступна; сбой не критичен — работаем с обычным приоритетом).
+    #[link(name = "avrt")]
+    extern "system" {
+        fn AvSetMmThreadCharacteristicsW(task_name: *const u16, task_index: *mut u32) -> isize;
+    }
+
+    /// Поднимает приоритет текущего потока: THREAD_PRIORITY_HIGHEST + регистрация в MMCSS как «Pro Audio» (так делают звуковые
+    /// программы; планировщик гарантирует таким потокам процессорное время даже при полной загрузке в игре). Сбой не критичен —
+    /// работаем с обычным приоритетом. Регистрация снимается сама, когда поток завершается.
     fn raise_thread_priority() {
         const THREAD_PRIORITY_HIGHEST: i32 = 2;
-        // SAFETY: обе функции — обычный WinAPI без указателей; псевдодескриптор текущего потока не требует закрытия.
+        let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+        let mut index: u32 = 0;
+        // SAFETY: обычный WinAPI; строка завершена нулём и живёт до конца вызова, `index` — валидный указатель на u32;
+        // псевдодескриптор текущего потока не требует закрытия, дескриптор MMCSS освобождается при завершении потока.
         unsafe {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+            let _ = AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index);
+        }
+    }
+
+    /// Поднимает приоритет потока, в котором WASAPI вызывает обработчик звука (поток создаёт cpal и сам приоритет не повышает):
+    /// без этого в игре обработчик просыпался с опозданием, блоки приходили пачками и приёмник увеличивал запас (задержку).
+    /// Делается один раз — при первом вызове обработчика, уже из нужного потока.
+    #[derive(Default)]
+    struct CaptureBoost(bool);
+
+    impl CaptureBoost {
+        fn once(&mut self) {
+            if !self.0 {
+                self.0 = true;
+                raise_thread_priority();
+            }
         }
     }
 
@@ -199,10 +225,12 @@ mod imp {
             .map_err(|e| format!("Не удалось запустить поток захвата: {e}"))?;
 
         let err_fn = |e: cpal::StreamError| eprintln!("native-mic: ошибка потока: {e}");
+        let mut boost = CaptureBoost::default();
         let built = match format {
             SampleFormat::F32 => device.build_input_stream(
                 &config,
                 move |d: &[f32], _: &cpal::InputCallbackInfo| {
+                    boost.once();
                     let _ = tx.try_send(downmix(d, channels, |x| x));
                 },
                 err_fn,
@@ -211,6 +239,7 @@ mod imp {
             SampleFormat::I16 => device.build_input_stream(
                 &config,
                 move |d: &[i16], _: &cpal::InputCallbackInfo| {
+                    boost.once();
                     let _ = tx.try_send(downmix(d, channels, |x| x as f32 / 32768.0));
                 },
                 err_fn,
@@ -219,6 +248,7 @@ mod imp {
             SampleFormat::I32 => device.build_input_stream(
                 &config,
                 move |d: &[i32], _: &cpal::InputCallbackInfo| {
+                    boost.once();
                     let _ = tx.try_send(downmix(d, channels, |x| x as f32 / 2_147_483_648.0));
                 },
                 err_fn,
@@ -227,6 +257,7 @@ mod imp {
             SampleFormat::U16 => device.build_input_stream(
                 &config,
                 move |d: &[u16], _: &cpal::InputCallbackInfo| {
+                    boost.once();
                     let _ = tx.try_send(downmix(d, channels, |x| (x as f32 - 32768.0) / 32768.0));
                 },
                 err_fn,

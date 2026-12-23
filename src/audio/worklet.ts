@@ -116,8 +116,9 @@ class PitchShifter extends AudioWorkletProcessor {
       let p1 = this.phase;
       let p2 = p1 + 0.5;
       if (p2 >= 1) p2 -= 1;
+      // окна Ханна сдвинуты на пол-периода: cos(2π·(p + 0,5)) = −cos(2π·p), поэтому g2 = 1 − g1 (второй косинус не нужен)
       const g1 = 0.5 - 0.5 * Math.cos(TWO_PI * p1);
-      const g2 = 0.5 - 0.5 * Math.cos(TWO_PI * p2);
+      const g2 = 1 - g1;
       const s1 = this.read(this.w - (p1 * win + 2));
       const s2 = this.read(this.w - (p2 * win + 2));
       const wet = s1 * g1 + s2 * g2;
@@ -162,7 +163,10 @@ class NativeFeed extends AudioWorkletProcessor {
     this.depthSum = 0;
     this.depthCnt = 0;
     this.underruns = 0;
-    this.size = 1 << 17;
+    // Кольцо на 32768 отсчётов (≈ 0,7 с при 48 кГц): запас максимум 60 мс, «зависшая» очередь обрезается на 120 мс, так что больше не нужно.
+    // Индекс — побитовая маска вместо «%»: счётчики растут бесконечно (дробные числа), а остаток от деления дробных в V8 медленный.
+    this.size = 1 << 15;
+    this.mask = this.size - 1;
     this.buf = new Float32Array(this.size);
     this.w = 0;
     this.r = 0;
@@ -170,10 +174,11 @@ class NativeFeed extends AudioWorkletProcessor {
     this.port.onmessage = (e) => {
       const d = e.data;
       if (!d || typeof d.length !== "number") return;
-      for (let i = 0; i < d.length; i++) {
-        this.buf[this.w % this.size] = d[i];
-        this.w++;
-      }
+      const buf = this.buf;
+      const mask = this.mask;
+      let w = this.w;
+      for (let i = 0; i < d.length; i++) buf[(w++) & mask] = d[i];
+      this.w = w;
     };
   }
   process(inputs, outputs) {
@@ -233,8 +238,8 @@ class NativeFeed extends AudioWorkletProcessor {
       const adj = 1 + Math.max(-0.005, Math.min(0.005, dev * 0.3));
       const i0 = Math.floor(this.r);
       const f = this.r - i0;
-      const a = this.buf[i0 % this.size];
-      const b = this.buf[(i0 + 1) % this.size];
+      const a = this.buf[i0 & this.mask];
+      const b = this.buf[(i0 + 1) & this.mask];
       o[i] = a + (b - a) * f;
       this.r += this.base * adj;
     }
@@ -329,7 +334,7 @@ class MonitorRx extends AudioWorkletProcessor {
     this.minTarget = ms(o.prebufferMs > 0 ? o.prebufferMs : ${MONITOR_PREBUFFER_MS});
     this.maxTarget = Math.max(this.minTarget, ms(${MONITOR_MAX_PREBUFFER_MS}));
     this.target = this.minTarget;
-    this.size = 1 << 16;
+    this.size = 1 << 15; // ≈ 0,7 с при 48 кГц: запас максимум 40 мс, «зависшая» очередь обрезается на 120 мс
     this.mask = this.size - 1;
     this.bl = new Float32Array(this.size);
     this.br = new Float32Array(this.size);
