@@ -53,8 +53,16 @@ describe("Пресеты голоса", () => {
     expect(PRESETS.find((x) => x.id === "scp049")!.params).not.toEqual(p!.params);
   });
 
+  it("пресет «Рация» действительно включает фильтр рации и лёгкий шум эфира (а не только искажение)", () => {
+    const p = PRESETS.find((x) => x.id === "radio");
+    expect(p).toBeDefined();
+    expect(p!.params.radioBand).toBe(1);
+    expect(p!.params.radioNoise ?? 0).toBeGreaterThan(0);
+    expect(p!.params.radioNoise ?? 0).toBeLessThan(PRESETS.find((x) => x.id === "meme415")!.params.radioNoise!);
+  });
+
   it("остальные пресеты шум эфира и полную рацию не включают", () => {
-    for (const p of PRESETS.filter((x) => x.id !== "meme415" && x.id !== "scp049")) {
+    for (const p of PRESETS.filter((x) => !["meme415", "scp049", "radio"].includes(x.id))) {
       expect(p.params.radioBand ?? 0, p.id).toBe(0);
       expect(p.params.radioNoise ?? 0, p.id).toBe(0);
     }

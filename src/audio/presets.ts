@@ -57,7 +57,7 @@ export const PRESETS: VoicePreset[] = [
   { id: "dalek", category: "fun", name: "Далек", emoji: "👾", hint: "Жёсткий металл", params: { robot: 1, robotFreq: 30, distortion: 0.2, pitch: 1 } },
   { id: "space", category: "space", name: "Космос", emoji: "🚀", hint: "Эхо + реверб", params: { pitch: 2, echoMix: 0.35, echoTime: 0.38, echoFeedback: 0.55, reverbMix: 0.5, reverbSize: 3 } },
   { id: "cave", category: "space", name: "Пещера", emoji: "🕳️", hint: "Большой реверб", params: { reverbMix: 0.6, reverbSize: 3.6, echoMix: 0.15, echoTime: 0.45, echoFeedback: 0.4 } },
-  { id: "radio", category: "voice", name: "Рация", emoji: "📻", hint: "Хруст и искажение", params: { distortion: 0.25 } },
+  { id: "radio", category: "voice", name: "Рация", emoji: "📻", hint: "Узкая полоса, сжатие, лёгкий треск", params: { distortion: 0.25, radioBand: 1, radioNoise: 0.15 } },
   { id: "scp049", category: "fun", name: "SCP-049", emoji: "🩺", hint: "Чумной доктор: старческий, чуть хриплый, без рации", params: { pitch: -2, distortion: 0.12, radioBand: 0.25, reverbMix: 0.12, reverbSize: 0.6 } },
   { id: "meme415", category: "fun", name: "«415 база, ответьте»", emoji: "📻", hint: "Мем: глухой голос по рации, треск эфира", params: { pitch: -3.5, distortion: 0.3, radioBand: 1, radioNoise: 0.5, reverbMix: 0.1, reverbSize: 0.5 } },
   { id: "announcer", category: "voice", name: "Диктор", emoji: "🎙️", hint: "Радио-голос", params: { pitch: -1.5, reverbMix: 0.08, reverbSize: 0.6 } },
