@@ -77,6 +77,8 @@ type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 
 /** Ниже этой доли реверб считается выключенным (импульс не нужен). */
 const REVERB_OFF_EPS = 0.001;
+/** Ниже этого уровня шум эфира считается выключенным: источник и его буфер не держатся в памяти. */
+const NOISE_OFF_EPS = 0.001;
 
 /** Единый размер окна всех анализаторов (вход, выход, «после кабеля»). */
 const ANALYSER_FFT = 2048;
@@ -240,7 +242,9 @@ export class VoiceEngine {
   private radioMakeup!: GainNode;
   private radioWet!: GainNode;
   private radioSum!: GainNode;
-  private noiseSrc!: AudioBufferSourceNode;
+  /** Источник шума эфира существует только пока radioNoise > 0 (буфер 3 с и зацикленное воспроизведение иначе впустую). */
+  private noiseSrc: AudioBufferSourceNode | null = null;
+  private noiseIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private noiseBand!: BiquadFilterNode;
   private noiseGain!: GainNode;
   private echoDelay!: DelayNode;
@@ -503,9 +507,8 @@ export class VoiceEngine {
     this.radioMakeup.gain.value = 0.5;
 
     // шум эфира подмешивается после эха и реверберации — он не должен «эхать»
-    this.noiseSrc = ctx.createBufferSource();
-    this.noiseSrc.buffer = makeStaticNoise(ctx);
-    this.noiseSrc.loop = true;
+    // сам источник (и его буфер) создаётся лениво — см. syncNoise()
+    this.noiseSrc = null;
     this.noiseBand = ctx.createBiquadFilter();
     this.noiseBand.type = "bandpass";
     this.noiseBand.frequency.value = 1700;
@@ -588,10 +591,8 @@ export class VoiceEngine {
     this.revDry.connect(this.revSum);
     this.revWet.connect(this.revSum);
     // static noise
-    this.noiseSrc.connect(this.noiseBand);
     this.noiseBand.connect(this.noiseGain);
     this.noiseGain.connect(this.revSum);
-    this.noiseSrc.start();
     // Эквалайзера здесь нет намеренно: тембр и шумы обрабатывают внешние программы
     this.revSum.connect(this.wetGain);
     this.wetGain.connect(this.master);
@@ -830,6 +831,11 @@ export class VoiceEngine {
       clearTimeout(this.gateSleepTimer);
       this.gateSleepTimer = null;
     }
+    if (this.noiseIdleTimer) {
+      clearTimeout(this.noiseIdleTimer);
+      this.noiseIdleTimer = null;
+    }
+    this.noiseSrc = null;
     this.gateAsleep = false;
     this.postActive = false;
     this.gateNode?.port.close();
@@ -973,6 +979,41 @@ export class VoiceEngine {
     return { ...l, underruns: this.feedStats?.underruns ?? 0 };
   }
 
+  /**
+   * Шум эфира «по требованию»: пока уровень нулевой, источника нет вовсе (раньше 3-секундный буфер создавался на каждом
+   * запуске и крутился по кругу, даже когда рация не используется). При выключении источник снимается после того, как
+   * усилитель шума плавно затих (≈ 200 мс).
+   */
+  private syncNoise(ctx: SinkContext, on: boolean) {
+    if (on) {
+      if (this.noiseIdleTimer) {
+        clearTimeout(this.noiseIdleTimer);
+        this.noiseIdleTimer = null;
+      }
+      if (!this.noiseSrc) {
+        const src = ctx.createBufferSource();
+        src.buffer = makeStaticNoise(ctx);
+        src.loop = true;
+        src.connect(this.noiseBand);
+        src.start();
+        this.noiseSrc = src;
+      }
+    } else if (this.noiseSrc && !this.noiseIdleTimer) {
+      this.noiseIdleTimer = setTimeout(() => {
+        this.noiseIdleTimer = null;
+        const src = this.noiseSrc;
+        if (!src || this.ctx !== ctx || !this.running || this.params.radioNoise > NOISE_OFF_EPS) return;
+        this.noiseSrc = null;
+        try {
+          src.stop();
+          src.disconnect();
+        } catch {
+          /* граф уже разобран */
+        }
+      }, 250);
+    }
+  }
+
   private applyParams() {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -999,6 +1040,7 @@ export class VoiceEngine {
     sm(this.radioWet.gain, p.radioBand);
     sm(this.radioDry.gain, 1 - p.radioBand);
     sm(this.noiseGain.gain, p.radioNoise * 0.15);
+    this.syncNoise(ctx, p.radioNoise > NOISE_OFF_EPS);
 
     sm(this.echoDelay.delayTime, p.echoTime);
     sm(this.echoFb.gain, Math.min(0.9, p.echoFeedback));

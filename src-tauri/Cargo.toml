@@ -1,6 +1,6 @@
 [package]
 name = "voicemod-studio"
-version = "1.13.12"
+version = "1.13.13"
 description = "Voicemod Studio — изменение голоса в реальном времени с учётом сторонней обработки микрофона"
 authors = ["Orlovsky1504"]
 license = "MIT"
