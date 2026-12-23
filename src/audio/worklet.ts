@@ -263,3 +263,142 @@ class NativeFeed extends AudioWorkletProcessor {
 }
 registerProcessor("${NATIVE_FEED_NAME}", NativeFeed);
 `;
+
+/** Имена процессоров «прослушивания себя» (см. MONITOR_SOURCE). */
+export const MONITOR_TX_NAME = "voicemod-monitor-tx";
+export const MONITOR_RX_NAME = "voicemod-monitor-rx";
+/** Стартовый запас приёмника прослушивания (мс). Растёт сам после обрывов, потом медленно возвращается. */
+export const MONITOR_PREBUFFER_MS = 8;
+/** Верхняя граница запаса приёмника прослушивания (мс). */
+export const MONITOR_MAX_PREBUFFER_MS = 40;
+
+/**
+ * Прослушивание себя без `<audio>`. Раньше голос шёл «MediaStreamDestination → <audio>», а Chromium проигрывает такой поток через
+ * TrackAudioRenderer с AudioShifter (запас под неточность часов 20 мс + пересчёт частоты) — это десятки миллисекунд лишней задержки именно
+ * в том тракте, который человек слышит в наушниках. Теперь у наушников свой AudioContext (с выбранным устройством), а звук доходит до него
+ * напрямую из потока звука основного контекста по MessagePort — без главного потока и без AudioShifter.
+ *  • MonitorTx стоит в основном контексте: каждый квант (128 отсчётов) отправляет стерео-блок (чередование L,R) в порт;
+ *  • MonitorRx стоит в контексте наушников: ставит блоки в очередь, пересчитывает частоту (если у устройств разные), держит небольшой
+ *    адаптивный запас и слегка подстраивает скорость чтения под наполнение очереди (часы двух устройств не совпадают).
+ */
+export const MONITOR_SOURCE = /* js */ `
+class MonitorTx extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.dst = null;
+    this.on = false;
+    this.port.onmessage = (e) => {
+      const d = e.data;
+      if (!d) return;
+      if (d.dst) {
+        if (this.dst) { try { this.dst.close(); } catch (err) {} }
+        this.dst = d.dst;
+      }
+      if (typeof d.on === "boolean") this.on = d.on;
+      if (d.close && this.dst) {
+        try { this.dst.close(); } catch (err) {}
+        this.dst = null;
+      }
+    };
+  }
+  process(inputs) {
+    if (!this.on || !this.dst) return true;
+    const inp = inputs[0];
+    const l = inp && inp[0];
+    if (!l) return true;
+    const r = inp[1] || l;
+    const n = l.length;
+    const a = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      a[2 * i] = l[i];
+      a[2 * i + 1] = r[i];
+    }
+    this.dst.postMessage(a, [a.buffer]);
+    return true;
+  }
+}
+registerProcessor("${MONITOR_TX_NAME}", MonitorTx);
+
+class MonitorRx extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const o = (options && options.processorOptions) || {};
+    this.srcRate = o.sourceRate > 0 ? o.sourceRate : sampleRate;
+    this.base = this.srcRate / sampleRate;
+    const ms = (v) => Math.round(this.srcRate * v / 1000);
+    this.minTarget = ms(o.prebufferMs > 0 ? o.prebufferMs : ${MONITOR_PREBUFFER_MS});
+    this.maxTarget = Math.max(this.minTarget, ms(${MONITOR_MAX_PREBUFFER_MS}));
+    this.target = this.minTarget;
+    this.size = 1 << 16;
+    this.mask = this.size - 1;
+    this.bl = new Float32Array(this.size);
+    this.br = new Float32Array(this.size);
+    this.w = 0;
+    this.r = 0;
+    this.ready = false;
+    this.calm = 0;
+    this.underruns = 0;
+    const push = (d) => {
+      if (!d || typeof d.length !== "number") return;
+      for (let i = 0; i + 1 < d.length; i += 2) {
+        this.bl[this.w & this.mask] = d[i];
+        this.br[this.w & this.mask] = d[i + 1];
+        this.w++;
+      }
+    };
+    this.push = push;
+    this.port.onmessage = (e) => {
+      const d = e.data;
+      if (d && d.listen) d.listen.onmessage = (m) => push(m.data);
+      else push(d);
+    };
+  }
+  process(inputs, outputs) {
+    const out = outputs[0];
+    if (!out || !out[0]) return true;
+    const ol = out[0];
+    const or = out[1] || out[0];
+    const n = ol.length;
+    for (let i = 0; i < n; i++) {
+      let avail = this.w - this.r;
+      if (!this.ready) {
+        if (avail < this.target) { ol[i] = 0; or[i] = 0; continue; }
+        this.ready = true;
+      }
+      if (avail < 2) {
+        // очередь опустела: ждём, пока снова накопится запас, и на будущее делаем его больше
+        this.ready = false;
+        this.underruns++;
+        this.calm = 0;
+        this.target = Math.min(this.maxTarget, this.target + Math.round(this.srcRate * 0.004));
+        ol[i] = 0;
+        or[i] = 0;
+        continue;
+      }
+      if (avail > this.srcRate * 0.12) {
+        // поток «зависал» и прислал много звука разом — задержку не копим
+        this.r = this.w - this.target;
+        avail = this.target;
+      }
+      const dev = (avail - this.target) / this.srcRate;
+      const adj = 1 + Math.max(-0.005, Math.min(0.005, dev * 0.3));
+      const i0 = Math.floor(this.r);
+      const f = this.r - i0;
+      const j0 = i0 & this.mask;
+      const j1 = (i0 + 1) & this.mask;
+      ol[i] = this.bl[j0] + (this.bl[j1] - this.bl[j0]) * f;
+      or[i] = this.br[j0] + (this.br[j1] - this.br[j0]) * f;
+      this.r += this.base * adj;
+    }
+    // спокойно уже ~2 с — запас можно уменьшить на 1 мс (но не ниже стартового)
+    this.calm += n;
+    if (this.calm >= sampleRate * 2) {
+      this.calm = 0;
+      if (this.target > this.minTarget) this.target = Math.max(this.minTarget, this.target - Math.round(this.srcRate * 0.001));
+    }
+    for (let c = 2; c < out.length; c++) out[c].set(ol);
+    return true;
+  }
+}
+registerProcessor("${MONITOR_RX_NAME}", MonitorRx);
+`;

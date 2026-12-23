@@ -1,5 +1,16 @@
 import { DEFAULT_PARAMS, VoiceParams } from "./presets";
-import { NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, pitchLatencyMs, pitchShifterActive, pitchWindowSec } from "./worklet";
+import {
+  MONITOR_RX_NAME,
+  MONITOR_SOURCE,
+  MONITOR_TX_NAME,
+  NATIVE_FEED_NAME,
+  NATIVE_FEED_PREBUFFER_MS,
+  WORKLET_NAME,
+  WORKLET_SOURCE,
+  pitchLatencyMs,
+  pitchShifterActive,
+  pitchWindowSec,
+} from "./worklet";
 import { LatencyInfo, computeLatency, shaperLatencyMs, shaperOversample } from "./latency";
 import { CLICK_GATE_SOURCE, GATE_LATENCY_SAMPLES, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
@@ -266,8 +277,15 @@ export class VoiceEngine {
   private limiterPre!: GainNode;
   private outAnalyser!: AnalyserNode;
   private monitorGain!: GainNode;
-  private monitorDest!: MediaStreamAudioDestinationNode;
-  private monitorEl: SinkAudio | null = null;
+  /** Передатчик звука прослушивания в основном контексте (см. MONITOR_SOURCE в worklet.ts). */
+  private monitorTx: AudioWorkletNode | null = null;
+  /** Отдельный AudioContext наушников — создаётся при первом включении прослушивания и закрывается, если оно давно выключено. */
+  private monitorCtx: SinkContext | null = null;
+  private monitorRx: AudioWorkletNode | null = null;
+  private monitorOpening: Promise<void> | null = null;
+  private monitorIdleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Реальная задержка буфера наушников (мс): baseLatency контекста наушников. 0 — прослушивание не открыто. */
+  monitorBaseMs = 0;
   private fallbackDest: MediaStreamAudioDestinationNode | null = null;
   private fallbackEl: SinkAudio | null = null;
   private postStream: MediaStream | null = null;
@@ -417,7 +435,7 @@ export class VoiceEngine {
       if (this.running && this.ctx === ctx && ctx.state === "suspended") void ctx.resume().catch(() => undefined);
     });
 
-    const url = URL.createObjectURL(new Blob([WORKLET_SOURCE, "\n", CLICK_GATE_SOURCE], { type: "application/javascript" }));
+    const url = URL.createObjectURL(new Blob([WORKLET_SOURCE, "\n", CLICK_GATE_SOURCE, "\n", MONITOR_SOURCE], { type: "application/javascript" }));
     try {
       await ctx.audioWorklet.addModule(url);
     } finally {
@@ -650,19 +668,28 @@ export class VoiceEngine {
     }
 
     // Мониторинг (прослушивание себя) на отдельном устройстве
+    // Свой AudioContext наушников открывается позже, при первом включении прослушивания (см. openMonitor): через <audio> звук шёл с
+    // лишними десятками мс (AudioShifter в Chromium). Здесь — только передатчик в основном контексте.
     this.monitorGain = ctx.createGain();
     this.monitorGain.gain.value = 0;
-    this.monitorDest = ctx.createMediaStreamDestination();
+    this.monitorTx = new AudioWorkletNode(ctx, MONITOR_TX_NAME, {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      channelCount: 2,
+      channelCountMode: "explicit",
+    });
+    // у узла должен быть путь к выходу, иначе браузер его не вызывает; громкость нулевая — в основной выход (кабель) ничего не попадает
+    const txMute = ctx.createGain();
+    txMute.gain.value = 0;
+    this.monitorTx.connect(txMute);
+    txMute.connect(ctx.destination);
     this.outAnalyser.connect(this.monitorGain);
-    this.monitorGain.connect(this.monitorDest);
-    const mEl: SinkAudio = new Audio();
-    mEl.srcObject = this.monitorDest.stream;
-    this.monitorEl = mEl;
+    this.monitorGain.connect(this.monitorTx);
     this.monitorBlocked = false;
     this.monitorError = "";
     this.monitorDeviceId = opts.monitorId;
-    await this.routeMonitor(mEl, opts.monitorId);
-    await mEl.play().catch(() => undefined);
+    await this.routeMonitor(opts.monitorId);
 
     // Захват результата внешней обработки: отдельный вход на CABLE Output (читается в обычном, не raw-режиме)
     this.postError = "";
@@ -797,7 +824,7 @@ export class VoiceEngine {
       this.postMonGain.gain.value = 0;
       this.postSource.connect(this.postAnalyser);
       this.postSource.connect(this.postMonGain);
-      this.postMonGain.connect(this.monitorDest);
+      if (this.monitorTx) this.postMonGain.connect(this.monitorTx);
       this.postActive = true;
       stream.getAudioTracks().forEach((t) =>
         t.addEventListener("ended", () => {
@@ -866,20 +893,19 @@ export class VoiceEngine {
     postStream?.getTracks().forEach((t) => t.stop());
     const stream = this.stream;
     const ctx = this.ctx;
-    const monitorEl = this.monitorEl;
     const fallbackEl = this.fallbackEl;
     this.stream = null;
     this.ctx = null;
-    this.monitorEl = null;
     this.fallbackEl = null;
+    const monitorClosed = this.closeMonitor();
     this.fallbackDest = null;
     stream?.getTracks().forEach((t) => t.stop());
     await stopNativeMic();
-    for (const el of [monitorEl, fallbackEl]) {
-      if (!el) continue;
-      el.pause();
-      el.srcObject = null;
+    if (fallbackEl) {
+      fallbackEl.pause();
+      fallbackEl.srcObject = null;
     }
+    await monitorClosed;
     if (ctx && ctx.state !== "closed") await ctx.close().catch(() => undefined);
     this.releaseGraph();
     this.lastReverbSize = -1;
@@ -951,7 +977,7 @@ export class VoiceEngine {
     g.limiterPre = undefined;
     g.outAnalyser = undefined;
     g.monitorGain = undefined;
-    g.monitorDest = undefined;
+    this.monitorTx = null;
     this.tdBuf = new Float32Array(ANALYSER_FFT);
   }
 
@@ -963,7 +989,7 @@ export class VoiceEngine {
   /**
    * Задержка голоса «микрофон → кабель» с разбивкой по частям. Берутся измеренные значения: глубина очереди приёмника
    * (отчёт воркета), задержка захвата браузера, `outputLatency` контекста. Не измеряется только блок чтения WASAPI (≈ 5 мс в среднем).
-   * Не входит: путь прослушивания себя (`<audio>`) и обработка внешними программами (Equalizer APO, VoiceMeeter).
+   * Не входит: путь прослушивания себя (отдельный AudioContext наушников: запас приёмника ≈ 8 мс + буфер устройства) и обработка внешними программами (Equalizer APO, VoiceMeeter).
    */
   getLatency(): LatencyInfo | null {
     const ctx = this.ctx;
@@ -1184,25 +1210,137 @@ export class VoiceEngine {
     if (this.running && this.ctx) this.inputGain.gain.setTargetAtTime(Math.pow(10, this.inputGainDb / 20), this.ctx.currentTime, 0.02);
   }
 
-  setMonitor(on: boolean) {
+  /** Включить/выключить прослушивание себя. Промис завершается, когда тракт наушников открыт (или не удалось — см. `monitorError`). */
+  setMonitor(on: boolean): Promise<void> {
     this.monitorOn = on;
-    if (this.running) this.applyMonitor();
+    return this.running ? this.applyMonitor() : Promise.resolve();
   }
 
   /** Что слушать в наушниках: свой выход или результат после внешней обработки. */
   setMonitorPost(post: boolean) {
     this.monitorPost = post;
-    if (this.running) this.applyMonitor();
+    if (this.running) void this.applyMonitor();
   }
 
-  private applyMonitor() {
+  private applyMonitor(): Promise<void> {
     const ctx = this.ctx;
-    if (!ctx || !this.monitorGain) return;
+    if (!ctx || !this.monitorGain) return Promise.resolve();
     const post = this.monitorPost && this.postActive && !!this.postMonGain;
     const t = ctx.currentTime;
     const on = this.monitorOn && !this.monitorBlocked;
     this.monitorGain.gain.setTargetAtTime(on && !post ? 1 : 0, t, 0.02);
     this.postMonGain?.gain.setTargetAtTime(on && post ? 1 : 0, t, 0.02);
+    // передатчик шлёт блоки только пока прослушивание включено — иначе 375 сообщений в секунду впустую
+    this.monitorTx?.port.postMessage({ on: this.monitorOn && !this.monitorBlocked });
+    if (this.monitorIdleTimer) {
+      clearTimeout(this.monitorIdleTimer);
+      this.monitorIdleTimer = null;
+    }
+    if (this.monitorOn && !this.monitorBlocked) return this.openMonitor();
+    // выключено давно — освобождаем второй AudioContext (память и поток звука); включится снова за ≈ 100 мс
+    if (this.monitorCtx) {
+      this.monitorIdleTimer = setTimeout(() => {
+        this.monitorIdleTimer = null;
+        if (this.monitorOn && !this.monitorBlocked) return;
+        void this.closeMonitor();
+      }, 15000);
+    }
+    return this.monitorOpening ?? Promise.resolve();
+  }
+
+  /**
+   * Открывает тракт наушников: отдельный AudioContext (latencyHint 0) на выбранном устройстве + приёмник, соединённый с передатчиком
+   * основного контекста напрямую через MessageChannel. Сбой (устройства нет, браузер не умеет выбирать устройство) блокирует
+   * прослушивание и объясняется в `monitorError` — звук не уходит в динамики по умолчанию.
+   */
+  private openMonitor(): Promise<void> {
+    if (this.monitorCtx) return Promise.resolve();
+    if (this.monitorOpening) return this.monitorOpening;
+    const main = this.ctx;
+    const tx = this.monitorTx;
+    if (!main || !tx) return Promise.resolve();
+    const opening = (async () => {
+      let mctx: SinkContext | null = null;
+      try {
+        mctx = new AudioContext({ latencyHint: 0 });
+        const url = URL.createObjectURL(new Blob([MONITOR_SOURCE], { type: "application/javascript" }));
+        try {
+          await mctx.audioWorklet.addModule(url);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        const id = this.monitorDeviceId;
+        if (id) {
+          if (typeof mctx.setSinkId !== "function") throw new Error("браузер не умеет выбирать устройство вывода");
+          await mctx.setSinkId(id);
+        }
+        const rx = new AudioWorkletNode(mctx, MONITOR_RX_NAME, {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+          processorOptions: { sourceRate: main.sampleRate },
+        });
+        if (!this.running || this.ctx !== main || this.monitorTx !== tx) throw new Error("остановлено");
+        const ch = new MessageChannel();
+        tx.port.postMessage({ dst: ch.port1 }, [ch.port1]);
+        rx.port.postMessage({ listen: ch.port2 }, [ch.port2]);
+        rx.connect(mctx.destination);
+        const opened = mctx;
+        opened.addEventListener("statechange", () => {
+          if (this.monitorCtx === opened && opened.state === "suspended") void opened.resume().catch(() => undefined);
+        });
+        this.monitorCtx = mctx;
+        this.monitorRx = rx;
+        this.monitorBaseMs = (mctx.baseLatency || 0) * 1000;
+        if (mctx.state === "suspended") await mctx.resume().catch(() => undefined);
+      } catch (e) {
+        if (mctx && mctx.state !== "closed") void mctx.close().catch(() => undefined);
+        if (this.running && this.ctx === main) {
+          this.monitorBlocked = true;
+          this.monitorError = `Не удалось направить прослушивание на выбранное устройство (${(e as Error)?.message ?? e}) — мониторинг отключён.`;
+          this.applyMonitorGainsOnly();
+        }
+      }
+    })().finally(() => {
+      this.monitorOpening = null;
+    });
+    this.monitorOpening = opening;
+    return opening;
+  }
+
+  /** После сбоя открытия: заглушить ветки прослушивания (без повторной попытки открыть). */
+  private applyMonitorGainsOnly() {
+    const ctx = this.ctx;
+    if (!ctx || !this.monitorGain) return;
+    this.monitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+    this.postMonGain?.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+    this.monitorTx?.port.postMessage({ on: false });
+  }
+
+  /** Закрывает тракт наушников (устройство и поток звука освобождаются). Передатчик в основном контексте остаётся. */
+  private async closeMonitor() {
+    if (this.monitorIdleTimer) {
+      clearTimeout(this.monitorIdleTimer);
+      this.monitorIdleTimer = null;
+    }
+    if (this.monitorOpening) await this.monitorOpening.catch(() => undefined);
+    const mctx = this.monitorCtx;
+    const rx = this.monitorRx;
+    this.monitorCtx = null;
+    this.monitorRx = null;
+    this.monitorBaseMs = 0;
+    try {
+      this.monitorTx?.port.postMessage({ close: true });
+    } catch {
+      /* порт уже закрыт */
+    }
+    try {
+      rx?.disconnect();
+      rx?.port.close();
+    } catch {
+      /* ignore */
+    }
+    if (mctx && mctx.state !== "closed") await mctx.close().catch(() => undefined);
   }
 
   /**
@@ -1221,10 +1359,10 @@ export class VoiceEngine {
     const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
     this.virtualMicLabel = id ? cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "") : "";
     // кабель сменился — прослушивание могло оказаться на нём (или, наоборот, освободиться)
-    const el = this.monitorEl;
-    if (el && this.running) {
-      await this.routeMonitor(el, this.monitorDeviceId);
-      if (this.running && this.monitorEl === el) this.applyMonitor();
+    const tx = this.monitorTx;
+    if (tx && this.running) {
+      await this.routeMonitor(this.monitorDeviceId);
+      if (this.running && this.monitorTx === tx) await this.applyMonitor();
     }
   }
 
@@ -1232,7 +1370,7 @@ export class VoiceEngine {
    * Направить мониторинг на устройство. Раньше сбой глотался, и «прослушивание» играло в динамики по умолчанию
    * (обратная связь с микрофоном). Теперь при сбое мониторинг блокируется, а причина попадает в `monitorError`.
    */
-  private async routeMonitor(el: SinkAudio, id: string) {
+  private async routeMonitor(id: string) {
     this.monitorDeviceId = id;
     // Прослушивание на сам виртуальный кабель = петля: голос в «наушниках» слышит Discord. Блокируем до setSinkId.
     if (this.virtualMicId) {
@@ -1243,20 +1381,20 @@ export class VoiceEngine {
         return;
       }
     }
-    if (!id) {
-      // «по умолчанию»: setSinkId не нужен, но и сбрасывать прежний выбор надо
-      if (el.setSinkId) await el.setSinkId("").catch(() => undefined);
-      this.monitorBlocked = false;
-      this.monitorError = "";
-      return;
-    }
-    if (!el.setSinkId) {
+    const mctx = this.monitorCtx;
+    if (id && !(mctx ? typeof mctx.setSinkId === "function" : typeof (AudioContext.prototype as SinkContext).setSinkId === "function")) {
       this.monitorBlocked = true;
       this.monitorError = "Браузер не умеет выбирать устройство для прослушивания — мониторинг отключён.";
       return;
     }
+    if (!mctx) {
+      // тракт наушников ещё не открыт — устройство применится при открытии (сбой там блокирует мониторинг)
+      this.monitorBlocked = false;
+      this.monitorError = "";
+      return;
+    }
     try {
-      await el.setSinkId(id);
+      await mctx.setSinkId?.(id); // пустой id — системное устройство по умолчанию
       this.monitorBlocked = false;
       this.monitorError = "";
     } catch (e) {
@@ -1266,10 +1404,10 @@ export class VoiceEngine {
   }
 
   async setMonitorDevice(id: string) {
-    const el = this.monitorEl;
-    if (!this.running || !el) return;
-    await this.routeMonitor(el, id);
-    if (this.running && this.monitorEl === el) this.applyMonitor();
+    const tx = this.monitorTx;
+    if (!this.running || !tx) return;
+    await this.routeMonitor(id);
+    if (this.running && this.monitorTx === tx) await this.applyMonitor();
   }
 
   /** Последний посчитанный срез уровней (см. getLevels). */

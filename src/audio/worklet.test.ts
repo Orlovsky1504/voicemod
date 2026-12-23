@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NATIVE_FEED_FLOOR_MS, NATIVE_FEED_MAX_PREBUFFER_MS, NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, PITCH_BYPASS_EPS, pitchLatencyMs, pitchShifterActive, pitchWindowSec } from "./worklet";
+import { MONITOR_MAX_PREBUFFER_MS, MONITOR_PREBUFFER_MS, MONITOR_RX_NAME, MONITOR_SOURCE, MONITOR_TX_NAME, NATIVE_FEED_FLOOR_MS, NATIVE_FEED_MAX_PREBUFFER_MS, NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, PITCH_BYPASS_EPS, pitchLatencyMs, pitchShifterActive, pitchWindowSec } from "./worklet";
 
 const SR = 48000;
 
@@ -353,5 +353,106 @@ describe("порог выключения питч-шифтера", () => {
     expect(pitchShifterActive(0.05)).toBe(true);
     expect(pitchShifterActive(-4)).toBe(true);
     expect(pitchShifterActive(12)).toBe(true);
+  });
+});
+
+describe("прослушивание себя (MonitorTx → MonitorRx)", () => {
+  function load(rate = SR) {
+    const registered: Record<string, any> = {};
+    const factory = new Function("AudioWorkletProcessor", "registerProcessor", "sampleRate", MONITOR_SOURCE);
+    factory(class { port: any = {}; }, (n: string, c: unknown) => { registered[n] = c; }, rate);
+    return registered;
+  }
+  const sine = (f: number, from: number, n: number, sr = SR) => Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * f * (from + i)) / sr));
+
+  it("передатчик молчит, пока выключен или нет порта; включённый шлёт стерео-блок на каждый квант", () => {
+    const Tx = load()[MONITOR_TX_NAME];
+    const tx = new Tx();
+    const sent: Float32Array[] = [];
+    const inp = sine(440, 0, 128);
+    const run = () => tx.process([[inp, inp]], [[new Float32Array(128)]]);
+    expect(run()).toBe(true);
+    tx.port.onmessage({ data: { dst: { postMessage: (a: Float32Array) => sent.push(a), close() {} } } });
+    run();
+    expect(sent.length).toBe(0); // порт есть, но прослушивание выключено
+    tx.port.onmessage({ data: { on: true } });
+    run();
+    expect(sent.length).toBe(1);
+    expect(sent[0].length).toBe(256);
+    expect(sent[0][2 * 5]).toBe(inp[5]);
+    expect(sent[0][2 * 5 + 1]).toBe(inp[5]); // моно-вход дублируется в оба канала
+    tx.port.onmessage({ data: { on: false } });
+    run();
+    expect(sent.length).toBe(1);
+  });
+
+  it("приёмник: после запаса отдаёт тот же звук (обе стороны), без NaN, задержка не больше запаса + квант", () => {
+    const Rx = load()[MONITOR_RX_NAME];
+    const rx = new Rx({ processorOptions: { sourceRate: SR } });
+    const total = 128 * 200;
+    // шум, а не синус: у периодического сигнала корреляция имеет несколько одинаковых пиков (неоднозначная задержка)
+    let seed = 12345;
+    const src = Float32Array.from({ length: total }, () => { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed / 4294967296 - 0.5) * 0.8; });
+    const out = new Float32Array(total);
+    for (let b = 0; b < total / 128; b++) {
+      const blk = new Float32Array(256);
+      for (let i = 0; i < 128; i++) { blk[2 * i] = src[b * 128 + i]; blk[2 * i + 1] = -src[b * 128 + i]; }
+      rx.port.onmessage({ data: blk });
+      const l = new Float32Array(128), r = new Float32Array(128);
+      rx.process([], [[l, r]]);
+      out.set(l, b * 128);
+      for (let i = 0; i < 128; i++) { expect(Number.isFinite(l[i])).toBe(true); expect(r[i]).toBeCloseTo(-l[i], 6); }
+    }
+    // находим задержку по максимуму корреляции
+    let bestLag = 0, best = -1;
+    for (let lag = 0; lag < 1500; lag++) {
+      let s = 0;
+      for (let i = 4000; i < 8000; i++) s += out[i] * src[i - lag];
+      if (s > best) { best = s; bestLag = lag; }
+    }
+    const ms = (bestLag / SR) * 1000;
+    expect(ms).toBeGreaterThan(5);
+    expect(ms).toBeLessThan(MONITOR_PREBUFFER_MS + 6); // запас + квант + округление блока
+  });
+
+  it("при обрыве подачи выдаёт тишину (не NaN), запас растёт, но не выше предела; потом звук возвращается", () => {
+    const Rx = load()[MONITOR_RX_NAME];
+    const rx = new Rx({ processorOptions: { sourceRate: SR } });
+    const feed = (n: number) => { const b = new Float32Array(n * 2); b.fill(0.25); rx.port.onmessage({ data: b }); };
+    const pull = () => { const l = new Float32Array(128), r = new Float32Array(128); rx.process([], [[l, r]]); return l; };
+    feed(1024);
+    for (let k = 0; k < 6; k++) pull();
+    for (let k = 0; k < 400; k++) { const l = pull(); for (const v of l) expect(Number.isFinite(v)).toBe(true); }
+    expect(rx.underruns).toBeGreaterThan(0);
+    expect(rx.target).toBeLessThanOrEqual(Math.round((SR * MONITOR_MAX_PREBUFFER_MS) / 1000));
+    feed(4096);
+    let heard = 0;
+    for (let k = 0; k < 8; k++) for (const v of pull()) if (Math.abs(v - 0.25) < 1e-6) heard++;
+    expect(heard).toBeGreaterThan(100);
+  });
+
+  it("пересчитывает 44,1 кГц источника в 48 кГц наушников: тон не меняется", () => {
+    const Rx = load(48000)[MONITOR_RX_NAME];
+    const rx = new Rx({ processorOptions: { sourceRate: 44100 } });
+    const outN = 48000;
+    const out = new Float32Array(outN);
+    let sp = 0;
+    for (let b = 0; b < outN / 128; b++) {
+      // источник отдаёт 44,1 кГц: на каждый выходной квант поступает чуть меньше отсчётов
+      const need = Math.round(((b + 1) * 128 * 44100) / 48000) - sp;
+      const blk = new Float32Array(need * 2);
+      for (let i = 0; i < need; i++) { const v = 0.5 * Math.sin((2 * Math.PI * 400 * (sp + i)) / 44100); blk[2 * i] = v; blk[2 * i + 1] = v; }
+      sp += need;
+      rx.port.onmessage({ data: blk });
+      const l = new Float32Array(128), r = new Float32Array(128);
+      rx.process([], [[l, r]]);
+      out.set(l, b * 128);
+    }
+    let zc = 0;
+    const tail = out.slice(24000);
+    for (let i = 1; i < tail.length; i++) if (tail[i - 1] < 0 && tail[i] >= 0) zc++;
+    const hz = zc / (tail.length / 48000);
+    expect(hz).toBeGreaterThan(390);
+    expect(hz).toBeLessThan(410);
   });
 });

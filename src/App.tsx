@@ -304,7 +304,12 @@ export default function App() {
   useEffect(() => { eng.setParams(params); }, [params, eng, running]);
   useEffect(() => { eng.setBypass(bypass); }, [bypass, eng, running]);
   useEffect(() => { eng.setMuted(muted); }, [muted, eng, running]);
-  useEffect(() => { eng.setMonitor(monitor); }, [monitor, eng, running]);
+  useEffect(() => {
+    // тракт наушников открывается при первом включении прослушивания — сбой (нет устройства) появляется уже после ответа движка
+    let cancelled = false;
+    void eng.setMonitor(monitor).then(() => { if (!cancelled && running) setMonitorWarn(eng.monitorError); });
+    return () => { cancelled = true; };
+  }, [monitor, eng, running]);
   useEffect(() => { eng.setMonitorPost(monitorPost); }, [monitorPost, eng, running]);
   useEffect(() => { eng.setInputGain(inputGain); }, [inputGain, eng, running]);
   useEffect(() => { eng.setClickGate(clickGate); }, [clickGate, eng, running]);
