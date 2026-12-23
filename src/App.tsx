@@ -848,6 +848,7 @@ export default function App() {
           pre={pre}
           post={post}
           clickGate={clickGate.enabled}
+          cableMissing={devices.outputs.some((d) => d.label) && !findVirtualSink(devices.outputs)}
           onOpenExternal={() => setTab("external")}
         />
 

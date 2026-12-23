@@ -266,7 +266,7 @@ export function RoutePanel(p: Props) {
               </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-black/20 px-3.5 py-3">
-                <div className="text-[11px] uppercase tracking-wider text-zinc-500">В Discord / OBS / игре выберите микрофон</div>
+                <div className="text-[11px] uppercase tracking-wider text-zinc-500">{found || p.running ? "В Discord / OBS / игре выберите микрофон" : "После установки кабеля в Discord / OBS / игре выберите микрофон"}</div>
                 <div className="mt-0.5 truncate text-sm font-semibold text-cyan-300">{micForApps || "CABLE Output"}</div>
               </div>
             )}

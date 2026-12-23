@@ -20,6 +20,8 @@ interface Props {
   post: MergedEntry[];
   /** Подавитель щелчков клавиатуры и мыши включён. */
   clickGate?: boolean;
+  /** Устройства видны (есть метки), но виртуального кабеля среди них нет — схема не должна выдавать «CABLE Output» за существующее. */
+  cableMissing?: boolean;
   onOpenExternal: () => void;
 }
 
@@ -50,7 +52,7 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, preview = false, bypass, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, onOpenExternal }: Props) {
+export function SignalChain({ running, preview = false, bypass, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, cableMissing = false, onOpenExternal }: Props) {
   const ext = (e: MergedEntry) => {
     const p = getProcessor(e.id);
     return <Node key={e.id} icon={p.emoji} title={p.name} sub={e.auto ? "найдено автоматически" : "внешняя обработка"} tone="ext" />;
@@ -78,6 +80,8 @@ export function SignalChain({ running, preview = false, bypass, micLabel, appMic
           <Node icon="🎧" title="Наушники" sub="тест: только прослушивание" tone="on" wide />
         ) : routeKind === "speakers" ? (
           <Node icon="🔊" title={sinkName || "Динамики по умолчанию"} sub="не виртуальный микрофон" tone="idle" wide />
+        ) : !running && cableMissing ? (
+          <Node icon="🔌" title="Кабель не найден" sub="установите VB-CABLE" tone="idle" wide />
         ) : (
           <Node icon="🔌" title={appMicLabel || "CABLE Output"} sub="виртуальный микрофон" tone={running ? "on" : "idle"} wide />
         )}

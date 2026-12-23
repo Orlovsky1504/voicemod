@@ -183,6 +183,8 @@ export class VoiceEngine {
   virtualMicLabel = "";
   /** Запущен тестовый режим: основной выход заглушен, звук идёт только в прослушивание. */
   preview = false;
+  /** Запуск был в строгом режиме: голос обязан идти только в виртуальный кабель (на лету на «по умолчанию» не переключается). */
+  private strictRoute = false;
   /** Название физического микрофона, который захвачен. */
   micLabel = "";
   /**
@@ -389,6 +391,7 @@ export class VoiceEngine {
     const preview = opts.preview === true;
     const virtualOnly = !preview && opts.virtualOnly !== false;
     this.preview = preview;
+    this.strictRoute = virtualOnly;
     const stream = await this.openPhysicalMic(opts);
     this.stream = stream; // сразу запоминаем — stop() освободит микрофон, даже если проверка маршрута упадёт
     this.virtualMicId = preview ? "" : await this.resolveVirtualMic(opts);
@@ -1204,13 +1207,16 @@ export class VoiceEngine {
    * раньше сбой глотался, а в интерфейсе оставалось «выбранное» (но не работающее) устройство.
    */
   async setOutputDevice(id: string) {
-    if (!this.running || this.preview || !id || id === this.virtualMicId) return;
+    if (!this.running || this.preview || id === this.virtualMicId) return;
+    // Пустой id = «системный выход по умолчанию». В строгом режиме голос туда уходить не может; в обычном выбор нужно
+    // выполнить: раньше он молча игнорировался — в списке стояло «по умолчанию», а голос продолжал идти в кабель.
+    if (!id && this.strictRoute) return;
     if (this.ctx?.setSinkId && !this.fallbackEl) await this.ctx.setSinkId(id);
     else if (this.fallbackEl?.setSinkId) await this.fallbackEl.setSinkId(id);
     else throw new Error("браузер не умеет выбирать устройство вывода");
     this.virtualMicId = id;
     const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
-    this.virtualMicLabel = cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "");
+    this.virtualMicLabel = id ? cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "") : "";
     // кабель сменился — прослушивание могло оказаться на нём (или, наоборот, освободиться)
     const el = this.monitorEl;
     if (el && this.running) {

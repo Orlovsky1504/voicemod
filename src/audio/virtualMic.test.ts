@@ -219,3 +219,11 @@ describe("прослушивание не должно попадать в ви�
     expect(monitorHitsVirtualMic("", "cable", [])).toBe(false);
   });
 });
+
+describe("тексты ошибок маршрута не ссылаются на несуществующие элементы интерфейса", () => {
+  it("«speaker» отсылает к разделу «Маршрут» → «Устройство записи», а не к «Основной микрофон»", () => {
+    const msg = new VirtualMicError("speaker").message;
+    expect(msg).not.toContain("Основной микрофон");
+    expect(msg).toContain("Устройство записи");
+  });
+});
