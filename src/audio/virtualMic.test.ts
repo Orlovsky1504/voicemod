@@ -72,7 +72,7 @@ describe("микрофон, а не динамики: «Стерео микше�
   });
 
   it("настоящие микрофоны не затрагиваются", () => {
-    for (const l of ["Микрофон (Realtek(R) Audio)", "Microphone Array (Intel Smart Sound)", "Headset Microphone (Jabra Speak 410)", "Speakerphone (Jabra)", "Гарнитура (Bluetooth)", "Микрофон (USB Audio Device)"]) {
+    for (const l of ["Микрофон (Realtek(R) Audio)", "Microphone Array (Intel Smart Sound)", "Headset Microphone (Jabra Speak 410)", "Speakerphone (Jabra)", "Гарнитура (Bluetooth)", "Микрофон (USB Audio Device)", "Conference Speaker Mic (Anker)", "Микрофон (Динамик + микрофон Jabra)"]) {
       expect(isUnsuitableMicLabel(l)).toBe(false);
     }
   });

@@ -53,11 +53,14 @@ export function isVirtualSource(d: DeviceLike): boolean {
  * «Wave Out Mix», loopback, «Speakers/Динамики» в названии входа. Если взять такой вход «микрофоном»,
  * приложение будет обрабатывать звук колонок вместо голоса.
  */
-const SPEAKER_CAPTURE_RE =
-  /stereo\s*mix|стерео\s*микшер|what\s*u\s*hear|what\s*you\s*hear|wave\s*out|loop-?back|monitor of|speakers?\b|динамик|колонк|микшер|смешанн|mixage\s*stéréo|mezcla\s*est[eé]reo|stereo-?mix/i;
+const SPEAKER_STRONG_RE =
+  /stereo\s*mix|стерео\s*микшер|what\s*u\s*hear|what\s*you\s*hear|wave\s*out|loop-?back|monitor of|микшер|смешанн|mixage\s*stéréo|mezcla\s*est[eé]reo|stereo-?mix/i;
+/** «Speakers / Динамики / Колонки» без слова «микрофон»: запись динамиков. Если слово «микрофон» есть («Conference Speaker Mic»), это настоящий микрофон. */
+const SPEAKER_WEAK_RE = /speakers?\b|динамик|колонк/i;
 
 export function isSpeakerCaptureLabel(label: string): boolean {
-  return SPEAKER_CAPTURE_RE.test(String(label ?? ""));
+  const l = String(label ?? "");
+  return SPEAKER_STRONG_RE.test(l) || (SPEAKER_WEAK_RE.test(l) && !/микрофон|microphone|\bmic\b/i.test(l));
 }
 
 /**

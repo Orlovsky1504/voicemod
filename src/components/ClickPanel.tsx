@@ -28,14 +28,14 @@ const KIND_INFO: Record<ClickKind, { title: string; icon: string; what: string; 
     icon: "⌨️",
     what: "нажатия и отпускания клавиш",
     how: "Нажимайте клавиши по одной — разные, в том числе пробел и Enter, — с паузой около полсекунды. Не говорите.",
-    unit: "нажатий",
+    unit: "звуков",
   },
   mouse: {
     title: "Мышь",
     icon: "🖱️",
     what: "клики кнопок мыши",
     how: "Кликайте мышью по одному разу в любом месте окна (левой и правой кнопкой), с паузой около полсекунды. Не говорите.",
-    unit: "кликов",
+    unit: "звуков",
   },
 };
 
@@ -96,7 +96,6 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
     const { analysis, seconds, events } = r.finish();
     const found = analysis.profiles[kind];
     const profile = found ? { ...found, via: chainSignature(r.captureVia, pre) } : null;
-    const info = KIND_INFO[kind];
     if (profile) {
       setSettings({ ...settingsRef.current, profiles: { ...settingsRef.current.profiles, [kind]: profile } });
       const q = qualityOf(profile);
@@ -118,7 +117,7 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
       setResult({
         kind,
         tone: "bad",
-        text: `Профиль не построен: принято ${analysis.accepted[kind]} из ${events} (${info.unit}; нужно минимум ${MIN_CLICKS}, записано ${Math.round(seconds)} с). ${hint}`,
+        text: `Профиль не построен: принято ${analysis.accepted[kind]} из ${events} событий (нажатие и отпускание считаются отдельно; нужно минимум ${MIN_CLICKS}, записано ${Math.round(seconds)} с). ${hint}`,
       });
     }
   }, [recKind, setSettings, pre]);
