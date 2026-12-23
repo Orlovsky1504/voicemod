@@ -954,27 +954,6 @@ export default function App() {
           </aside>
         </div>
 
-        {wizard.open && (
-          <VirtualMicWizard
-            scanning={wizard.scanning}
-            scanError={wizard.error}
-            plan={plan}
-            // тестовый режим — не «голос идёт в виртуальный микрофон»: мастер предлагает запустить его через кабель
-            running={voiceIsLive({ running, preview })}
-            busy={busy}
-            startError={error}
-            cable={
-              cableInfo?.available
-                ? { available: true, version: cableInfo.version, status: cableStatus, error: cableError, onInstall: installCable }
-                : undefined
-            }
-            onRescan={openWizard}
-            onStart={preview ? leavePreview : startNormal}
-            onStop={stop}
-            onClose={closeWizard}
-          />
-        )}
-
         <footer className="mt-12 text-center text-xs text-zinc-600">
           Voicemod Studio · открытый проект · звук обрабатывается локально, ничего не отправляется на сервер
           {appMode.portable && (
@@ -984,6 +963,28 @@ export default function App() {
           )}
         </footer>
       </div>
+
+      {/* мастер вне контейнера z-10: иначе его слой оказывается под липкой шапкой (z-30) */}
+      {wizard.open && (
+        <VirtualMicWizard
+          scanning={wizard.scanning}
+          scanError={wizard.error}
+          plan={plan}
+          // тестовый режим — не «голос идёт в виртуальный микрофон»: мастер предлагает запустить его через кабель
+          running={voiceIsLive({ running, preview })}
+          busy={busy}
+          startError={error}
+          cable={
+            cableInfo?.available
+              ? { available: true, version: cableInfo.version, status: cableStatus, error: cableError, onInstall: installCable }
+              : undefined
+          }
+          onRescan={openWizard}
+          onStart={preview ? leavePreview : startNormal}
+          onStop={stop}
+          onClose={closeWizard}
+        />
+      )}
     </div>
   );
 }
