@@ -9,7 +9,8 @@ use windows::core::HRESULT;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, IAudioCaptureClient, IAudioClient3, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    eCapture, eConsole, eRender, EDataFlow, IAudioCaptureClient, IAudioClient3, IAudioRenderClient, IMMDevice,
+    IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, DEVICE_STATE_ACTIVE, WAVEFORMATEX,
     WAVEFORMATEXTENSIBLE,
 };
@@ -60,6 +61,9 @@ pub struct Capture {
     pub device: String,
     pub sample_rate: u32,
     pub period_frames: u32,
+    pub low_latency: bool,
+    /// Сколько раз Windows сообщила о пропуске в захвате.
+    pub gaps: std::sync::Arc<std::sync::atomic::AtomicU32>,
     _com: Com,
 }
 
@@ -75,29 +79,128 @@ fn friendly_name(device: &IMMDevice) -> String {
     }
 }
 
-/// То же правило выбора, что и в запасном пути через cpal.
-fn pick_device(enumerator: &IMMDeviceEnumerator, label: &str) -> Result<IMMDevice, String> {
-    // SAFETY: перечисление конечных устройств записи через действующий перечислитель.
+/// Выбор устройства по названию из браузера. Пусто (или алиас «Default - …» без точного совпадения) — по умолчанию.
+fn pick_device(enumerator: &IMMDeviceEnumerator, flow: EDataFlow, label: &str) -> Result<IMMDevice, String> {
+    let what = if flow == eRender { "устройство вывода" } else { "микрофон" };
+    // SAFETY: перечисление конечных устройств через действующий перечислитель.
     unsafe {
         let default = || {
             enumerator
-                .GetDefaultAudioEndpoint(eCapture, eConsole)
-                .map_err(|e| format!("нет микрофона по умолчанию: {e}"))
+                .GetDefaultAudioEndpoint(flow, eConsole)
+                .map_err(|e| format!("нет устройства по умолчанию ({what}): {e}"))
         };
         if label.trim().is_empty() {
             return default();
         }
-        let list = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE).map_err(|e| e.to_string())?;
+        let list = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE).map_err(|e| e.to_string())?;
         let mut devices = Vec::new();
         for i in 0..list.GetCount().map_err(|e| e.to_string())? {
             devices.push(list.Item(i).map_err(|e| e.to_string())?);
         }
         let names: Vec<String> = devices.iter().map(friendly_name).collect();
         match match_device(&names, label) {
-            Some(i) => devices.into_iter().nth(i).ok_or_else(|| "микрофон пропал из списка".to_string()),
+            Some(i) => devices.into_iter().nth(i).ok_or_else(|| format!("{what} пропал из списка")),
             None if is_alias(label) => default(),
-            None => Err(format!("микрофон «{label}» не найден")),
+            None => Err(format!("{what} «{label}» не найден")),
         }
+    }
+}
+
+fn device_id(device: &IMMDevice) -> String {
+    // SAFETY: строка выделена COM и освобождается CoTaskMemFree.
+    unsafe {
+        match device.GetId() {
+            Ok(p) => {
+                let s = p.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(p.0 as *const _));
+                s
+            }
+            Err(_) => String::new(),
+        }
+    }
+}
+
+struct Opened {
+    client: IAudioClient3,
+    kind: Kind,
+    channels: usize,
+    rate: u32,
+    period: u32,
+    low_latency: bool,
+}
+
+/// Открывает общий поток: минимальный период драйвера (IAudioClient3), а если так нельзя — период Windows по умолчанию.
+///
+/// # Safety
+/// Вызывается в потоке с инициализированным COM.
+unsafe fn open_stream(device: &IMMDevice, low_latency: bool, want: Option<(f64, f64)>) -> Result<Opened, String> {
+    // `want` — для вывода: (длина блока микрофона, запас) в секундах; буфер устройства обязан их вмещать
+    let err = |e: windows::core::Error| e.to_string();
+    let mut low = low_latency;
+    loop {
+        let client: IAudioClient3 = device.Activate(CLSCTX_ALL, None).map_err(err)?;
+        let format = client.GetMixFormat().map_err(err)?;
+        let result = (|| -> Result<(Kind, usize, u32, u32), String> {
+            let kind = sample_kind(format).ok_or("формат устройства не поддерживается")?;
+            let f = std::ptr::read_unaligned(format);
+            let (channels, rate) = (usize::from(f.nChannels), f.nSamplesPerSec);
+            if !low {
+                // для вывода буфер берётся с большим запасом (100 мс): задержку задаёт то, сколько в нём лежит, а не размер
+                let duration = if want.is_some() { 1_000_000 } else { 0 };
+                client
+                    .Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, duration, 0, format, None)
+                    .map_err(err)?;
+                let mut default = 0i64;
+                client.GetDevicePeriod(Some(&mut default), None).map_err(err)?;
+                let period = (default as u64 * u64::from(rate) / 10_000_000) as u32;
+                return Ok((kind, channels, rate, period));
+            }
+            let (mut default, mut fundamental, mut min, mut max) = (0u32, 0u32, 0u32, 0u32);
+            client.GetSharedModeEnginePeriod(format, &mut default, &mut fundamental, &mut min, &mut max).map_err(err)?;
+            // период вывода — не короче блока микрофона (насколько позволяет драйвер): иначе блоку некуда поместиться
+            let mut period = min;
+            if let Some((block, _)) = want {
+                let frames = (block * f64::from(rate)).ceil() as u32;
+                let step = fundamental.max(1);
+                period = (frames.div_ceil(step) * step).clamp(min, max.max(min));
+            }
+            if let Err(e) = client.InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period, format, None) {
+                if e.code() != PERIODICITY_LOCKED {
+                    return Err(e.to_string());
+                }
+                let mut current_format: *mut WAVEFORMATEX = std::ptr::null_mut();
+                client.GetCurrentSharedModeEnginePeriod(&mut current_format, &mut period).map_err(err)?;
+                CoTaskMemFree(Some(current_format as *const _));
+                client.InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period, format, None).map_err(err)?;
+            }
+            Ok((kind, channels, rate, period))
+        })();
+        let result = result.and_then(|(kind, channels, rate, period)| {
+            if let Some((block, margin)) = want {
+                // два блока: микрофон и вывод тикают не одновременно, блоки иногда приходят парой
+                let need = ((2.0 * block + margin) * f64::from(rate)).ceil() as u32;
+                if low && client.GetBufferSize().map_err(err)? < need {
+                    return Err("буфер устройства меньше блока микрофона".into());
+                }
+            }
+            Ok((kind, channels, rate, period))
+        });
+        CoTaskMemFree(Some(format as *const _));
+        match result {
+            Ok((kind, channels, rate, period)) => return Ok(Opened { client, kind, channels, rate, period, low_latency: low }),
+            Err(_) if low => low = false,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn com_enumerator() -> Result<(Com, IMMDeviceEnumerator), String> {
+    // SAFETY: инициализация COM в текущем потоке, парный CoUninitialize — в Drop у `Com`.
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().map_err(|e| e.to_string())?;
+        let com = Com;
+        let enumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
+        Ok((com, enumerator))
     }
 }
 
@@ -124,48 +227,34 @@ unsafe fn sample_kind(format: *const WAVEFORMATEX) -> Option<Kind> {
 impl Capture {
     /// Открывает и запускает захват. Вызывать в отдельном потоке: в нём же должны идти `run` и освобождение.
     pub fn open(label: &str) -> Result<Self, String> {
+        Self::open_with(label, true)
+    }
+
+    pub fn open_with(label: &str, low_latency: bool) -> Result<Self, String> {
         let err = |e: windows::core::Error| e.to_string();
-        // SAFETY: последовательность WASAPI по документации Microsoft; все указатели действительны в пределах вызовов,
-        // формат из GetMixFormat освобождается CoTaskMemFree после инициализации.
+        let (com, enumerator) = com_enumerator()?;
+        let device = pick_device(&enumerator, eCapture, label)?;
+        let name = friendly_name(&device);
+        // SAFETY: последовательность WASAPI по документации Microsoft.
         unsafe {
-            CoInitializeEx(None, COINIT_MULTITHREADED).ok().map_err(err)?;
-            let com = Com;
-            let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(err)?;
-            let device = pick_device(&enumerator, label)?;
-            let name = friendly_name(&device);
-            let client: IAudioClient3 = device.Activate(CLSCTX_ALL, None).map_err(err)?;
-
-            let format = client.GetMixFormat().map_err(err)?;
-            let opened = (|| -> Result<(Kind, usize, u32, u32), String> {
-                let kind = sample_kind(format).ok_or("формат микрофона не поддерживается")?;
-                let f = std::ptr::read_unaligned(format);
-                let (channels, rate) = (usize::from(f.nChannels), f.nSamplesPerSec);
-                let (mut default, mut fundamental, mut min, mut max) = (0u32, 0u32, 0u32, 0u32);
-                client
-                    .GetSharedModeEnginePeriod(format, &mut default, &mut fundamental, &mut min, &mut max)
-                    .map_err(err)?;
-                let mut period = min;
-                if let Err(e) = client.InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period, format, None) {
-                    if e.code() != PERIODICITY_LOCKED {
-                        return Err(e.to_string());
-                    }
-                    let mut current_format: *mut WAVEFORMATEX = std::ptr::null_mut();
-                    client.GetCurrentSharedModeEnginePeriod(&mut current_format, &mut period).map_err(err)?;
-                    CoTaskMemFree(Some(current_format as *const _));
-                    client
-                        .InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period, format, None)
-                        .map_err(err)?;
-                }
-                Ok((kind, channels, rate, period))
-            })();
-            CoTaskMemFree(Some(format as *const _));
-            let (kind, channels, sample_rate, period_frames) = opened?;
-
+            let o = open_stream(&device, low_latency, None)?;
             let event = Event(CreateEventW(None, false, false, None).map_err(err)?);
-            client.SetEventHandle(event.0).map_err(err)?;
-            let reader: IAudioCaptureClient = client.GetService().map_err(err)?;
-            client.Start().map_err(err)?;
-            Ok(Self { reader, client, event, kind, channels, device: name, sample_rate, period_frames, _com: com })
+            o.client.SetEventHandle(event.0).map_err(err)?;
+            let reader: IAudioCaptureClient = o.client.GetService().map_err(err)?;
+            o.client.Start().map_err(err)?;
+            Ok(Self {
+                reader,
+                client: o.client,
+                event,
+                kind: o.kind,
+                channels: o.channels,
+                device: name,
+                sample_rate: o.rate,
+                period_frames: o.period,
+                low_latency: o.low_latency,
+                gaps: Default::default(),
+                _com: com,
+            })
         }
     }
 
@@ -186,6 +275,10 @@ impl Capture {
                     let mut data: *mut u8 = std::ptr::null_mut();
                     let (mut frames, mut flags) = (0u32, 0u32);
                     self.reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None).map_err(err)?;
+                    // AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY
+                    if flags & 1 != 0 {
+                        self.gaps.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                     let n = frames as usize * self.channels;
                     let block = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
                         vec![0.0; frames as usize]
@@ -211,6 +304,105 @@ impl Capture {
 }
 
 impl Drop for Capture {
+    fn drop(&mut self) {
+        // SAFETY: останавливаем запущенный поток перед освобождением интерфейсов.
+        unsafe {
+            let _ = self.client.Stop();
+        }
+    }
+}
+
+/// Вывод звука в устройство (общий режим, по событию).
+pub struct Render {
+    writer: IAudioRenderClient,
+    client: IAudioClient3,
+    _event: Event,
+    kind: Kind,
+    channels: usize,
+    pub id: String,
+    pub device: String,
+    pub sample_rate: u32,
+    pub period_frames: u32,
+    pub buffer_frames: u32,
+    _com: Com,
+}
+
+impl Render {
+    /// `forbidden_id` — устройство, в которое выводить нельзя (прослушивание не должно попасть в виртуальный кабель).
+    pub fn open(label: &str, forbidden_id: &str, block_sec: f64) -> Result<Self, String> {
+        let err = |e: windows::core::Error| e.to_string();
+        let (com, enumerator) = com_enumerator()?;
+        let device = pick_device(&enumerator, eRender, label)?;
+        let id = device_id(&device);
+        let name = friendly_name(&device);
+        if !forbidden_id.is_empty() && id == forbidden_id {
+            return Err("это то же устройство, куда уже идёт голос".into());
+        }
+        // SAFETY: последовательность WASAPI по документации Microsoft; буфер перед стартом заполняется тишиной.
+        unsafe {
+            let o = open_stream(&device, true, Some((block_sec, 0.012)))?;
+            let event = Event(CreateEventW(None, false, false, None).map_err(err)?);
+            o.client.SetEventHandle(event.0).map_err(err)?;
+            let writer: IAudioRenderClient = o.client.GetService().map_err(err)?;
+            let buffer_frames = o.client.GetBufferSize().map_err(err)?;
+            let prefill = (o.rate / 250).min(buffer_frames); // 4 мс тишины
+            writer.GetBuffer(prefill).map_err(err)?;
+            writer.ReleaseBuffer(prefill, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32).map_err(err)?;
+            o.client.Start().map_err(err)?;
+            Ok(Self {
+                writer,
+                client: o.client,
+                _event: event,
+                kind: o.kind,
+                channels: o.channels,
+                id,
+                device: name,
+                sample_rate: o.rate,
+                period_frames: o.period,
+                buffer_frames,
+                _com: com,
+            })
+        }
+    }
+
+    /// Сколько кадров ещё не сыграно. Ошибка — устройство пропало.
+    pub fn padding(&self) -> Result<u32, String> {
+        // SAFETY: чтение заполненности своего потока.
+        unsafe { self.client.GetCurrentPadding().map_err(|e| e.to_string()) }
+    }
+
+    /// Пишет моно-блок во все каналы (не больше свободного места).
+    pub fn write(&self, mono: &[f32]) -> Result<(), String> {
+        let frames = mono.len() as u32;
+        if frames == 0 {
+            return Ok(());
+        }
+        let n = mono.len() * self.channels;
+        // SAFETY: буфер WASAPI размером `frames` кадров пишется только между GetBuffer и ReleaseBuffer.
+        unsafe {
+            let data = self.writer.GetBuffer(frames).map_err(|e| e.to_string())?;
+            // многоканальный выход: голос только в передние левый и правый, остальные каналы — тишина
+            let at = |i: usize| if i % self.channels < 2 { mono[i / self.channels].clamp(-1.0, 1.0) } else { 0.0 };
+            match self.kind {
+                Kind::F32 => {
+                    let out = std::slice::from_raw_parts_mut(data as *mut f32, n);
+                    out.iter_mut().enumerate().for_each(|(i, o)| *o = at(i));
+                }
+                Kind::I16 => {
+                    let out = std::slice::from_raw_parts_mut(data as *mut i16, n);
+                    out.iter_mut().enumerate().for_each(|(i, o)| *o = (at(i) * 32767.0) as i16);
+                }
+                Kind::I32 => {
+                    let out = std::slice::from_raw_parts_mut(data as *mut i32, n);
+                    out.iter_mut().enumerate().for_each(|(i, o)| *o = (f64::from(at(i)) * 2_147_483_647.0) as i32);
+                }
+            }
+            self.writer.ReleaseBuffer(frames, 0).map_err(|e| e.to_string())
+        }
+    }
+}
+
+impl Drop for Render {
     fn drop(&mut self) {
         // SAFETY: останавливаем запущенный поток перед освобождением интерфейсов.
         unsafe {

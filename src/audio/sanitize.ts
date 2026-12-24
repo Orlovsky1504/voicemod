@@ -51,6 +51,8 @@ export interface SavedState {
   virtualOnly: boolean;
   /** Читать микрофон через Windows (обычный режим), чтобы работал Equalizer APO; в браузере не действует. */
   nativeCapture: boolean;
+  /** Windows-приложение: звук идёт прямым трактом в Rust, без Web Audio (меньше задержка и память). */
+  directEngine: boolean;
   /** Windows-приложение: запускать голос сразу при старте программы (в том числе при автозапуске с Windows). */
   autoStartVoice: boolean;
   /** Windows-приложение: крестик прячет окно в трей, а не закрывает программу (голос продолжает идти). */
@@ -76,6 +78,7 @@ export function defaultSaved(): SavedState {
     monitorPost: false,
     virtualOnly: true,
     nativeCapture: true,
+    directEngine: true,
     autoStartVoice: false,
     closeToTray: true,
     clickGate: { ...DEFAULT_CLICK_GATE, profiles: { key: null, mouse: null } },
@@ -110,6 +113,7 @@ export function sanitizeSaved(raw: unknown): SavedState {
     monitorPost: raw.monitorPost === true,
     virtualOnly: raw.virtualOnly !== false, // по умолчанию включено
     nativeCapture: raw.nativeCapture !== false, // по умолчанию включено
+    directEngine: raw.directEngine !== false, // по умолчанию включено
     autoStartVoice: raw.autoStartVoice === true, // по умолчанию выключено
     closeToTray: raw.closeToTray !== false, // по умолчанию включено
     clickGate: sanitizeClickGate(raw.clickGate),

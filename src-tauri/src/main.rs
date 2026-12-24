@@ -1,7 +1,7 @@
 //! Voicemod Studio — тонкая оболочка на Rust (Tauri 2) вокруг веб-интерфейса.
 //!
-//! Весь звук обрабатывается в WebView2 (Web Audio / AudioWorklet), поэтому оболочка
-//! ничего не тянет с собой: нет встроенного Chromium, .exe занимает несколько МБ.
+//! Голос в Windows обрабатывается здесь же, в Rust (`live.rs` + `dsp.rs`); интерфейс — в системном WebView2
+//! (встроенного Chromium нет, .exe занимает несколько МБ) и выгружается, пока окно в трее.
 //!
 //! Безопасность:
 //!  - строгий CSP (см. tauri.conf.json), IPC-команд и плагинов с доступом к ФС/сети нет;
@@ -10,7 +10,7 @@
 //!  - значок в трее, крестик прячет окно в трей (голос продолжает идти), автозапуск с Windows — см. `shell.rs`, `autostart.rs`;
 //!  - IPC-команды: `shell_*` (трей, автозапуск), `vbcable_info` / `vbcable_install` (встроенный драйвер VB-CABLE, см. `vbcable.rs`), `app_mode`
 //!    и `native_mic_*` (захват микрофона через Windows в обычном, не raw-режиме — чтобы работал Equalizer APO,
-//!    см. `native_mic.rs`); ничего, что читает или пишет произвольные файлы или ходит в сеть.
+//!    см. `native_mic.rs`), `engine_*` (прямой звуковой тракт без WebView2, см. `live.rs`); ничего, что читает или пишет произвольные файлы или ходит в сеть.
 //!
 //! Портативный режим: если файл называется `*portable*.exe` или рядом лежит `portable.flag`, всё, что обычно
 //! уходит в `%LOCALAPPDATA%` (настройки, кэш WebView2), хранится в папке `Voicemod-Studio-Data` рядом с `.exe`.
@@ -19,6 +19,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod dsp;
+mod live;
 mod memory;
 mod native_mic;
 mod shell;
@@ -27,6 +29,7 @@ mod vbcable;
 mod wasapi_ll;
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
 use serde::Serialize;
@@ -68,6 +71,17 @@ fn portable_data_dir() -> Option<&'static PathBuf> {
         Some(data)
     })
     .as_ref()
+}
+
+/// Окно создаётся здесь (а не из конфига), чтобы в портативном режиме подставить папку данных WebView2.
+fn build_window(app: &tauri::AppHandle, visible: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = app.config().app.windows.first().cloned().ok_or("в tauri.conf.json не описано окно")?;
+    let mut builder = WebviewWindowBuilder::from_config(app, &cfg)?.visible(visible);
+    if let Some(dir) = portable_data_dir() {
+        builder = builder.data_directory(dir.clone());
+    }
+    builder.build()?;
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -112,11 +126,17 @@ fn main() {
             native_mic::native_mic_available,
             native_mic::native_mic_devices,
             native_mic::native_mic_start,
-            native_mic::native_mic_stop
+            native_mic::native_mic_stop,
+            shell::shell_set_unloadable,
+            live::engine_start,
+            live::engine_stop,
+            live::engine_update,
+            live::engine_set_meta,
+            live::engine_state,
+            live::engine_tap_start,
+            live::engine_tap_stop
         ])
-        // Окно создаётся здесь (а не из конфига), чтобы в портативном режиме подставить папку данных WebView2.
         .setup(|app| {
-            let cfg = app.config().app.windows.first().cloned().ok_or("в tauri.conf.json не описано окно")?;
             // Значок в трее. Если создать не удалось — окно всегда показывается (иначе программу нельзя было бы вернуть).
             if let Err(e) = shell::init_tray(app.handle()) {
                 eprintln!("значок в трее не создан: {e}");
@@ -127,16 +147,20 @@ fn main() {
             if !cfg!(debug_assertions) {
                 autostart::refresh_path();
             }
-            let mut builder = WebviewWindowBuilder::from_config(app.handle(), &cfg)?.visible(!start_hidden);
-            if let Some(dir) = portable_data_dir() {
-                builder = builder.data_directory(dir.clone());
-            }
-            builder.build()?;
+            build_window(app.handle(), !start_hidden)?;
             if start_hidden {
                 memory::set_low(app.handle(), true); // стартовали скрыто, в трее — интерфейс никто не видит
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("не удалось запустить Voicemod Studio");
+        .build(tauri::generate_context!())
+        .expect("не удалось запустить Voicemod Studio")
+        .run(|app, event| {
+            // окно выгружено ради памяти — программа остаётся в трее; «Выход» приходит с кодом и проходит
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+                if app.state::<shell::ShellState>().unloaded.load(Ordering::SeqCst) {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

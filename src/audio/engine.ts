@@ -15,6 +15,7 @@ import { LatencyInfo, computeLatency } from "./latency";
 import { CLICK_GATE_SOURCE, GATE_LATENCY_SAMPLES, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
 import { sanitizeParams } from "./sanitize";
+import { LiveControls, LiveState, liveSetMeta, liveStart, liveState, liveStop, liveTap, liveUpdate } from "./liveEngine";
 import { createSerialQueue } from "@/utils/serial";
 import { nativeMicAvailable, startNativeMic, stopNativeMic } from "@/utils/nativeMic";
 import {
@@ -74,6 +75,11 @@ export interface StartOptions {
    * По умолчанию включено; работает только в Windows-приложении и не вместе с шумоподавлением браузера.
    */
   nativeCapture?: boolean;
+  /**
+   * Прямой звуковой тракт Windows-приложения (без Web Audio): минимальная задержка и память. По умолчанию включён;
+   * не действует при шумоподавлении браузера и выключенном захвате через Windows.
+   */
+  directEngine?: boolean;
   /** Устройство записи «после внешней обработки» (например CABLE Output). Пусто — не захватывать. */
   postCaptureId?: string;
   /**
@@ -183,6 +189,10 @@ export class VoiceEngine {
   running = false;
   /** Вызывается, если входное устройство пропало/отключено во время работы. */
   onEnded: (() => void) | null = null;
+  /** Изменилось состояние прямого тракта (ошибка прослушивания, восстановление устройств). */
+  onStatus: (() => void) | null = null;
+  /** Голос остановили не из этой страницы (меню трея). */
+  onStopped: (() => void) | null = null;
   /** Захватывается ли сейчас сигнал после внешней обработки (второй вход — CABLE Output). */
   postActive = false;
   /** Причина, по которой захват «после обработки» не включился (для показа в интерфейсе). */
@@ -221,6 +231,16 @@ export class VoiceEngine {
 
   /** Сколько щелчков клавиатуры/мыши подавлено с запуска (счётчик из подавителя). */
   gateClicks = 0;
+
+  /** Голос идёт по прямому тракту в Rust (Web Audio не используется). */
+  live = false;
+  /** Почему прямой тракт не используется, хотя включён. */
+  engineNote = "";
+  private liveStats: LiveState | null = null;
+  private livePoll: ReturnType<typeof setTimeout> | null = null;
+  private livePushQueued = false;
+  private liveMonitorDevice = "";
+  private spectrumAt = -Infinity;
 
   private stream: MediaStream | null = null;
   /** Устройство открытого микрофона (браузерные дорожки в режиме Windows-захвата уже остановлены). */
@@ -419,6 +439,8 @@ export class VoiceEngine {
     this.virtualMicId = preview ? "" : await this.resolveVirtualMic(opts);
     // обработанный микрофон программы (VoiceMeeter Output и т. п.) + выход в ту же программу = петля
     if (wouldLoop(this.micLabel, this.virtualMicLabel)) throw new VirtualMicError("loop");
+    this.engineNote = "";
+    if (await this.startLive(opts, stream)) return;
     stream.getAudioTracks().forEach((t) =>
       t.addEventListener("ended", () => {
         if (!this.running || this.stream !== stream) return;
@@ -888,12 +910,198 @@ export class VoiceEngine {
     }
   }
 
+  // --- Прямой тракт (Rust) ----------------------------------------------------------------------------------------
+
+  /** `true` — голос запущен по прямому тракту; `false` — нужен веб-движок. */
+  private async startLive(opts: StartOptions, stream: MediaStream): Promise<boolean> {
+    if (opts.directEngine === false || opts.nativeCapture === false || opts.noiseSuppression) return false;
+    if (!(await nativeMicAvailable())) return false;
+    // старая оболочка без прямого тракта
+    if (!(await liveState())) return false;
+    const { inputs, outputs } = await listDevices();
+    const label = (list: MediaDeviceInfo[], id: string) => cleanLabel(list.find((d) => d.deviceId === id)?.label ?? "");
+    const output = this.virtualMicId ? label(outputs, this.virtualMicId) : "";
+    if (this.virtualMicId && !output) return false;
+    const trackLabel = stream.getAudioTracks()[0]?.label ?? "";
+    const isDefault = !opts.inputId || opts.inputId === "default";
+    // «по умолчанию», который указывает на кабель, заменён физическим микрофоном — берём его по названию
+    const input = isDefault && /^default\b|^по умолчанию/i.test(trackLabel) ? "" : cleanLabel(trackLabel);
+    let post = "";
+    this.postError = "";
+    if (opts.postCaptureId) {
+      if (opts.postCaptureId === opts.inputId || opts.postCaptureId === this.micDeviceId) {
+        this.postError = "Устройство «после обработки» совпадает с микрофоном — выберите CABLE Output.";
+      } else post = label(inputs, opts.postCaptureId);
+    }
+    this.liveMonitorDevice = opts.monitorId;
+    this.monitorBlocked = false;
+    this.monitorError = "";
+    this.checkLiveMonitor(outputs);
+    // браузерный поток больше не нужен: микрофон читает сама оболочка
+    stream.getTracks().forEach((t) => t.stop());
+    try {
+      const controls = this.liveControls(outputs);
+      const stats = await liveStart(
+        { input, output, post, strict: opts.virtualOnly !== false && opts.preview !== true, preview: opts.preview === true, meta: this.liveMeta() },
+        controls,
+      );
+      this.live = true;
+      this.running = true;
+      this.captureMode = "native";
+      this.micProcessing = {};
+      this.nativeDevice = stats.inputDevice;
+      this.actualSampleRate = stats.sampleRate || 48000;
+      this.liveStats = { ...stats, input: 0, output: 0, post: 0, spectrum: null, config: { input, output, post, strict: false, preview: false, meta: "" } };
+      this.postActive = stats.postActive;
+      this.pollLive();
+      return true;
+    } catch (e) {
+      // дорожки уже остановлены — веб-движок откроет микрофон заново
+      this.stream = null;
+      await this.startInner({ ...opts, directEngine: false });
+        this.engineNote = `Прямой тракт не запустился (${(e as Error)?.message ?? e}) — голос идёт через веб-движок с большей задержкой.`;
+      return true;
+    }
+  }
+
+  private checkLiveMonitor(outputs: MediaDeviceInfo[]) {
+    if (this.virtualMicId && monitorHitsVirtualMic(this.liveMonitorDevice, this.virtualMicId, outputs)) {
+      this.monitorBlocked = true;
+      this.monitorError = "Прослушивание совпадает с виртуальным микрофоном — это петля, мониторинг отключён. Выберите наушники.";
+    }
+  }
+
+  private liveMonitorLabel = "";
+  private liveControls(outputs?: MediaDeviceInfo[]): LiveControls {
+    if (outputs) {
+      const id = this.liveMonitorDevice;
+      // выбранного устройства нет — передаём заведомо несуществующее имя: в динамики по умолчанию уходить нельзя
+      this.liveMonitorLabel = id && id !== "default" ? cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "") || id : "";
+    }
+    return {
+      params: this.params,
+      inputGainDb: this.inputGainDb,
+      bypass: this.bypass,
+      muted: this.muted,
+      monitor: this.monitorOn && !this.monitorBlocked,
+      monitorDevice: this.liveMonitorLabel,
+      monitorPost: this.monitorPost,
+      gate: this.clickGate,
+    };
+  }
+
+  private liveMeta(): string {
+    return JSON.stringify({
+      virtualMicId: this.virtualMicId,
+      virtualMicLabel: this.virtualMicLabel,
+      micLabel: this.micLabel,
+      strict: this.strictRoute,
+      preview: this.preview,
+      monitor: this.monitorOn,
+      monitorDevice: this.liveMonitorDevice,
+      bypass: this.bypass,
+      muted: this.muted,
+    });
+  }
+
+  /** Несколько изменений за один проход интерфейса уходят в оболочку одним сообщением. */
+  private pushLive() {
+    if (!this.live || this.livePushQueued) return;
+    this.livePushQueued = true;
+    queueMicrotask(() => {
+      this.livePushQueued = false;
+      if (!this.live) return;
+      void liveUpdate(this.liveControls());
+      void liveSetMeta(this.liveMeta());
+    });
+  }
+
+  private pollLive() {
+    if (this.livePoll) clearTimeout(this.livePoll);
+    const hidden = typeof document !== "undefined" && document.hidden;
+    this.livePoll = setTimeout(
+      async () => {
+        if (!this.live) return;
+        const s = await liveState(performance.now() - this.spectrumAt < 500);
+        if (!this.live) return;
+        if (s) {
+          if (!s.running) {
+            // голос остановили из трея или устройства не удалось открыть заново
+            const failed = !!s.error;
+            await this.stop();
+            if (failed) this.onEnded?.();
+            else this.onStopped?.();
+            return;
+          }
+          const note = s.recovering ? `Устройство звука пропало (${s.error}) — восстанавливаю…` : "";
+          const before = `${this.monitorError}|${this.postError}|${this.captureNote}|${this.postActive}`;
+          this.captureNote = note;
+          this.liveStats = s;
+          this.gateClicks = s.gateClicks;
+          this.postActive = s.postActive;
+          if (s.postError) this.postError = s.postError;
+          if (!this.monitorBlocked) this.monitorError = s.monitorError;
+          if (before !== `${this.monitorError}|${this.postError}|${this.captureNote}|${this.postActive}`) this.onStatus?.();
+        }
+        this.pollLive();
+      },
+      hidden ? 1000 : 60,
+    );
+  }
+
+  /**
+   * Интерфейс открыт заново (окно выгружалось из памяти), а голос в оболочке всё это время шёл — подхватываем его.
+   * Возвращает сохранённые переключатели или null, если прямой тракт не запущен.
+   */
+  attach(): Promise<{ preview: boolean; monitor: boolean; bypass: boolean; muted: boolean } | null> {
+    return this.enqueue(async () => {
+      if (this.running) return null;
+      const s = await liveState();
+      if (!s?.running) return null;
+      let m: Record<string, unknown> = {};
+      try {
+        m = JSON.parse(s.config.meta) as Record<string, unknown>;
+      } catch {
+        /* мета повреждена — берём значения по умолчанию */
+      }
+      this.virtualMicId = String(m.virtualMicId ?? "");
+      this.virtualMicLabel = String(m.virtualMicLabel ?? "");
+      this.micLabel = String(m.micLabel ?? "");
+      this.strictRoute = m.strict === true;
+      this.preview = m.preview === true;
+      this.monitorOn = m.monitor === true;
+      this.bypass = m.bypass === true;
+      this.muted = m.muted === true;
+      this.liveMonitorDevice = String(m.monitorDevice ?? "");
+      const { outputs } = await listDevices();
+      this.liveControls(outputs);
+      this.live = true;
+      this.running = true;
+      this.captureMode = "native";
+      this.nativeDevice = s.inputDevice;
+      this.actualSampleRate = s.sampleRate || 48000;
+      this.liveStats = s;
+      this.postActive = s.postActive;
+      this.pollLive();
+      return { preview: this.preview, monitor: this.monitorOn, bypass: this.bypass, muted: this.muted };
+    });
+  }
+
   stop(): Promise<void> {
     return this.enqueue(() => this.stopNow());
   }
 
   /** Освобождение ресурсов без очереди (вызывается уже изнутри очереди). */
   private async stopNow() {
+    if (this.live) {
+      // сразу: пока оболочка останавливает звук, индикаторы не должны читать несуществующий веб-граф
+      this.running = false;
+      this.live = false;
+      this.liveStats = null;
+      if (this.livePoll) clearTimeout(this.livePoll);
+      this.livePoll = null;
+      await liveStop();
+    }
     this.running = false;
     this.preview = false;
     if (this.reverbTimer) {
@@ -1033,6 +1241,7 @@ export class VoiceEngine {
 
   setParams(p: VoiceParams) {
     this.params = sanitizeParams(p);
+    this.pushLive();
     if (this.running) this.applyParams();
   }
 
@@ -1042,6 +1251,12 @@ export class VoiceEngine {
    * Не входит: путь прослушивания себя (отдельный AudioContext наушников: запас приёмника ≈ 8 мс + буфер устройства) и обработка внешними программами (Equalizer APO, VoiceMeeter).
    */
   getLatency(): LatencyInfo | null {
+    const l0 = this.liveStats;
+    if (this.live && l0) {
+      const parts = { capture: l0.captureMs, queue: 0, pitch: l0.pitchMs, gate: l0.gateMs, base: 0, output: l0.renderMs };
+      const total = Math.round(Object.values(parts).reduce((a, b) => a + b, 0));
+      return { total, parts, outputKnown: this.preview || l0.renderMs > 0, underruns: l0.underruns };
+    }
     const ctx = this.ctx;
     if (!this.running || !ctx) return null;
     const effects = !this.bypass; // в «Оригинале» звук идёт мимо питч-шифтера и шейпера
@@ -1175,6 +1390,7 @@ export class VoiceEngine {
   /** Настройки подавителя щелчков клавиатуры и мыши (включение, сила, чувствительность, записанные профили). */
   setClickGate(s: ClickGateSettings) {
     this.clickGate = s;
+    this.pushLive();
     if (this.running) this.applyClickGate(false);
   }
 
@@ -1212,6 +1428,7 @@ export class VoiceEngine {
    * Нужен для записи образцов щелчков, когда голос уже запущен. Если голос не запущен — null.
    */
   async openTap(onChunk: (c: Float32Array) => void): Promise<{ sampleRate: number; close: () => void } | null> {
+    if (this.live) return liveTap(onChunk);
     const ctx = this.ctx;
     if (!this.running || !ctx || !this.inputGain) return null;
     const tap = new AudioWorkletNode(ctx, TAP_NAME, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit" });
@@ -1237,34 +1454,40 @@ export class VoiceEngine {
 
   setBypass(b: boolean) {
     this.bypass = b;
+    this.pushLive();
     if (this.running) this.applyBypass();
   }
 
   setMuted(m: boolean) {
     this.muted = m;
+    this.pushLive();
     if (this.running) this.applyParams();
   }
 
   private applyBypass() {
-    const t = this.ctx!.currentTime;
+    if (!this.ctx || this.live) return;
+    const t = this.ctx.currentTime;
     this.wetGain.gain.setTargetAtTime(this.bypass ? 0 : 1, t, 0.015);
     this.dryGain.gain.setTargetAtTime(this.bypass ? 1 : 0, t, 0.015);
   }
 
   setInputGain(db: number) {
     this.inputGainDb = Number.isFinite(db) ? Math.max(-12, Math.min(24, db)) : 0;
+    this.pushLive();
     if (this.running && this.ctx) this.inputGain.gain.setTargetAtTime(Math.pow(10, this.inputGainDb / 20), this.ctx.currentTime, 0.02);
   }
 
   /** Включить/выключить прослушивание себя. Промис завершается, когда тракт наушников открыт (или не удалось — см. `monitorError`). */
   setMonitor(on: boolean): Promise<void> {
     this.monitorOn = on;
+    this.pushLive();
     return this.running ? this.applyMonitor() : Promise.resolve();
   }
 
   /** Что слушать в наушниках: свой выход или результат после внешней обработки. */
   setMonitorPost(post: boolean) {
     this.monitorPost = post;
+    this.pushLive();
     if (this.running) void this.applyMonitor();
   }
 
@@ -1395,6 +1618,8 @@ export class VoiceEngine {
    */
   async setOutputDevice(id: string) {
     if (!this.running || this.preview || id === this.virtualMicId) return;
+    // прямой тракт меняет устройство вывода только перезапуском — его делает интерфейс со всеми своими настройками
+    if (this.live) return;
     // Пустой id = «системный выход по умолчанию». В строгом режиме голос туда уходить не может; в обычном выбор нужно
     // выполнить: раньше он молча игнорировался — в списке стояло «по умолчанию», а голос продолжал идти в кабель.
     if (!id && this.strictRoute) return;
@@ -1450,6 +1675,17 @@ export class VoiceEngine {
   }
 
   async setMonitorDevice(id: string) {
+    if (this.live) {
+      if (id === this.liveMonitorDevice) return;
+      const { outputs } = await listDevices();
+      this.liveMonitorDevice = id;
+      this.monitorBlocked = false;
+      this.monitorError = "";
+      this.checkLiveMonitor(outputs);
+      this.liveControls(outputs);
+      this.pushLive();
+      return;
+    }
     const tx = this.monitorTx;
     if (!this.running || !tx) return;
     await this.routeMonitor(id);
@@ -1468,6 +1704,7 @@ export class VoiceEngine {
    * читать, не изменять.
    */
   getLevels() {
+    if (this.live && this.liveStats) return this.liveStats;
     if (!this.running) {
       this.levelsAt = -Infinity;
       return ZERO_LEVELS;
@@ -1503,6 +1740,14 @@ export class VoiceEngine {
 
   getSpectrum(): Uint8Array | null {
     if (!this.running) return null;
+    if (this.live) {
+      this.spectrumAt = performance.now();
+      const s = this.liveStats?.spectrum;
+      if (!s) return null;
+      if (this.fdBuf.length !== s.length) this.fdBuf = new Uint8Array(s.length);
+      this.fdBuf.set(s);
+      return this.fdBuf;
+    }
     const n = this.outAnalyser.frequencyBinCount;
     if (this.fdBuf.length !== n) this.fdBuf = new Uint8Array(n);
     this.outAnalyser.getByteFrequencyData(this.fdBuf as Uint8Array<ArrayBuffer>);

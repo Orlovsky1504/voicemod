@@ -15,6 +15,11 @@ use tauri::{AppHandle, Manager};
 #[cfg_attr(not(windows), allow(dead_code))]
 static LOW: AtomicBool = AtomicBool::new(false);
 
+/// Окно уничтожено: у нового WebView2 режим памяти обычный.
+pub fn reset() {
+    LOW.store(false, Ordering::SeqCst);
+}
+
 /// Попросить WebView2 снизить (`low = true`) или вернуть обычное потребление памяти. Ошибки игнорируются.
 /// Повторный вызов с тем же значением ничего не делает.
 pub fn set_low(app: &AppHandle, low: bool) {

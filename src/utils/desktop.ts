@@ -80,6 +80,8 @@ export interface ShellInfo {
   trayAvailable: boolean;
   /** Программа запущена из автозагрузки (окно скрыто). */
   minimizedLaunch: boolean;
+  /** Окно открыто заново после выгрузки из памяти (голос уже настроен — заново не запускать). */
+  reopened?: boolean;
 }
 
 export type TrayAction = "toggle-voice";
@@ -96,6 +98,7 @@ export async function getShellInfo(): Promise<ShellInfo | null> {
       closeToTray: r.closeToTray === true,
       trayAvailable: r.trayAvailable === true,
       minimizedLaunch: r.minimizedLaunch === true,
+      ...(r.reopened === true ? { reopened: true } : {}),
     };
   } catch {
     return null;
@@ -172,4 +175,15 @@ export function onTrayAction(cb: (action: TrayAction) => void): () => void {
   };
   window.addEventListener("vm-tray", handler);
   return () => window.removeEventListener("vm-tray", handler);
+}
+
+/** Можно ли выгрузить окно из памяти, пока оно в трее (звук не идёт через него). */
+export async function setUnloadable(unloadable: boolean): Promise<void> {
+  const invoke = getInvoke();
+  if (!invoke) return;
+  try {
+    await invoke("shell_set_unloadable", { unloadable });
+  } catch {
+    /* старая оболочка */
+  }
 }

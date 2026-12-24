@@ -76,7 +76,7 @@ export function describeLatency(l: LatencyInfo): string {
     ["вывод в кабель", l.parts.output],
   ];
   const lines = rows.filter(([, v]) => v > 0.05).map(([n, v]) => `${n}: ${f(v)} мс`);
-  lines.push("не входит: буферы самого VB-CABLE и микшера Windows — полный путь до Discord длиннее этой цифры");
+  lines.push("не входит: буферы самого VB-CABLE и микшера Windows — полный путь до Discord заметно длиннее этой цифры");
   if (!l.outputKnown) lines.push("задержка вывода системой не сообщена — в итог не входит");
   if (l.underruns > 0) lines.push(`обрывов очереди с запуска: ${l.underruns}`);
   return lines.join("\n");

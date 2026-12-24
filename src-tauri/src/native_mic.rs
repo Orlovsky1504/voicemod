@@ -108,6 +108,9 @@ pub(crate) fn downmix<T: Copy>(data: &[T], channels: usize, conv: impl Fn(T) -> 
 }
 
 #[cfg(windows)]
+pub(crate) use imp::raise_thread_priority;
+
+#[cfg(windows)]
 mod imp {
     use super::*;
     use crate::wasapi_ll;
@@ -140,7 +143,7 @@ mod imp {
     /// Поднимает приоритет текущего потока: THREAD_PRIORITY_HIGHEST + регистрация в MMCSS как «Pro Audio» (так делают звуковые
     /// программы; планировщик гарантирует таким потокам процессорное время даже при полной загрузке в игре). Сбой не критичен —
     /// работаем с обычным приоритетом. Регистрация снимается сама, когда поток завершается.
-    fn raise_thread_priority() {
+    pub(crate) fn raise_thread_priority() {
         const THREAD_PRIORITY_HIGHEST: i32 = 2;
         let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
         let mut index: u32 = 0;

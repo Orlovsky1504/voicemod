@@ -22,7 +22,7 @@ import { ClickPanel } from "@/components/ClickPanel";
 import { ClickGateSettings } from "@/audio/clickProfile";
 import {
   AppMode, ShellInfo, VbCableInfo, errorText, getAppMode, getShellInfo, getVbCableInfo, hideToTray, installVbCable, isDesktop,
-  onTrayAction, quitApp, setAutostart, setCloseToTray, setTrayRunning, showWindow,
+  onTrayAction, quitApp, setAutostart, setCloseToTray, setTrayRunning, setUnloadable, showWindow,
 } from "@/utils/desktop";
 import { nativeMicAvailable } from "@/utils/nativeMic";
 import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
@@ -96,6 +96,10 @@ export default function App() {
   const [virtualOnly, setVirtualOnly] = useState(initial.virtualOnly);
   const [nativeCapture, setNativeCapture] = useState(initial.nativeCapture);
   const [clickGate, setClickGate] = useState<ClickGateSettings>(initial.clickGate);
+  const [directEngine, setDirectEngine] = useState(initial.directEngine);
+  /** Проверено, не идёт ли уже голос в оболочке (после выгрузки окна). */
+  const [attached, setAttached] = useState(!desktop);
+  const [autoPending, setAutoPending] = useState(desktop && initial.autoStartVoice);
   /** Windows-приложение умеет читать микрофон в обычном режиме (там работает Equalizer APO). */
   const [nativeAvail, setNativeAvail] = useState(false);
   useEffect(() => {
@@ -114,7 +118,7 @@ export default function App() {
   const [autostartBanner, setAutostartBanner] = useState(false);
   const shellRef = useRef<ShellInfo | null>(null);
   /** Автозапуск голоса: сколько попыток осталось (0 — не запускать / уже не нужно). */
-  const autoRun = useRef({ left: desktop && initial.autoStartVoice ? AUTO_TRIES : 0, timer: 0 });
+  const autoRun = useRef({ left: desktop && initial.autoStartVoice ? AUTO_TRIES : 0, timer: 0, rearmed: false });
   const autoStartVoiceRef = useRef(autoStartVoice);
   autoStartVoiceRef.current = autoStartVoice;
   /** Одна попытка автозапуска (задаётся эффектом ниже). */
@@ -128,6 +132,8 @@ export default function App() {
     const st = autoRun.current;
     window.clearTimeout(st.timer);
     st.left = AUTO_TRIES;
+    st.rearmed = true;
+    setAutoPending(true);
     st.timer = window.setTimeout(() => autoAttempt.current(), 3000);
   }, [desktop]);
   const [monitorWarn, setMonitorWarn] = useState("");
@@ -284,11 +290,11 @@ export default function App() {
   useEffect(() => {
     pendingSave.current = {
       params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain,
-      external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray, clickGate,
+      external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly, nativeCapture, directEngine, autoStartVoice, closeToTray, clickGate,
     };
     const id = window.setTimeout(flushSave, 300);
     return () => window.clearTimeout(id);
-  }, [flushSave, params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture, autoStartVoice, closeToTray, clickGate]);
+  }, [flushSave, params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture, directEngine, autoStartVoice, closeToTray, clickGate]);
   useEffect(() => {
     const onHide = () => { if (document.visibilityState !== "visible") flushSave(); };
     window.addEventListener("pagehide", flushSave);
@@ -336,7 +342,7 @@ export default function App() {
     setNoCable(false);
     const wantPreview = previewRef.current;
     try {
-      await eng.start({ inputId: inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression: nsEff, nativeCapture, postCaptureId: postOn ? postId : "", preview: wantPreview });
+      await eng.start({ inputId: inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression: nsEff, nativeCapture, directEngine, postCaptureId: postOn ? postId : "", preview: wantPreview });
       // движок мог сам найти кабель (первый запуск до выдачи прав на метки устройств) — запоминаем его
       if (virtualOnly && eng.virtualMicId && eng.virtualMicId !== outputId) setOutputId(eng.virtualMicId);
       setPreview(wantPreview);
@@ -377,7 +383,7 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }, [eng, inputIdEff, outputId, virtualOnly, monitorId, nsEff, nativeCapture, postOn, postId, refreshDevices]);
+  }, [eng, inputIdEff, outputId, virtualOnly, monitorId, nsEff, nativeCapture, postOn, postId, refreshDevices, directEngine]);
 
   // Перезапуск потока (смена микрофона, шумодава…) выполняется «последним выигрывает»: у каждого перезапуска свой номер,
   // и устаревший не стартует со старыми настройками (раньше при быстрой смене оставался прежний микрофон).
@@ -515,10 +521,20 @@ export default function App() {
       if (seq !== restartSeq.current) return; // пока останавливались, настройки сменились снова (или нажали «Остановить»)
       await startRef.current(); // всегда свежая версия start() — с актуальными настройками
     })();
-  }, [inputId, nsEff, nativeCapture, postOn, postId, virtualOnly, eng]);
+  }, [inputId, nsEff, nativeCapture, directEngine, postOn, postId, virtualOnly, eng]);
   useEffect(() => {
     if (!running) return;
     let cancelled = false;
+    if (eng.live) {
+      // прямой тракт: новое устройство вывода — перезапуск с актуальными настройками (доли секунды)
+      if (!eng.preview && outputId !== eng.virtualMicId && (outputId || !virtualOnlyRef.current)) {
+        const seq = ++restartSeq.current;
+        void eng.stop().then(async () => {
+          if (seq === restartSeq.current) await startRef.current();
+        });
+      }
+      return;
+    }
     eng
       .setOutputDevice(outputId)
       // название устройства лежит в движке, а не в состоянии React — перерисовываем схему маршрута
@@ -546,6 +562,46 @@ export default function App() {
 
   useEffect(() => () => { eng.stop(); }, [eng]);
 
+  // Окно открыто заново, а голос всё это время шёл в оболочке — подхватываем его вместе с переключателями
+  useEffect(() => {
+    if (!desktop) return;
+    let alive = true;
+    void eng
+      .attach()
+      .then((s) => {
+        if (!alive || !s) return;
+        previewRef.current = s.preview;
+        setPreview(s.preview);
+        setBypass(s.bypass);
+        setMuted(s.muted);
+        setMonitor(s.monitor);
+        setRunning(true);
+      })
+      .catch(() => undefined)
+      .finally(() => alive && setAttached(true));
+    return () => { alive = false; };
+  }, [desktop, eng]);
+
+  useEffect(() => {
+    eng.onStatus = () => {
+      setMonitorWarn(eng.monitorError);
+      setRouteTick((n) => n + 1);
+    };
+    eng.onStopped = () => {
+      setRunning(false);
+      setPreview(false);
+    };
+    return () => { eng.onStatus = null; eng.onStopped = null; };
+  }, [eng]);
+
+  // Пока окно в трее, его можно выгрузить целиком: голос идёт в оболочке (или выключен) и странице нечего делать
+  const canUnload = desktop && attached && !busy && !autoPending && (!running || eng.live) && cableStatus !== "installing" && cableStatus !== "verifying";
+  useEffect(() => {
+    if (!desktop) return;
+    if (canUnload) flushSave();
+    void setUnloadable(canUnload);
+  }, [desktop, canUnload, flushSave]);
+
   // --- Трей и автозапуск (Windows-приложение) --------------------------------------------------------------------
   const busyRef = useRef(busy);
   busyRef.current = busy;
@@ -567,7 +623,7 @@ export default function App() {
   // «Крестик сворачивает в трей» — настройка хранится у страницы, оболочка узнаёт о ней при запуске и при смене
   useEffect(() => { void setCloseToTray(closeToTray); }, [closeToTray]);
   // подсказка и пункт меню значка в трее показывают, работает ли голос
-  useEffect(() => { void setTrayRunning(running); }, [running]);
+  useEffect(() => { if (attached) void setTrayRunning(running); }, [running, attached]);
 
   // пункт «Запустить / Остановить голос» в меню значка
   useEffect(() => onTrayAction(async (action) => {
@@ -589,19 +645,24 @@ export default function App() {
     if (!supported) return;
     let dead = false;
     const attempt = async () => {
-      if (dead || st.left <= 0) return;
-      if (!autoStartVoiceRef.current) { st.left = 0; return; } // пользователь выключил автозапуск голоса
-      if (runningRef.current) { st.left = 0; return; } // уже запущено (вручную или мастером)
+      if (dead) return;
+      if (st.left <= 0) { setAutoPending(false); return; }
+      if (!autoStartVoiceRef.current) { st.left = 0; setAutoPending(false); return; } // пользователь выключил автозапуск голоса
+      if (runningRef.current) { st.left = 0; setAutoPending(false); return; } // уже запущено (вручную или мастером)
       if (busyRef.current) { st.timer = window.setTimeout(attempt, 1000); return; } // идёт другой запуск — подождём
+      const shellNow = shellRef.current ?? (await getShellInfo());
+      // окно открыто заново: голос уже настроен пользователем (или выключен им) — сами не запускаем
+      if ((shellNow?.reopened && !st.rearmed) || runningRef.current || eng.running) { st.left = 0; setAutoPending(false); return; }
       st.left--;
       previewRef.current = false;
       const ok = await startRef.current();
       if (dead) return;
-      if (ok) { st.left = 0; return; }
+      if (ok) { st.left = 0; setAutoPending(false); return; }
       if (st.left <= 0) {
         // окончательная неудача (нет разрешения на микрофон, кабель так и не появился). Если программа стартовала скрыто, в трее,
         // пользователь иначе не узнал бы, что голоса нет, — показываем окно: там видна причина.
         st.left = 0;
+        setAutoPending(false);
         const info = shellRef.current ?? (await getShellInfo());
         if (!dead && info?.minimizedLaunch && !runningRef.current) void showWindow();
         return;
@@ -826,6 +887,11 @@ export default function App() {
             </span>
           </div>
         )}
+        {running && (eng.engineNote || eng.captureNote) && (
+          <div role="status" className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-100">
+            {eng.engineNote || eng.captureNote}
+          </div>
+        )}
         {running && preview && (
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/30 bg-cyan-500/10 p-3 text-sm text-cyan-100">
             <span>
@@ -889,6 +955,9 @@ export default function App() {
                 nativeAvail={nativeAvail}
                 nativeCapture={nativeCapture}
                 setNativeCapture={setNativeCapture}
+                directEngine={directEngine}
+                setDirectEngine={setDirectEngine}
+                live={running && eng.live}
                 captureMode={running ? eng.captureMode : null}
                 captureNote={running ? eng.captureNote : ""}
                 nativeDevice={running ? eng.nativeDevice : ""}

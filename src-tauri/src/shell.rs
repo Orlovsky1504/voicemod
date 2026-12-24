@@ -32,6 +32,12 @@ pub struct ShellState {
     quitting: AtomicBool,
     /// Значок в трее создан.
     tray_ok: AtomicBool,
+    /// Страница разрешила выгрузить окно.
+    unloadable: AtomicBool,
+    /// Окно выгружено намеренно — программа не должна завершаться из-за отсутствия окон.
+    pub unloaded: AtomicBool,
+    /// Окно уже пересоздавалось: страница не должна заново автозапускать голос.
+    reopened: AtomicBool,
     /// Запущено из автозагрузки (`--minimized`).
     pub minimized_launch: bool,
     tray: Mutex<Option<TrayIcon<Wry>>>,
@@ -44,6 +50,9 @@ impl ShellState {
             close_to_tray: AtomicBool::new(true),
             quitting: AtomicBool::new(false),
             tray_ok: AtomicBool::new(false),
+            unloadable: AtomicBool::new(false),
+            unloaded: AtomicBool::new(false),
+            reopened: AtomicBool::new(false),
             minimized_launch,
             tray: Mutex::new(None),
             toggle_item: Mutex::new(None),
@@ -55,14 +64,91 @@ impl ShellState {
     }
 }
 
-/// Показывает главное окно (из трея, из второго запуска).
+/// Показывает главное окно (из трея, из второго запуска). Если окно выгружено из памяти — создаёт заново.
 pub fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(MAIN) {
         crate::memory::set_low(app, false); // окно снова видно — обычный режим памяти
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        return;
     }
+    let app = app.clone();
+    // создавать окно из обработчика событий нельзя (на Windows это взаимная блокировка) — делаем из своего потока
+    std::thread::spawn(move || {
+        if app.get_webview_window(MAIN).is_none() {
+            app.state::<ShellState>().reopened.store(true, Ordering::SeqCst);
+            if let Err(e) = crate::build_window(&app, true) {
+                eprintln!("не удалось открыть окно: {e}");
+                return;
+            }
+        }
+        let state = app.state::<ShellState>();
+        state.unloaded.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Выгружает окно вместе с WebView2, если оно спрятано в трей и странице больше нечего делать: голос идёт в Rust.
+fn unload_later(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let state = app.state::<ShellState>();
+        if !state.unloadable.load(Ordering::SeqCst) || !state.tray_ok() {
+            return;
+        }
+        if let Some(w) = app.get_webview_window(MAIN) {
+            if !w.is_visible().unwrap_or(true) {
+                state.unloaded.store(true, Ordering::SeqCst);
+                state.unloadable.store(false, Ordering::SeqCst);
+                if w.destroy().is_ok() {
+                    crate::memory::reset();
+                } else {
+                    state.unloaded.store(false, Ordering::SeqCst);
+                }
+            }
+        }
+    });
+}
+
+/// Страница сообщает, можно ли её выгрузить (звук не идёт через окно, автозапуск голоса завершён).
+#[tauri::command]
+pub fn shell_set_unloadable(unloadable: bool, app: AppHandle) {
+    let state = app.state::<ShellState>();
+    let was = state.unloadable.swap(unloadable, Ordering::SeqCst);
+    if unloadable && !was {
+        if let Some(w) = app.get_webview_window(MAIN) {
+            if !w.is_visible().unwrap_or(true) {
+                unload_later(&app);
+            }
+        }
+    }
+}
+
+/// Подсказка и пункт меню значка.
+pub fn set_running_label(app: &AppHandle, running: bool) {
+    let state = app.state::<ShellState>();
+    if let Some(tray) = state.tray.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let _ = tray.set_tooltip(Some(if running { TIP_LIVE } else { TIP_IDLE }));
+    }
+    let item = state.toggle_item.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(item) = item.as_ref() {
+        let _ = item.set_text(if running { "Остановить голос" } else { "Запустить голос" });
+    }
+}
+
+fn tray_toggle(app: &AppHandle) {
+    if app.get_webview_window(MAIN).is_some() {
+        notify_page(app, "toggle-voice");
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if !crate::live::toggle_headless() {
+            show_main(&app);
+        }
+        set_running_label(&app, crate::live::is_running());
+    });
 }
 
 /// Полный выход: голос останавливается вместе с процессом.
@@ -86,7 +172,7 @@ pub fn init_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             ID_SHOW => show_main(app),
-            ID_TOGGLE => notify_page(app, "toggle-voice"),
+            ID_TOGGLE => tray_toggle(app),
             ID_QUIT => quit(app),
             _ => {}
         })
@@ -129,6 +215,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 api.prevent_close();
                 if window.hide().is_ok() {
                     crate::memory::set_low(window.app_handle(), true);
+                    unload_later(window.app_handle());
                 }
             }
         }
@@ -157,6 +244,8 @@ pub struct ShellInfo {
     tray_available: bool,
     /// Программа запущена из автозагрузки.
     minimized_launch: bool,
+    /// Окно открыто заново после выгрузки из памяти.
+    reopened: bool,
 }
 
 #[tauri::command]
@@ -167,6 +256,7 @@ pub fn shell_info(state: State<'_, ShellState>) -> ShellInfo {
         close_to_tray: state.close_to_tray.load(Ordering::SeqCst) && state.tray_ok(),
         tray_available: state.tray_ok(),
         minimized_launch: state.minimized_launch,
+        reopened: state.reopened.load(Ordering::SeqCst),
     }
 }
 
@@ -190,6 +280,7 @@ pub fn shell_hide_to_tray(window: tauri::WebviewWindow, state: State<'_, ShellSt
         let hidden = window.hide().is_ok();
         if hidden {
             crate::memory::set_low(window.app_handle(), true);
+            unload_later(window.app_handle());
         }
         hidden
     } else {
@@ -210,11 +301,6 @@ pub fn shell_quit(app: AppHandle) {
 
 /// Страница сообщает, работает ли голос: обновляются подсказка и пункт меню значка.
 #[tauri::command]
-pub fn shell_set_running(running: bool, state: State<'_, ShellState>) {
-    if let Some(tray) = state.tray.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        let _ = tray.set_tooltip(Some(if running { TIP_LIVE } else { TIP_IDLE }));
-    }
-    if let Some(item) = state.toggle_item.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        let _ = item.set_text(if running { "Остановить голос" } else { "Запустить голос" });
-    }
+pub fn shell_set_running(running: bool, app: AppHandle) {
+    set_running_label(&app, running);
 }

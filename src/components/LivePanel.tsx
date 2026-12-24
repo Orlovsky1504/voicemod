@@ -42,7 +42,7 @@ function LatencyBadge({ getLatency, active }: { getLatency: () => LatencyInfo | 
   if (!info) return null;
   return (
     <Badge title={describeLatency(info)} tone={info.underruns > 0 ? "warn" : "neutral"}>
-      задержка ≈ {info.total} мс{info.outputKnown ? "" : "+"}
+      в программе ≈ {info.total} мс{info.outputKnown ? "" : "+"}
     </Badge>
   );
 }

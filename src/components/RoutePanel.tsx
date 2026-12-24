@@ -39,6 +39,11 @@ interface Props {
   nativeAvail: boolean;
   nativeCapture: boolean;
   setNativeCapture: (v: boolean) => void;
+  /** Прямой звуковой тракт (без Web Audio). */
+  directEngine?: boolean;
+  setDirectEngine?: (v: boolean) => void;
+  /** Голос сейчас идёт по прямому тракту. */
+  live?: boolean;
   /** Как микрофон читается сейчас (после запуска). */
   captureMode: "native" | "browser" | null;
   captureNote: string;
@@ -146,6 +151,19 @@ export function RoutePanel(p: Props) {
                 label="Читать микрофон через Windows (учитывать Equalizer APO)"
                 hint="WebView2 открывает микрофон в raw-режиме, и эквалайзер на нём не работает — голос уходил в VB-CABLE без обработки. Включите, чтобы приложение читало микрофон как обычная программа."
               />
+              {p.setDirectEngine && (
+                <Toggle
+                  checked={!!p.directEngine && p.nativeCapture}
+                  onChange={p.setDirectEngine}
+                  disabled={!p.nativeCapture}
+                  label="Прямой звуковой тракт (минимальная задержка)"
+                  hint="Голос обрабатывается внутри программы, минуя браузерный движок: задержка и память меньше, а окно в трее выгружается целиком. Выключите, если с ним что-то звучит не так."
+                />
+              )}
+              {p.live && <Badge tone="ok">прямой тракт работает</Badge>}
+              {p.directEngine && p.nativeCapture && p.noise.effective && (
+                <Notice tone="warn">Шумоподавление браузера включено — прямой тракт не используется.</Notice>
+              )}
               {p.captureMode === "native" && (
                 <Notice tone="info">
                   Микрофон «{p.nativeDevice || "по умолчанию"}» читается средствами Windows: Equalizer APO и другие обработчики, установленные на этом
@@ -178,7 +196,7 @@ export function RoutePanel(p: Props) {
               Включено в настройках, но <b>не применяется</b>: шумы уже подавляет {p.noise.by.join(", ")}. Двойное шумоподавление искажает голос.
             </Notice>
           )}
-          {p.running && (
+          {p.running && !p.live && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-[11px] text-zinc-500">Фактически применено:</span>
               <BrowserFx label="Шумоподавление" value={fx.noiseSuppression} expected={p.noise.effective} />
