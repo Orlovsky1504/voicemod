@@ -280,7 +280,7 @@ export function findPostCapture<T extends { label: string; deviceId?: string }>(
 }
 
 export interface ProcessingVerdict {
-  state: "silent" | "waiting" | "unchanged" | "applied" | "nosignal";
+  state: "silent" | "waiting" | "unchanged" | "changed" | "nosignal";
   text: string;
   /** Разница уровней «после» − «выход приложения», дБ (если измерена). */
   deltaDb?: number;
@@ -301,9 +301,11 @@ export function processingVerdict(outDb: number, postDb: number): ProcessingVerd
   if (Math.abs(delta) < 0.7) {
     return { state: "unchanged", text: "После кабеля сигнал не изменился: внешняя обработка там не включена или не влияет на уровень", deltaDb: delta };
   }
+  // По одному уровню нельзя отличить внешнюю обработку (АРУ, усилитель, эквалайзер, шумодав) от простого изменения громкости
+  // устройства в Windows или в самом кабеле: и то и другое сдвигает уровень. Поэтому не утверждаем «обработка применяется».
   return {
-    state: "applied",
-    text: `Внешняя обработка применяется: ${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)} дБ относительно выхода приложения`,
+    state: "changed",
+    text: `После кабеля уровень ${delta > 0 ? "выше" : "ниже"} выхода приложения на ${Math.abs(delta).toFixed(1)} дБ. Так действует и внешняя обработка (АРУ, усилитель, эквалайзер), и обычная громкость устройства в Windows — по одному уровню их не различить`,
     deltaDb: delta,
   };
 }

@@ -16,6 +16,7 @@ import { ExternalPanel } from "@/components/ExternalPanel";
 import { HelpPanel } from "@/components/HelpPanel";
 import { LivePanel } from "@/components/LivePanel";
 import { SignalChain } from "@/components/SignalChain";
+import { liveForget } from "@/audio/liveEngine";
 import { CableInstallStatus, VirtualMicWizard } from "@/components/VirtualMicWizard";
 import { AppPanel } from "@/components/AppPanel";
 import { ClickPanel } from "@/components/ClickPanel";
@@ -83,6 +84,12 @@ export default function App() {
   monitorRef.current = monitor;
   /** Значение «Слушать свой голос» до тестового запуска (null — тест не запускали). */
   const monitorBeforePreview = useRef<boolean | null>(null);
+  /** Тест без кабеля закончился любым способом (стоп, обрыв, из трея, ошибка) — «Слушать свой голос» возвращается как было. */
+  const restoreMonitor = useCallback(() => {
+    if (monitorBeforePreview.current === null) return;
+    setMonitor(monitorBeforePreview.current);
+    monitorBeforePreview.current = null;
+  }, []);
   const [devices, setDevices] = useState<DeviceLists>({ inputs: [], outputs: [] });
   const [inputId, setInputId] = useState(initial.inputId);
   const [outputId, setOutputId] = useState(initial.outputId);
@@ -229,6 +236,8 @@ export default function App() {
         if (eng.running && virtualOnlyRef.current && id && list.outputs.some((d) => d.label) && !list.outputs.some((d) => d.deviceId === id)) {
           await eng.stop();
           setRunning(false);
+          setPreview(false);
+          restoreMonitor();
           setError("Виртуальный микрофон отключён или удалён — запись остановлена, чтобы голос не ушёл в динамики. Подключите кабель и нажмите «Запустить».");
           rearmAutoRun();
         }
@@ -325,16 +334,12 @@ export default function App() {
     eng.onEnded = () => {
       setRunning(false);
       setPreview(false);
-      if (monitorBeforePreview.current !== null) {
-        // микрофон пропал во время теста — прослушивание не должно остаться включённым «насовсем»
-        setMonitor(monitorBeforePreview.current);
-        monitorBeforePreview.current = null;
-      }
+      restoreMonitor(); // микрофон пропал во время теста — прослушивание не должно остаться включённым «насовсем»
       setError("Микрофон отключён или недоступен. Подключите устройство и нажмите «Запустить».");
       rearmAutoRun();
     };
     return () => { eng.onEnded = null; };
-  }, [eng, rearmAutoRun]);
+  }, [eng, rearmAutoRun, restoreMonitor]);
 
   const start = useCallback(async (): Promise<boolean> => {
     setBusy(true);
@@ -350,10 +355,8 @@ export default function App() {
         // без кабеля слышно только прослушивание; прежнее значение запоминаем, чтобы вернуть его после теста
         if (monitorBeforePreview.current === null) monitorBeforePreview.current = monitorRef.current;
         setMonitor(true);
-      } else if (monitorBeforePreview.current !== null) {
-        // тест закончился — прослушивание не должно «залипнуть» включённым (иначе свой голос в динамиках без просьбы)
-        setMonitor(monitorBeforePreview.current);
-        monitorBeforePreview.current = null;
+      } else {
+        restoreMonitor(); // тест закончился — прослушивание не должно «залипнуть» включённым (иначе свой голос в динамиках без просьбы)
       }
       setRunning(true);
       setMonitorWarn(eng.monitorError);
@@ -364,11 +367,7 @@ export default function App() {
       if (e?.name === "NotAllowedError") autoRun.current.left = 0; // доступ к микрофону запрещён — повторы бессмысленны
       setRunning(false);
       setPreview(false);
-      if (monitorBeforePreview.current !== null) {
-        // запуск не удался (микрофон пропал при перезапуске теста) — «Слушать свой голос» возвращаем как было до теста
-        setMonitor(monitorBeforePreview.current);
-        monitorBeforePreview.current = null;
-      }
+      restoreMonitor(); // запуск не удался (микрофон пропал при перезапуске теста) — «Слушать свой голос» как было до теста
       setNoCable(e?.name === "VirtualMicError" && e?.problem === "no-virtual" && !wantPreview);
       setError(
         e?.name === "VirtualMicError"
@@ -404,12 +403,8 @@ export default function App() {
     await eng.stop();
     setRunning(false);
     setPreview(false);
-    if (monitorBeforePreview.current !== null) {
-      // тест остановлен — возвращаем «Слушать свой голос» как было до теста
-      setMonitor(monitorBeforePreview.current);
-      monitorBeforePreview.current = null;
-    }
-  }, [eng, cancelAutoRun]);
+    restoreMonitor(); // тест остановлен — возвращаем «Слушать свой голос» как было до теста
+  }, [eng, cancelAutoRun, restoreMonitor]);
 
   // обычный запуск (через виртуальный микрофон) и тестовый (без кабеля, только прослушивание)
   const startNormal = useCallback(() => {
@@ -546,6 +541,8 @@ export default function App() {
           // в строгом режиме нельзя продолжать «вслепую» — голос ушёл бы не туда
           await eng.stop();
           setRunning(false);
+          setPreview(false);
+          restoreMonitor();
           setError(`${msg}. Запись остановлена.`);
         } else {
           setError(msg);
@@ -590,6 +587,7 @@ export default function App() {
     eng.onStopped = () => {
       setRunning(false);
       setPreview(false);
+      restoreMonitor();
     };
     return () => { eng.onStatus = null; eng.onStopped = null; };
   }, [eng]);
@@ -609,6 +607,16 @@ export default function App() {
   stopRef.current = stop;
   const startNormalRef = useRef(startNormal);
   startNormalRef.current = startNormal;
+
+  // Голос выключен, а настройки (микрофон, пресет, усиление…) меняют: окно может уйти из памяти, и тогда «Запустить голос» в
+  // меню значка берёт запуск из оболочки. Прежний запуск стал бы устаревшим — оболочка его забывает и вместо этого
+  // откроет окно с актуальными настройками. Первый проход (загрузка сохранённых настроек) не считается изменением.
+  const settingsSeen = useRef(false);
+  useEffect(() => {
+    if (!desktop) return;
+    if (!settingsSeen.current) { settingsSeen.current = true; return; }
+    if (!runningRef.current && !busyRef.current) void liveForget();
+  }, [desktop, params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture, directEngine, clickGate, bypass, muted, monitor]);
 
   useEffect(() => {
     if (!desktop) return;
@@ -1017,6 +1025,7 @@ export default function App() {
               routeKind={routeKind}
               bypass={bypass}
               muted={muted}
+              recovering={running && eng.recovering}
               getSpectrum={getSpectrum}
               getIn={getIn}
               getOut={getOut}

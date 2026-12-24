@@ -131,6 +131,7 @@ fn main() {
             live::engine_start,
             live::engine_stop,
             live::engine_update,
+            live::engine_forget,
             live::engine_set_meta,
             live::engine_state,
             live::engine_tap_start,

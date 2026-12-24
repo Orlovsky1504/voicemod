@@ -3,6 +3,7 @@ import {
   VirtualMicError,
   assertVirtualRoute,
   cleanLabel,
+  deviceRef,
   findVirtualSink,
   findVirtualSource,
   planVirtualMicSetup,
@@ -10,6 +11,7 @@ import {
   isSpeakerCaptureLabel,
   isUnsuitableMicLabel,
   isVirtualLabel,
+  isVirtualSink,
   monitorHitsVirtualMic,
   pairedMicName,
   physicalInputs,
@@ -60,6 +62,35 @@ describe("виртуальный микрофон: распознавание у
     expect(cleanLabel("Микрофон (046d:0825)")).toBe("Микрофон");
     expect(pairedMicName("CABLE Input (VB-Audio Virtual Cable)")).toBe("CABLE Output (VB-Audio Virtual Cable)");
     expect(pairedMicName("")).toBe("");
+  });
+});
+
+describe("«cable» в названии обычного устройства — не виртуальный кабель", () => {
+  it("колонки и наушники с «Cable» в названии не считаются кабелем", () => {
+    for (const l of ["Колонки (Cable Matters USB Audio)", "Speakers (USB-C Cable Audio Adapter)", "Headphones (Cable Creation DAC)", "Динамики (Realtek) - cable"]) {
+      expect(isVirtualLabel(l)).toBe(false);
+      expect(isVirtualSink(d("x", l))).toBe(false);
+    }
+    expect(findVirtualSink([d("a", "Speakers (Cable Matters USB Audio)")])).toBeUndefined();
+  });
+
+  it("настоящие кабели по-прежнему находятся", () => {
+    for (const l of [
+      "CABLE Input (VB-Audio Virtual Cable)", "CABLE Output (VB-Audio Virtual Cable)", "CABLE-A Input (VB-Audio Cable A)", "CABLE In 16ch (VB-Audio Virtual Cable)",
+      "Hi-Fi Cable Input (VB-Audio Hi-Fi Cable)", "Line 1 (Virtual Audio Cable)", "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)", "CABLE Input",
+    ]) {
+      expect(isVirtualLabel(l)).toBe(true);
+    }
+  });
+});
+
+describe("микрофон со словом «микшер» в названии", () => {
+  it("«Микшер» без «стерео» — настоящий микрофон, а не запись динамиков", () => {
+    for (const l of ["Микрофон (USB Микшер Yamaha MG10XU)", "Микшер (Behringer UMC202HD)", "Line (Zoom Микшер)"]) {
+      expect(isSpeakerCaptureLabel(l)).toBe(false);
+      expect(isUnsuitableMicLabel(l)).toBe(false);
+    }
+    expect(isUnsuitableMicLabel("Стерео микшер (Realtek(R) Audio)")).toBe(true);
   });
 });
 
@@ -225,5 +256,23 @@ describe("тексты ошибок маршрута не ссылаются н�
     const msg = new VirtualMicError("speaker").message;
     expect(msg).not.toContain("Основной микрофон");
     expect(msg).toContain("Устройство записи");
+  });
+});
+
+describe("одноимённые устройства различаются порядковым номером", () => {
+  const list = [
+    d("default", "Default - Микрофон (USB Audio)"),
+    d("a", "Микрофон (USB Audio) (0d8c:0014)"),
+    d("b", "Headset (X)"),
+    d("c", "Микрофон (USB Audio) (0d8c:0014)"),
+  ];
+  it("первое — просто название, второе — с номером", () => {
+    expect(deviceRef(list, "a")).toBe("Микрофон (USB Audio)");
+    expect(deviceRef(list, "c")).toBe("Микрофон (USB Audio)\u00011");
+    expect(deviceRef(list, "b")).toBe("Headset (X)");
+  });
+  it("алиас — устройство по умолчанию, неизвестное — пусто", () => {
+    expect(deviceRef(list, "default")).toBe("Микрофон (USB Audio)");
+    expect(deviceRef(list, "zzz")).toBe("");
   });
 });

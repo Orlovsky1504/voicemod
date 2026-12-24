@@ -101,7 +101,7 @@ fn pick_device(enumerator: &IMMDeviceEnumerator, flow: EDataFlow, label: &str) -
         match match_device(&names, label) {
             Some(i) => devices.into_iter().nth(i).ok_or_else(|| format!("{what} пропал из списка")),
             None if is_alias(label) => default(),
-            None => Err(format!("{what} «{label}» не найден")),
+            None => Err(format!("{what} «{}» не найден", crate::native_mic::display_name(label))),
         }
     }
 }

@@ -121,10 +121,12 @@ impl Controls {
 
 pub const PITCH_BYPASS_EPS: f64 = 0.001;
 
+/// Те же границы, что у `pitchWindowSec` в `worklet.ts`: окно короче 20 мс (32 мс при занижении ниже −5) заметно портит
+/// чистоту — при −1,5 полутона 8 мс давали ≈ 43 % энергии на правильных гармониках против ≈ 88 % у 20 мс.
 pub fn pitch_window_sec(semitones: f64) -> f64 {
     let spread = (2f64.powf(semitones / 12.0) - 1.0).abs();
-    let cap = if semitones < -5.0 { 0.028 } else { 0.018 };
-    (0.1 * spread).max(0.008).min(cap)
+    let cap = if semitones < -5.0 { 0.032 } else { 0.02 };
+    (0.1 * spread).max(0.02).min(cap)
 }
 
 const PITCH_BUF: usize = 1 << 15;
@@ -272,6 +274,22 @@ pub struct Reverb {
 const LINE_SEC: [f64; 8] = [0.0297, 0.0371, 0.0411, 0.0437, 0.0533, 0.0601, 0.0673, 0.0743];
 const DIFF_SEC: [f64; 3] = [0.0047, 0.0036, 0.0127];
 
+/// Множитель громкости отклика, чтобы энергия совпадала с `ConvolverNode` веб-движка (≈ 0,063 × размер). Получен прогоном
+/// импульса через сеть при 48 кГц для размеров 0,3; 0,4; … 4,0 с (функция `exact_scale` в тестах); между узлами —
+/// линейная интерполяция. От частоты дискретизации зависит слабо (44,1 кГц — до 0,3 %, 96 кГц — до 1,5 %; проверяется тестом).
+const SCALE_TABLE: [f64; 38] = [
+    0.31277, 0.27698, 0.25786, 0.24603, 0.23801, 0.23223, 0.22787, 0.22447, 0.22175, 0.21952, 0.21766, 0.21608, 0.21473,
+    0.21356, 0.21254, 0.21164, 0.21084, 0.21012, 0.20948, 0.20890, 0.20837, 0.20788, 0.20744, 0.20703, 0.20666, 0.20631,
+    0.20599, 0.20569, 0.20541, 0.20515, 0.20490, 0.20467, 0.20446, 0.20425, 0.20406, 0.20388, 0.20371, 0.20354,
+];
+
+fn scale_for(size: f64) -> f64 {
+    let x = ((size - 0.3) * 10.0).clamp(0.0, (SCALE_TABLE.len() - 1) as f64);
+    let i = (x.floor() as usize).min(SCALE_TABLE.len() - 2);
+    let f = x - i as f64;
+    SCALE_TABLE[i] + (SCALE_TABLE[i + 1] - SCALE_TABLE[i]) * f
+}
+
 impl Reverb {
     pub fn new(sr: f64, size: f64) -> Self {
         let len = |s: f64| ((s * sr) as usize).max(8) | 1;
@@ -288,6 +306,9 @@ impl Reverb {
         r
     }
 
+    /// Меняет размер «на ходу»: считаются только 8 коэффициентов, а память линий НЕ очищается — хвост доигрывает с новым
+    /// затуханием, без щелчка. Раньше здесь шла калибровка прогоном 0,7 × T60 отсчётов импульса (4–6 мс на звуковом
+    /// потоке при периоде захвата 2,67 мс — обрыв) и обнулялся весь хвост при каждом шаге ползунка.
     pub fn set_size(&mut self, size: f64) {
         if (size - self.size).abs() < 0.01 {
             return;
@@ -298,22 +319,7 @@ impl Reverb {
             let secs = self.lines[i].len() as f64 / self.sr;
             self.gains[i] = 10f64.powf(-3.0 * secs / t60);
         }
-        // калибровка по собственному отклику на импульс (≈ пара миллисекунд счёта), затем память реверберации очищается
-        self.clear();
-        self.scale = 1.0;
-        let len = (self.sr * t60 * 0.7) as usize;
-        let energy: f64 = (0..len).map(|i| self.run(if i == 0 { 1.0 } else { 0.0 }).powi(2)).sum();
-        self.clear();
-        self.scale = (0.063 * size / energy.max(1e-9)).sqrt();
-    }
-
-    fn clear(&mut self) {
-        for l in self.lines.iter_mut() {
-            l.fill(0.0);
-        }
-        for (b, _) in self.diff.iter_mut() {
-            b.fill(0.0);
-        }
+        self.scale = scale_for(size);
     }
 
     #[inline]
@@ -607,7 +613,7 @@ impl ClickGate {
 
     fn pass_through(&mut self, start: usize) {
         for i in 0..N {
-            let idx = (start + i) & (N - 1);
+            let idx = start.wrapping_add(i) & (N - 1);
             self.acc[idx] += self.in_ring[idx] as f64 * self.win[i] * self.win[i] * self.ola;
         }
     }
@@ -1344,6 +1350,54 @@ mod tests {
         c.gate.enabled = true;
         let y = run(&c, &sine(48000.0, 200.0, 3.0, 0.9));
         assert!(y.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+    }
+
+    /// Точная калибровка прогоном импульса (то, что раньше делалось при каждом шаге ползунка).
+    fn exact_scale(sr: f64, size: f64) -> f64 {
+        let mut r = Reverb::new(sr, size);
+        r.scale = 1.0;
+        for l in r.lines.iter_mut() {
+            l.fill(0.0);
+        }
+        for (b, _) in r.diff.iter_mut() {
+            b.fill(0.0);
+        }
+        r.pos = [0; 8];
+        for d in r.diff.iter_mut() {
+            d.1 = 0;
+        }
+        let len = (sr * 1.2 * size * 0.7) as usize;
+        let energy: f64 = (0..len).map(|i| r.run(if i == 0 { 1.0 } else { 0.0 }).powi(2)).sum();
+        (0.063 * size / energy.max(1e-9)).sqrt()
+    }
+
+    #[test]
+    fn reverb_scale_table_matches_exact_calibration() {
+        for sr in [44100.0, 48000.0, 96000.0] {
+            for size in [0.3, 0.55, 1.0, 1.55, 2.5, 3.95, 4.0] {
+                let (a, b) = (scale_for(size), exact_scale(sr, size));
+                assert!((a / b - 1.0).abs() < 0.03, "sr {sr} size {size}: table {a} vs exact {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn reverb_resize_is_cheap_and_keeps_the_tail() {
+        let mut r = Reverb::new(48000.0, 2.0);
+        for i in 0..4800 {
+            r.run(if i == 0 { 1.0 } else { 0.0 });
+        }
+        let before: f64 = r.lines.iter().map(|l| l.iter().map(|&v| f64::from(v).abs()).sum::<f64>()).sum();
+        assert!(before > 0.0);
+        let t = std::time::Instant::now();
+        for k in 0..100 {
+            r.set_size(0.3 + 0.037 * k as f64);
+        }
+        // 100 шагов ползунка (раньше ≈ 4–6 мс каждый) — доли миллисекунды в сумме даже без оптимизаций
+        assert!(t.elapsed().as_millis() < 20, "set_size слишком медленный: {:?}", t.elapsed());
+        r.set_size(2.0);
+        let after: f64 = r.lines.iter().map(|l| l.iter().map(|&v| f64::from(v).abs()).sum::<f64>()).sum();
+        assert_eq!(before, after, "хвост не должен обнуляться при смене размера");
     }
 
     #[test]

@@ -22,6 +22,8 @@ import {
   VirtualMicError,
   assertVirtualRoute,
   cleanLabel,
+  deviceRef,
+  OCCURRENCE_SEP,
   findVirtualSink,
   firstPhysicalInput,
   isSpeakerCaptureLabel,
@@ -224,6 +226,10 @@ export class VoiceEngine {
   private feedStats: { depthMs: number; targetMs: number; underruns: number } | null = null;
   /** Почему микрофон читается не через Windows (или что нужно знать об этом режиме). Пусто — всё штатно. */
   captureNote = "";
+  /** Прямой тракт потерял устройство (отключили, сон, перезапуск службы звука) и пробует открыть его заново — звука сейчас нет. */
+  get recovering(): boolean {
+    return this.live && this.running && this.liveStats?.recovering === true;
+  }
   /** Название микрофона, как его открыла Windows (только в режиме «native»). */
   nativeDevice = "";
   /** Почему мониторинг заблокирован (устройство для прослушивания недоступно). Пусто — всё в порядке. */
@@ -765,7 +771,10 @@ export class VoiceEngine {
     let onFirst: () => void = () => undefined;
     const first = new Promise<void>((res) => (onFirst = res));
     try {
-      const label = stream.getAudioTracks()[0]?.label ?? "";
+      const trackLabel = stream.getAudioTracks()[0]?.label ?? "";
+      // одноимённых микрофонов несколько — оболочке нужен номер, иначе она возьмёт первый из них
+      const ref = this.micDeviceId ? deviceRef((await listDevices().catch(() => ({ inputs: [] as MediaDeviceInfo[] }))).inputs, this.micDeviceId) : "";
+      const label = ref.includes(OCCURRENCE_SEP) ? ref : trackLabel;
       const info = await startNativeMic(
         label,
         (chunk) => {
@@ -919,13 +928,14 @@ export class VoiceEngine {
     // старая оболочка без прямого тракта
     if (!(await liveState())) return false;
     const { inputs, outputs } = await listDevices();
-    const label = (list: MediaDeviceInfo[], id: string) => cleanLabel(list.find((d) => d.deviceId === id)?.label ?? "");
+    // название + номер среди одноимённых: два одинаковых устройства иначе путались бы (оболочка брала первое)
+    const label = (list: MediaDeviceInfo[], id: string) => deviceRef(list, id);
     const output = this.virtualMicId ? label(outputs, this.virtualMicId) : "";
     if (this.virtualMicId && !output) return false;
     const trackLabel = stream.getAudioTracks()[0]?.label ?? "";
     const isDefault = !opts.inputId || opts.inputId === "default";
     // «по умолчанию», который указывает на кабель, заменён физическим микрофоном — берём его по названию
-    const input = isDefault && /^default\b|^по умолчанию/i.test(trackLabel) ? "" : cleanLabel(trackLabel);
+    const input = isDefault && /^default\b|^по умолчанию/i.test(trackLabel) ? "" : label(inputs, this.micDeviceId) || cleanLabel(trackLabel);
     let post = "";
     this.postError = "";
     if (opts.postCaptureId) {
@@ -976,7 +986,7 @@ export class VoiceEngine {
     if (outputs) {
       const id = this.liveMonitorDevice;
       // выбранного устройства нет — передаём заведомо несуществующее имя: в динамики по умолчанию уходить нельзя
-      this.liveMonitorLabel = id && id !== "default" ? cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "") || id : "";
+      this.liveMonitorLabel = id && id !== "default" ? deviceRef(outputs, id) || id : "";
     }
     return {
       params: this.params,

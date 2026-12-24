@@ -17,6 +17,9 @@ describe("routeKindOf — куда реально идёт голос", () => {
     expect(routeKindOf({ ...base, virtualOnly: false, sinkLabel: "Динамики (Realtek Audio)" })).toBe("speakers");
     expect(routeKindOf({ ...base, virtualOnly: false, sinkId: "", sinkLabel: "" })).toBe("speakers");
   });
+  it("в строгом режиме выбраны динамики с «Cable» в названии — это не кабель", () => {
+    expect(routeKindOf({ ...base, sinkLabel: "Колонки (Cable Matters USB Audio)" })).toBe("speakers");
+  });
   it("в строгом режиме без названия устройства голос всё равно идёт в кабель", () => {
     expect(routeKindOf({ ...base, sinkLabel: "" })).toBe("virtual");
   });

@@ -19,7 +19,27 @@ export interface DeviceLike {
   label: string;
 }
 
-const VIRTUAL_RE = /cable|vb-audio|voicemeeter|\bvac\b|virtual audio|virtual cable|virtual mic|blackhole|loopback|soundflower/i;
+// Раньше здесь стояло голое «cable»: «Колонки (Cable Matters USB Audio)», «Headphones (USB-C Cable Audio)» принимались за
+// виртуальный кабель, и голос «в кабель» на деле шёл в них. Теперь «cable» считается только в названиях самих кабелей:
+// «CABLE Input/Output», «CABLE In 16ch», «CABLE-A Input», «Hi-Fi Cable», «VB-Cable», «Virtual Cable», «Virtual Audio Cable».
+const VIRTUAL_RE = new RegExp(
+  [
+    "\\bcable[\\s-]*(?:in|out|input|output)\\b", // CABLE Input, CABLE Output, CABLE In 16ch
+    "\\bcable[\\s-]+[a-d]\\b", // CABLE-A / CABLE B Input
+    "hi-?fi\\s+cable",
+    "vb-?\\s?cable",
+    "virtual\\s+(?:audio\\s+)?cable",
+    "vb-audio",
+    "voicemeeter",
+    "\\bvac\\b",
+    "virtual audio",
+    "virtual mic",
+    "blackhole",
+    "loopback",
+    "soundflower",
+  ].join("|"),
+  "i"
+);
 
 /** Название без префикса «Default - » и без хвоста «(046d:0825)». */
 export function cleanLabel(label: string): string {
@@ -31,6 +51,24 @@ export function cleanLabel(label: string): string {
 
 export function isAliasDevice(d: DeviceLike): boolean {
   return isAliasLike(d);
+}
+
+/** Разделитель, после которого идёт порядковый номер среди одноимённых устройств (тот же, что `OCCURRENCE_SEP` в оболочке). */
+export const OCCURRENCE_SEP = "\u0001";
+
+/**
+ * Название устройства для оболочки Windows, которая ищет его по имени. Если одноимённых несколько (два одинаковых USB-микрофона),
+ * к названию добавляется порядковый номер среди них — раньше оболочка всегда брала первое. Алиасы («Default - …») —
+ * это «устройство по умолчанию», их порядок не учитывается. Пусто — устройство не найдено или без названия.
+ */
+export function deviceRef(list: readonly DeviceLike[], id: string): string {
+  const dev = list.find((d) => d.deviceId === id);
+  const name = dev ? cleanLabel(dev.label) : "";
+  if (!dev || !name) return "";
+  if (isAliasDevice(dev)) return name;
+  const same = list.filter((d) => !isAliasDevice(d) && cleanLabel(d.label).toLowerCase() === name.toLowerCase());
+  const nth = same.findIndex((d) => d.deviceId === id);
+  return nth > 0 ? `${name}${OCCURRENCE_SEP}${nth}` : name;
 }
 
 /** Похоже ли устройство на виртуальный кабель (по названию). */
@@ -54,7 +92,7 @@ export function isVirtualSource(d: DeviceLike): boolean {
  * приложение будет обрабатывать звук колонок вместо голоса.
  */
 const SPEAKER_STRONG_RE =
-  /stereo\s*mix|стерео\s*микшер|what\s*u\s*hear|what\s*you\s*hear|wave\s*out|loop-?back|monitor of|микшер|смешанн|mixage\s*stéréo|mezcla\s*est[eé]reo|stereo-?mix/i;
+  /stereo\s*mix|стерео\s*микшер|what\s*u\s*hear|what\s*you\s*hear|wave\s*out|loop-?back|monitor of|смешанн|mixage\s*stéréo|mezcla\s*est[eé]reo|stereo-?mix/i;
 /** «Speakers / Динамики / Колонки» без слова «микрофон»: запись динамиков. Если слово «микрофон» есть («Conference Speaker Mic»), это настоящий микрофон. */
 const SPEAKER_WEAK_RE = /speakers?\b|динамик|колонк/i;
 

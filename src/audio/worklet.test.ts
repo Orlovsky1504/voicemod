@@ -287,31 +287,22 @@ describe("задержка: уменьшенные запасы", () => {
     expect(typeof last.underruns).toBe("number");
   });
 
-  it("окно питч-шифтера: большие сдвиги ≤ 18/28 мс, малые — заметно короче (задержка падает с ~10 до ~4–5 мс)", () => {
-    expect(pitchWindowSec(3)).toBeLessThanOrEqual(0.018);
-    expect(pitchWindowSec(11)).toBeLessThanOrEqual(0.018);
-    expect(pitchWindowSec(-8)).toBeLessThanOrEqual(0.028);
-    expect(pitchWindowSec(-8)).toBeGreaterThan(pitchWindowSec(3)); // для низкого голоса окно длиннее
-    expect(pitchLatencyMs(3)).toBeLessThanOrEqual(9);
-    expect(pitchLatencyMs(-8)).toBeLessThanOrEqual(14);
-    // малые сдвиги («Диктор» −1,5, «SCP-049» −2, «Далек» +1): раньше 10 мс, теперь в разы короче
-    expect(pitchLatencyMs(-1.5)).toBeLessThan(5);
-    expect(pitchLatencyMs(-2)).toBeLessThan(6);
-    expect(pitchLatencyMs(1)).toBeLessThan(4.5);
+  it("окно питч-шифтера не короче 20 мс (32 мс при сильном занижении): короче — заметно грязнее на малых сдвигах", () => {
+    // регрессия v1.14.0: окно 8 мс на «Диктор −1,5» / «SCP-049 −2» давало вдвое меньше энергии на правильных гармониках
+    for (const s of [-2, -1.5, -1, 1, 2, 3, 4, 7, 11]) expect(pitchWindowSec(s)).toBeGreaterThanOrEqual(0.02);
+    expect(pitchWindowSec(3)).toBeLessThanOrEqual(0.02);
+    expect(pitchWindowSec(11)).toBeLessThanOrEqual(0.02);
+    expect(pitchWindowSec(-8)).toBeGreaterThanOrEqual(0.032);
+    expect(pitchWindowSec(-8)).toBeLessThanOrEqual(0.032);
+    expect(pitchLatencyMs(-1.5)).toBeCloseTo(10, 5);
+    expect(pitchLatencyMs(-8)).toBeCloseTo(16, 5);
   });
 
-  it("окно растёт вместе со сдвигом и не выходит за границы", () => {
-    let prev = 0;
-    for (const s of [0.05, 0.5, 1, 2, 3, 4, 6, 12]) {
-      const w = pitchWindowSec(s);
-      expect(w).toBeGreaterThanOrEqual(prev);
-      expect(w).toBeGreaterThanOrEqual(0.008);
-      prev = w;
-    }
+  it("окно не выходит за границы 20…32 мс", () => {
     for (let s = -12; s <= 12; s += 0.25) {
       const w = pitchWindowSec(s);
-      expect(w).toBeGreaterThanOrEqual(0.008);
-      expect(w).toBeLessThanOrEqual(0.028);
+      expect(w).toBeGreaterThanOrEqual(0.02);
+      expect(w).toBeLessThanOrEqual(0.032);
     }
   });
 
@@ -328,7 +319,7 @@ describe("задержка: уменьшенные запасы", () => {
       }
     };
     run(400, pitchWindowSec(-4), false); // прогрев на одном окне
-    run(40, 0.028, true); // окно резко заказано другое (как при смене пресета)
+    run(40, 0.032, true); // окно резко заказано другое (как при смене пресета)
     // пик синуса 0,5 на 150 Гц меняется за отсчёт не больше 2π·150/48000·0,5 ≈ 0,01; скачок окна дал бы >0,1
     expect(maxJump).toBeLessThan(0.04);
   });

@@ -63,6 +63,8 @@ export const liveStart = async (config: LiveConfig, controls: LiveControls): Pro
 };
 export const liveStop = () => invoke<void>("engine_stop").catch(() => undefined);
 export const liveUpdate = (controls: LiveControls) => invoke<void>("engine_update", { controls }).catch(() => undefined);
+/** Настройки изменились, пока голос выключен: оболочка забывает прежний запуск, чтобы не включить его из трея устаревшим. */
+export const liveForget = () => invoke<void>("engine_forget").catch(() => undefined);
 export const liveSetMeta = (meta: string) => invoke<void>("engine_set_meta", { meta }).catch(() => undefined);
 
 export async function liveState(spectrum = false): Promise<LiveState | null> {

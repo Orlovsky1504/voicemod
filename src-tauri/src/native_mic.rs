@@ -70,16 +70,34 @@ fn normalize(s: &str) -> String {
     t
 }
 
+/// Разделитель в названии, которым страница сообщает, какое по счёту из одноимённых устройств она имеет в виду:
+/// «Микрофон (USB)\u{1}1» — второе устройство с таким названием. Символ управления в названиях Windows не встречается.
+pub const OCCURRENCE_SEP: char = '\u{1}';
+
+/// Название без пометки порядкового номера и сам номер (0 — первое / без пометки).
+pub fn split_occurrence(wanted: &str) -> (&str, usize) {
+    match wanted.rsplit_once(OCCURRENCE_SEP) {
+        Some((name, n)) => (name, n.trim().parse().unwrap_or(0)),
+        None => (wanted, 0),
+    }
+}
+
 /// Какое из устройств Windows соответствует названию из браузера. `None` — не нашли или неоднозначно.
+///
+/// Одноимённые устройства (два одинаковых USB-микрофона, два «Динамики (Realtek)») различаются порядковым номером после
+/// `OCCURRENCE_SEP` — порядок тот же, в каком Windows их перечисляет и Chromium, и сама оболочка. Раньше всегда брался первый.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn match_device(names: &[String], wanted: &str) -> Option<usize> {
+    let (wanted, nth) = split_occurrence(wanted);
     let w = normalize(wanted);
     if w.is_empty() {
         return None;
     }
     let norm: Vec<String> = names.iter().map(|n| normalize(n)).collect();
-    if let Some(i) = norm.iter().position(|n| *n == w) {
-        return Some(i);
+    let exact: Vec<usize> = norm.iter().enumerate().filter(|(_, n)| **n == w).map(|(i, _)| i).collect();
+    if !exact.is_empty() {
+        // номер больше, чем одноимённых устройств (одно отключили): лучше первое, чем отказ — название всё равно то же
+        return Some(exact.get(nth).copied().unwrap_or(exact[0]));
     }
     // название могло быть усечено или дополнено — подходит, только если устройство одно
     let hits: Vec<usize> = norm
@@ -93,6 +111,12 @@ pub fn match_device(names: &[String], wanted: &str) -> Option<usize> {
     } else {
         None
     }
+}
+
+/// Название для сообщений об ошибках — без служебной пометки номера.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn display_name(s: &str) -> &str {
+    split_occurrence(s).0
 }
 
 /// Моно из чередующихся каналов: среднее значение.
@@ -192,7 +216,7 @@ mod imp {
             Some(i) => devices.into_iter().nth(i).ok_or_else(|| "Микрофон пропал из списка.".to_string()),
             // «Default - …» без точного совпадения — это микрофон по умолчанию
             None if is_alias(label) => default(),
-            None => Err(format!("Микрофон «{label}» не найден среди устройств записи Windows.")),
+            None => Err(format!("Микрофон «{}» не найден среди устройств записи Windows.", display_name(label))),
         }
     }
 
@@ -491,6 +515,19 @@ mod tests {
         let dup = names(&["Mic (A)", "Mic (A) 2"]);
         assert_eq!(match_device(&dup, "Mic (A) 2x"), None); // подходят оба
         assert_eq!(match_device(&dup, "Mic (A) 3"), Some(0)); // подходит только первое
+    }
+
+    #[test]
+    fn same_named_devices_are_told_apart_by_occurrence() {
+        let n = names(&["Microphone (USB Audio)", "Headset (X)", "Microphone (USB Audio)"]);
+        assert_eq!(match_device(&n, "Microphone (USB Audio)"), Some(0));
+        assert_eq!(match_device(&n, "Microphone (USB Audio)\u{1}0"), Some(0));
+        assert_eq!(match_device(&n, "Microphone (USB Audio)\u{1}1"), Some(2));
+        assert_eq!(match_device(&n, "Default - Microphone (USB Audio) (0d8c:0014)\u{1}1"), Some(2));
+        // второго уже нет (устройство отключили) — берём то, что осталось, а не молчим
+        assert_eq!(match_device(&n[..2], "Microphone (USB Audio)\u{1}1"), Some(0));
+        assert_eq!(display_name("Mic\u{1}1"), "Mic");
+        assert_eq!(split_occurrence("Mic"), ("Mic", 0));
     }
 
     #[test]

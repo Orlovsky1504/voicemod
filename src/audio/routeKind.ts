@@ -15,6 +15,8 @@ export function routeKindOf(s: { running: boolean; preview: boolean; virtualOnly
   if (s.preview) return "preview";
   if (isVirtualLabel(s.sinkLabel)) return "virtual";
   // название устройства не получено (нет меток), но строгий режим гарантирует именно кабель
+  // название известно и это не кабель (даже в строгом режиме): голос идёт в обычное устройство — так и говорим
+  if (s.sinkLabel.trim()) return "speakers";
   if (s.virtualOnly && s.sinkId) return "virtual";
   return "speakers";
 }

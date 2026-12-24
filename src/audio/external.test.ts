@@ -109,8 +109,11 @@ describe("учёт внешней обработки", () => {
     expect(sanitizeSaved({ apoMode: "after" }).external).toEqual([]);
   });
 
-  it("verdict: применяется / не меняет / нет сигнала / тишина", () => {
-    expect(processingVerdict(-30, -50).state).toBe("applied");
+  it("verdict: уровень изменился / не меняет / нет сигнала / тишина", () => {
+    expect(processingVerdict(-30, -50).state).toBe("changed");
+    // сдвиг уровня — не доказательство обработки: громкость устройства Windows даёт то же самое
+    expect(processingVerdict(-30, -50).text).not.toMatch(/обработка применяется/i);
+    expect(processingVerdict(-30, -50).text).toMatch(/громкост/i);
     expect(processingVerdict(-30, -30.2).state).toBe("unchanged");
     expect(processingVerdict(-30, -Infinity).state).toBe("nosignal");
     expect(processingVerdict(-Infinity, -Infinity).state).toBe("silent");

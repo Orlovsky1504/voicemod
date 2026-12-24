@@ -123,7 +123,8 @@ struct Session {
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
-/// Последний запуск — чтобы голос можно было включить из трея, когда окна нет.
+/// Последний запуск — чтобы голос можно было включить из трея, когда окна нет. Хранится только пока страница не
+/// изменила настройки при выключенном голосе (`engine_forget`): иначе из трея включились бы устаревшие микрофон и пресет.
 static LAST: Mutex<Option<(LiveConfig, Controls)>> = Mutex::new(None);
 static SPECTRUM: Mutex<Option<Spectrum>> = Mutex::new(None);
 /// Запуск и остановка выполняются строго по очереди.
@@ -169,7 +170,8 @@ fn start(config: LiveConfig, controls: Controls) -> Result<Stats, String> {
     });
     let thread = imp::spawn(config.clone(), shared.clone())?;
     let stats = lock(&shared.stats).clone();
-    *lock(&LAST) = Some((config.clone(), controls));
+    // тестовый запуск (без кабеля, только прослушивание) из трея повторять нельзя — это не «голос в кабель»
+    *lock(&LAST) = if config.preview { None } else { Some((config.clone(), controls)) };
     *lock(&SESSION) = Some(Session { config, shared, thread: Some(thread) });
     Ok(stats)
 }
@@ -216,6 +218,15 @@ pub fn engine_update(controls: Controls) {
     }
     if let Some(last) = lock(&LAST).as_mut() {
         last.1 = controls;
+    }
+}
+
+/// Страница изменила настройки, пока голос выключен: сохранённый прежний запуск устарел, из трея его повторять нельзя
+/// (без окна новые настройки взять неоткуда — тогда пункт меню откроет окно).
+#[tauri::command]
+pub fn engine_forget() {
+    if !is_running() {
+        *lock(&LAST) = None;
     }
 }
 

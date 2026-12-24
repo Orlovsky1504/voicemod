@@ -10,6 +10,8 @@ interface Props {
   routeKind?: RouteKind;
   bypass: boolean;
   muted: boolean;
+  /** Устройство звука пропало, тракт пробует открыть его заново: «В эфире» было бы неправдой. */
+  recovering?: boolean;
   getSpectrum: () => Uint8Array | null;
   getIn: () => number;
   getOut: () => number;
@@ -49,13 +51,13 @@ function LatencyBadge({ getLatency, active }: { getLatency: () => LatencyInfo | 
 
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
 export function LivePanel(p: Props) {
-  const state = !p.running ? "Остановлено" : p.muted ? "Микрофон выключен" : p.bypass ? "Оригинал (без эффектов)" : p.preview ? "Тест (наушники)" : p.routeKind === "speakers" ? "В динамики (не в кабель)" : "В эфире";
+  const state = !p.running ? "Остановлено" : p.recovering ? "Устройство пропало — восстанавливаю…" : p.muted ? "Микрофон выключен" : p.bypass ? "Оригинал (без эффектов)" : p.preview ? "Тест (наушники)" : p.routeKind === "speakers" ? "В динамики (не в кабель)" : "В эфире";
   return (
     <Card
       title="Студия"
       right={
         <span className="flex items-center gap-2 whitespace-nowrap text-xs text-zinc-300">
-          <StatusDot on={p.running && !p.muted} pulse />
+          <StatusDot on={p.running && !p.muted && !p.recovering} pulse />
           {state}
         </span>
       }

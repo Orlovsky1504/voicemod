@@ -45,7 +45,7 @@ const STAGE_LABEL: Record<Stage, string> = { pre: "До приложения", p
 const toDb = (e: number) => (e > 0 ? 10 * Math.log10(e) : -Infinity);
 
 const VERDICT_TONE: Record<ProcessingVerdict["state"], "ok" | "warn" | "bad" | "neutral"> = {
-  applied: "ok",
+  changed: "neutral",
   unchanged: "warn",
   nosignal: "bad",
   silent: "neutral",
