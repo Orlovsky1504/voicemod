@@ -62,6 +62,10 @@ export const liveStart = async (config: LiveConfig, controls: LiveControls): Pro
   }
 };
 export const liveStop = () => invoke<void>("engine_stop").catch(() => undefined);
+/** Настройки изменились при остановленном прямом тракте: запуск из трея должна выполнить страница с актуальными. */
+export const liveForget = async () => {
+  if (isDesktop()) await invoke<void>("engine_forget").catch(() => undefined);
+};
 export const liveUpdate = (controls: LiveControls) => invoke<void>("engine_update", { controls }).catch(() => undefined);
 export const liveSetMeta = (meta: string) => invoke<void>("engine_set_meta", { meta }).catch(() => undefined);
 

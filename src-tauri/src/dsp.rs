@@ -122,9 +122,11 @@ impl Controls {
 pub const PITCH_BYPASS_EPS: f64 = 0.001;
 
 pub fn pitch_window_sec(semitones: f64) -> f64 {
-    let spread = (2f64.powf(semitones / 12.0) - 1.0).abs();
-    let cap = if semitones < -5.0 { 0.028 } else { 0.018 };
-    (0.1 * spread).max(0.008).min(cap)
+    if semitones < -5.0 {
+        0.028
+    } else {
+        0.018
+    }
 }
 
 const PITCH_BUF: usize = 1 << 15;
@@ -267,6 +269,8 @@ pub struct Reverb {
     diff: [(Vec<f32>, usize); 3],
     size: f64,
     scale: f64,
+    scale_target: f64,
+    scale_k: f64,
 }
 
 const LINE_SEC: [f64; 8] = [0.0297, 0.0371, 0.0411, 0.0437, 0.0533, 0.0601, 0.0673, 0.0743];
@@ -283,8 +287,11 @@ impl Reverb {
             diff: std::array::from_fn(|i| (vec![0.0; len(DIFF_SEC[i])], 0)),
             size: 0.0,
             scale: 1.0,
+            scale_target: 1.0,
+            scale_k: 1.0 - (-1.0 / (sr * 0.02)).exp(),
         };
         r.set_size(size);
+        r.scale = r.scale_target;
         r
     }
 
@@ -298,22 +305,9 @@ impl Reverb {
             let secs = self.lines[i].len() as f64 / self.sr;
             self.gains[i] = 10f64.powf(-3.0 * secs / t60);
         }
-        // калибровка по собственному отклику на импульс (≈ пара миллисекунд счёта), затем память реверберации очищается
-        self.clear();
-        self.scale = 1.0;
-        let len = (self.sr * t60 * 0.7) as usize;
-        let energy: f64 = (0..len).map(|i| self.run(if i == 0 { 1.0 } else { 0.0 }).powi(2)).sum();
-        self.clear();
-        self.scale = (0.063 * size / energy.max(1e-9)).sqrt();
-    }
-
-    fn clear(&mut self) {
-        for l in self.lines.iter_mut() {
-            l.fill(0.0);
-        }
-        for (b, _) in self.diff.iter_mut() {
-            b.fill(0.0);
-        }
+        // Громкость берётся из готовой таблицы: считать отклик на импульс здесь (в звуковом потоке) было 4–6 мс —
+        // дольше периода захвата, а очистка линий обрывала звучащий «хвост» на каждом шаге ползунка.
+        self.scale_target = reverb_scale(size);
     }
 
     #[inline]
@@ -354,9 +348,24 @@ impl Reverb {
             self.lines[i][self.pos[i]] = y as f32;
             self.pos[i] = (self.pos[i] + 1) % self.lines[i].len();
         }
+        self.scale += (self.scale_target - self.scale) * self.scale_k;
         out * self.scale
     }
 }
+
+/// Множитель громкости реверберации для заданной длины (линейная интерполяция по таблице). Подобран так, чтобы энергия
+/// отклика на импульс была ≈ 0,063 × длина; тест `reverb_table_matches_energy` сверяет таблицу с настоящим откликом.
+fn reverb_scale(size: f64) -> f64 {
+    let t = &REVERB_SCALE;
+    let i = t.iter().position(|p| p.0 >= size).unwrap_or(t.len() - 1).max(1);
+    let (a, b) = (t[i - 1], t[i]);
+    a.1 + (b.1 - a.1) * ((size - a.0) / (b.0 - a.0)).clamp(0.0, 1.0)
+}
+
+const REVERB_SCALE: [(f64, f64); 11] = [
+    (0.3, 0.31277), (0.45, 0.26615), (0.6, 0.24603), (0.9, 0.22787), (1.2, 0.21952), (1.5, 0.21473),
+    (2.0, 0.21012), (2.5, 0.20744), (3.0, 0.20569), (3.5, 0.20446), (4.0, 0.20354),
+];
 
 // --- БПФ -------------------------------------------------------------------------------------------------------------
 
@@ -1307,6 +1316,33 @@ mod tests {
             chain.effects(b);
         }
         buf
+    }
+
+    fn impulse_energy(sr: f64, size: f64) -> f64 {
+        let mut r = Reverb::new(sr, size);
+        let len = (sr * 1.2 * size * 0.7) as usize;
+        (0..len).map(|i| r.run(if i == 0 { 1.0 } else { 0.0 }).powi(2)).sum()
+    }
+
+    #[test]
+    fn reverb_table_matches_energy() {
+        for sr in [44100.0, 48000.0, 96000.0] {
+            for size in [0.3, 0.45, 0.6, 0.9, 1.2, 1.5, 1.8, 2.3, 3.0, 3.4, 4.0] {
+                let ratio = impulse_energy(sr, size) / (0.063 * size);
+                assert!((0.85..1.18).contains(&ratio), "sr {sr} size {size}: {ratio}");
+            }
+        }
+    }
+
+    #[test]
+    fn reverb_size_change_keeps_the_tail() {
+        let mut r = Reverb::new(48000.0, 3.0);
+        for i in 0..4800 {
+            r.run(if i < 480 { 0.5 } else { 0.0 });
+        }
+        r.set_size(2.9);
+        let tail: f64 = (0..4800).map(|_| r.run(0.0).powi(2)).sum();
+        assert!(tail > 1e-6, "хвост оборван: {tail}");
     }
 
     #[test]

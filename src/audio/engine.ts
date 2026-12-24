@@ -15,7 +15,7 @@ import { LatencyInfo, computeLatency } from "./latency";
 import { CLICK_GATE_SOURCE, GATE_LATENCY_SAMPLES, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
 import { sanitizeParams } from "./sanitize";
-import { LiveControls, LiveState, liveSetMeta, liveStart, liveState, liveStop, liveTap, liveUpdate } from "./liveEngine";
+import { LiveControls, LiveState, liveForget, liveSetMeta, liveStart, liveState, liveStop, liveTap, liveUpdate } from "./liveEngine";
 import { createSerialQueue } from "@/utils/serial";
 import { nativeMicAvailable, startNativeMic, stopNativeMic } from "@/utils/nativeMic";
 import {
@@ -28,6 +28,7 @@ import {
   isUnsuitableMicLabel,
   isVirtualLabel,
   monitorHitsVirtualMic,
+  nativeDeviceName,
   wouldLoop,
 } from "./virtualMic";
 
@@ -232,6 +233,8 @@ export class VoiceEngine {
   /** Сколько щелчков клавиатуры/мыши подавлено с запуска (счётчик из подавителя). */
   gateClicks = 0;
 
+  /** Устройство пропало, прямой тракт пытается открыть его заново: голос сейчас никуда не идёт. */
+  recovering = false;
   /** Голос идёт по прямому тракту в Rust (Web Audio не используется). */
   live = false;
   /** Почему прямой тракт не используется, хотя включён. */
@@ -441,6 +444,7 @@ export class VoiceEngine {
     if (wouldLoop(this.micLabel, this.virtualMicLabel)) throw new VirtualMicError("loop");
     this.engineNote = "";
     if (await this.startLive(opts, stream)) return;
+    void liveForget(); // голос идёт через веб-движок — прежний прямой запуск из трея поднимать нельзя
     stream.getAudioTracks().forEach((t) =>
       t.addEventListener("ended", () => {
         if (!this.running || this.stream !== stream) return;
@@ -767,7 +771,7 @@ export class VoiceEngine {
     try {
       const label = stream.getAudioTracks()[0]?.label ?? "";
       const info = await startNativeMic(
-        label,
+        nativeDeviceName((await listDevices()).inputs, this.micDeviceId) || label,
         (chunk) => {
           chunks++;
           onFirst();
@@ -919,19 +923,18 @@ export class VoiceEngine {
     // старая оболочка без прямого тракта
     if (!(await liveState())) return false;
     const { inputs, outputs } = await listDevices();
-    const label = (list: MediaDeviceInfo[], id: string) => cleanLabel(list.find((d) => d.deviceId === id)?.label ?? "");
-    const output = this.virtualMicId ? label(outputs, this.virtualMicId) : "";
+        const output = this.virtualMicId ? nativeDeviceName(outputs, this.virtualMicId) : "";
     if (this.virtualMicId && !output) return false;
     const trackLabel = stream.getAudioTracks()[0]?.label ?? "";
     const isDefault = !opts.inputId || opts.inputId === "default";
     // «по умолчанию», который указывает на кабель, заменён физическим микрофоном — берём его по названию
-    const input = isDefault && /^default\b|^по умолчанию/i.test(trackLabel) ? "" : cleanLabel(trackLabel);
+    const input = isDefault && /^default\b|^по умолчанию/i.test(trackLabel) ? "" : nativeDeviceName(inputs, this.micDeviceId) || cleanLabel(trackLabel);
     let post = "";
     this.postError = "";
     if (opts.postCaptureId) {
       if (opts.postCaptureId === opts.inputId || opts.postCaptureId === this.micDeviceId) {
         this.postError = "Устройство «после обработки» совпадает с микрофоном — выберите CABLE Output.";
-      } else post = label(inputs, opts.postCaptureId);
+      } else post = nativeDeviceName(inputs, opts.postCaptureId);
     }
     this.liveMonitorDevice = opts.monitorId;
     this.monitorBlocked = false;
@@ -976,7 +979,7 @@ export class VoiceEngine {
     if (outputs) {
       const id = this.liveMonitorDevice;
       // выбранного устройства нет — передаём заведомо несуществующее имя: в динамики по умолчанию уходить нельзя
-      this.liveMonitorLabel = id && id !== "default" ? cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "") || id : "";
+      this.liveMonitorLabel = id && id !== "default" ? nativeDeviceName(outputs, id) || id : "";
     }
     return {
       params: this.params,
@@ -1033,6 +1036,8 @@ export class VoiceEngine {
             else this.onStopped?.();
             return;
           }
+          const wasRecovering = this.recovering;
+          this.recovering = s.recovering;
           const note = s.recovering ? `Устройство звука пропало (${s.error}) — восстанавливаю…` : "";
           const before = `${this.monitorError}|${this.postError}|${this.captureNote}|${this.postActive}`;
           this.captureNote = note;
@@ -1041,7 +1046,7 @@ export class VoiceEngine {
           this.postActive = s.postActive;
           if (s.postError) this.postError = s.postError;
           if (!this.monitorBlocked) this.monitorError = s.monitorError;
-          if (before !== `${this.monitorError}|${this.postError}|${this.captureNote}|${this.postActive}`) this.onStatus?.();
+          if (wasRecovering !== this.recovering || before !== `${this.monitorError}|${this.postError}|${this.captureNote}|${this.postActive}`) this.onStatus?.();
         }
         this.pollLive();
       },
@@ -1081,6 +1086,7 @@ export class VoiceEngine {
       this.nativeDevice = s.inputDevice;
       this.actualSampleRate = s.sampleRate || 48000;
       this.liveStats = s;
+      this.recovering = s.recovering;
       this.postActive = s.postActive;
       this.pollLive();
       return { preview: this.preview, monitor: this.monitorOn, bypass: this.bypass, muted: this.muted };
@@ -1101,9 +1107,11 @@ export class VoiceEngine {
       if (this.livePoll) clearTimeout(this.livePoll);
       this.livePoll = null;
       await liveStop();
+      if (this.preview) await liveForget(); // тест из трея заново не поднимается
     }
     this.running = false;
     this.preview = false;
+    this.recovering = false;
     if (this.reverbTimer) {
       clearTimeout(this.reverbTimer);
       this.reverbTimer = null;
@@ -1704,6 +1712,7 @@ export class VoiceEngine {
    * читать, не изменять.
    */
   getLevels() {
+    if (this.recovering) return ZERO_LEVELS; // в оболочке остались уровни до обрыва
     if (this.live && this.liveStats) return this.liveStats;
     if (!this.running) {
       this.levelsAt = -Infinity;

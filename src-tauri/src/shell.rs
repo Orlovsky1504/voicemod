@@ -40,6 +40,8 @@ pub struct ShellState {
     reopened: AtomicBool,
     /// Запущено из автозагрузки (`--minimized`).
     pub minimized_launch: bool,
+    /// «Запустить голос» из трея, когда запуск должна выполнить страница (настройки могли измениться).
+    start_requested: AtomicBool,
     tray: Mutex<Option<TrayIcon<Wry>>>,
     toggle_item: Mutex<Option<MenuItem<Wry>>>,
 }
@@ -54,6 +56,7 @@ impl ShellState {
             unloaded: AtomicBool::new(false),
             reopened: AtomicBool::new(false),
             minimized_launch,
+            start_requested: AtomicBool::new(false),
             tray: Mutex::new(None),
             toggle_item: Mutex::new(None),
         }
@@ -145,10 +148,35 @@ fn tray_toggle(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         if !crate::live::toggle_headless() {
-            show_main(&app);
+            start_via_page(&app);
         }
         set_running_label(&app, crate::live::is_running());
     });
+}
+
+/// Открывает скрытое окно, чтобы страница запустила голос с сохранёнными настройками; при неудаче она сама покажет окно.
+/// Вызывать только из отдельного потока (создание окна).
+fn start_via_page(app: &AppHandle) {
+    let state = app.state::<ShellState>();
+    if app.get_webview_window(MAIN).is_some() {
+        show_main(app); // окно успели открыть, пока шла попытка без него — пусть пользователь запустит из окна
+        return;
+    }
+    state.start_requested.store(true, Ordering::SeqCst);
+    state.reopened.store(true, Ordering::SeqCst);
+    state.unloadable.store(false, Ordering::SeqCst);
+    if let Err(e) = crate::build_window(app, false) {
+        eprintln!("не удалось открыть окно: {e}");
+        return;
+    }
+    crate::memory::set_low(app, true);
+    state.unloaded.store(false, Ordering::SeqCst);
+}
+
+/// Страница после загрузки спрашивает, просили ли запустить голос из трея (ответ «да» выдаётся один раз).
+#[tauri::command]
+pub fn shell_take_start_request(state: State<'_, ShellState>) -> bool {
+    state.start_requested.swap(false, Ordering::SeqCst)
 }
 
 /// Полный выход: голос останавливается вместе с процессом.

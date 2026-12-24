@@ -5,6 +5,8 @@ import { Badge, Card, Meter, Spectrum, StatusDot } from "./ui";
 
 interface Props {
   running: boolean;
+  /** Устройство пропало, идёт восстановление: голос сейчас никуда не идёт. */
+  recovering?: boolean;
   preview?: boolean;
   /** Куда реально уходит голос (кабель / динамики / тест). */
   routeKind?: RouteKind;
@@ -49,13 +51,13 @@ function LatencyBadge({ getLatency, active }: { getLatency: () => LatencyInfo | 
 
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
 export function LivePanel(p: Props) {
-  const state = !p.running ? "Остановлено" : p.muted ? "Микрофон выключен" : p.bypass ? "Оригинал (без эффектов)" : p.preview ? "Тест (наушники)" : p.routeKind === "speakers" ? "В динамики (не в кабель)" : "В эфире";
+  const state = !p.running ? "Остановлено" : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : p.bypass ? "Оригинал (без эффектов)" : p.preview ? "Тест (наушники)" : p.routeKind === "speakers" ? "В динамики (не в кабель)" : "В эфире";
   return (
     <Card
       title="Студия"
       right={
         <span className="flex items-center gap-2 whitespace-nowrap text-xs text-zinc-300">
-          <StatusDot on={p.running && !p.muted} pulse />
+          <StatusDot on={p.running && !p.muted && !p.recovering} pulse />
           {state}
         </span>
       }

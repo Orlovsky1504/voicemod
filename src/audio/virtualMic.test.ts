@@ -10,6 +10,7 @@ import {
   isSpeakerCaptureLabel,
   isUnsuitableMicLabel,
   isVirtualLabel,
+  nativeDeviceName,
   monitorHitsVirtualMic,
   pairedMicName,
   physicalInputs,
@@ -225,5 +226,31 @@ describe("тексты ошибок маршрута не ссылаются н�
     const msg = new VirtualMicError("speaker").message;
     expect(msg).not.toContain("Основной микрофон");
     expect(msg).toContain("Устройство записи");
+  });
+});
+
+describe("замечания аудита v1.16.0", () => {
+  it("колонки и карты со словом «Cable» в названии — не виртуальный кабель", () => {
+    for (const l of ["Speakers (USB Audio Cable)", "Динамики (Cable Matters USB Audio)", "Cablebird Speakers"]) expect(isVirtualLabel(l)).toBe(false);
+    for (const l of ["CABLE Input (VB-Audio Virtual Cable)", "CABLE Output", "CABLE-A Input", "CABLE In 16ch", "Hi-Fi Cable Input", "Line 1 (Virtual Audio Cable)", "VoiceMeeter Input"]) {
+      expect(isVirtualLabel(l)).toBe(true);
+    }
+  });
+
+  it("микрофон со словом «микшер» разрешён, «Стерео микшер» — нет", () => {
+    for (const l of ["Микрофон (USB-микшер)", "Микшер Behringer (USB Audio CODEC)"]) expect(isSpeakerCaptureLabel(l)).toBe(false);
+    for (const l of ["Стерео микшер (Realtek High Definition Audio)", "Стереомикшер", "Микшер (Realtek Audio)", "Микшер"]) expect(isSpeakerCaptureLabel(l)).toBe(true);
+  });
+
+  it("из двух одноимённых устройств Windows-части называется выбранное", () => {
+    const list = [
+      { deviceId: "default", groupId: "g2", label: "Default - USB Mic (046d:0825)" },
+      { deviceId: "a", groupId: "g1", label: "USB Mic (046d:0825)" },
+      { deviceId: "b", groupId: "g2", label: "USB Mic (046d:0825)" },
+    ];
+    expect(nativeDeviceName(list, "a")).toBe("USB Mic");
+    expect(nativeDeviceName(list, "b")).toBe("USB Mic|vm-nth=1");
+    expect(nativeDeviceName(list, "default")).toBe("USB Mic|vm-nth=1");
+    expect(nativeDeviceName(list, "нет такого")).toBe("");
   });
 });

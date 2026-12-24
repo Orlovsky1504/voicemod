@@ -109,8 +109,8 @@ describe("учёт внешней обработки", () => {
     expect(sanitizeSaved({ apoMode: "after" }).external).toEqual([]);
   });
 
-  it("verdict: применяется / не меняет / нет сигнала / тишина", () => {
-    expect(processingVerdict(-30, -50).state).toBe("applied");
+  it("verdict: уровень отличается / не меняет / нет сигнала / тишина", () => {
+    expect(processingVerdict(-30, -50).state).toBe("level");
     expect(processingVerdict(-30, -30.2).state).toBe("unchanged");
     expect(processingVerdict(-30, -Infinity).state).toBe("nosignal");
     expect(processingVerdict(-Infinity, -Infinity).state).toBe("silent");

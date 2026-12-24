@@ -19,7 +19,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
-use crate::native_mic::{downmix, is_alias, match_device};
+use crate::native_mic::{downmix, is_alias, match_device, split_nth};
 
 /// `AUDCLNT_E_ENGINE_PERIODICITY_LOCKED`: другой клиент уже закрепил период движка.
 const PERIODICITY_LOCKED: HRESULT = HRESULT(0x8889_0028_u32 as i32);
@@ -101,7 +101,7 @@ fn pick_device(enumerator: &IMMDeviceEnumerator, flow: EDataFlow, label: &str) -
         match match_device(&names, label) {
             Some(i) => devices.into_iter().nth(i).ok_or_else(|| format!("{what} пропал из списка")),
             None if is_alias(label) => default(),
-            None => Err(format!("{what} «{label}» не найден")),
+            None => Err(format!("{what} «{}» не найден", split_nth(label).0)),
         }
     }
 }

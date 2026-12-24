@@ -70,16 +70,30 @@ fn normalize(s: &str) -> String {
     t
 }
 
+/// Метка порядкового номера среди одноимённых устройств: «Название|vm-nth=1» — второе устройство с таким названием.
+/// Её добавляет страница (`nativeDeviceName` в `src/audio/virtualMic.ts`); порядок в браузере и в Windows общий.
+const NTH_MARK: &str = "|vm-nth=";
+
+/// Делит строку от страницы на название и номер среди одноимённых (без метки — 0).
+pub(crate) fn split_nth(s: &str) -> (&str, usize) {
+    match s.rsplit_once(NTH_MARK) {
+        Some((name, n)) => n.parse().map_or((s, 0), |n| (name, n)),
+        None => (s, 0),
+    }
+}
+
 /// Какое из устройств Windows соответствует названию из браузера. `None` — не нашли или неоднозначно.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn match_device(names: &[String], wanted: &str) -> Option<usize> {
+    let (wanted, nth) = split_nth(wanted);
     let w = normalize(wanted);
     if w.is_empty() {
         return None;
     }
     let norm: Vec<String> = names.iter().map(|n| normalize(n)).collect();
-    if let Some(i) = norm.iter().position(|n| *n == w) {
-        return Some(i);
+    let same: Vec<usize> = norm.iter().enumerate().filter(|(_, n)| **n == w).map(|(i, _)| i).collect();
+    if let Some(&first) = same.first() {
+        return Some(same.get(nth).copied().unwrap_or(first));
     }
     // название могло быть усечено или дополнено — подходит, только если устройство одно
     let hits: Vec<usize> = norm
@@ -192,7 +206,7 @@ mod imp {
             Some(i) => devices.into_iter().nth(i).ok_or_else(|| "Микрофон пропал из списка.".to_string()),
             // «Default - …» без точного совпадения — это микрофон по умолчанию
             None if is_alias(label) => default(),
-            None => Err(format!("Микрофон «{label}» не найден среди устройств записи Windows.")),
+            None => Err(format!("Микрофон «{}» не найден среди устройств записи Windows.", split_nth(label).0)),
         }
     }
 
@@ -481,6 +495,15 @@ mod tests {
         let n = names(&["Headset (Bluetooth)", "Microphone (Realtek Audio)"]);
         assert_eq!(match_device(&n, "Default - microphone (realtek audio)"), Some(1));
         assert_eq!(match_device(&n, "Microphone (Realtek Audio)"), Some(1));
+    }
+
+    #[test]
+    fn picks_the_requested_one_of_same_named_devices() {
+        let n = names(&["USB Mic", "Other", "USB Mic"]);
+        assert_eq!(match_device(&n, "USB Mic"), Some(0));
+        assert_eq!(match_device(&n, "USB Mic|vm-nth=1"), Some(2));
+        assert_eq!(match_device(&n, "USB Mic (046d:0825)|vm-nth=1"), Some(2));
+        assert_eq!(match_device(&n, "USB Mic|vm-nth=7"), Some(0)); // второго уже нет
     }
 
     #[test]
