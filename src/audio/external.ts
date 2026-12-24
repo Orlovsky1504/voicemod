@@ -280,7 +280,7 @@ export function findPostCapture<T extends { label: string; deviceId?: string }>(
 }
 
 export interface ProcessingVerdict {
-  state: "silent" | "waiting" | "unchanged" | "applied" | "nosignal";
+  state: "silent" | "waiting" | "unchanged" | "level" | "nosignal";
   text: string;
   /** Разница уровней «после» − «выход приложения», дБ (если измерена). */
   deltaDb?: number;
@@ -302,8 +302,9 @@ export function processingVerdict(outDb: number, postDb: number): ProcessingVerd
     return { state: "unchanged", text: "После кабеля сигнал не изменился: внешняя обработка там не включена или не влияет на уровень", deltaDb: delta };
   }
   return {
-    state: "applied",
-    text: `Внешняя обработка применяется: ${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)} дБ относительно выхода приложения`,
+    // по одному уровню обработку от регулятора громкости не отличить — не утверждаем того, чего не измеряли
+    state: "level",
+    text: `Уровень после кабеля отличается на ${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)} дБ. Это может быть внешняя обработка или обычная громкость устройства в Windows.`,
     deltaDb: delta,
   };
 }

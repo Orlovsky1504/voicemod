@@ -52,23 +52,16 @@ export function pitchShifterActive(pitchSemitones: number): boolean {
 }
 
 /**
- * Окно питч-шифтера (с). Средняя задержка шифтера ≈ половина окна.
+ * Окно питч-шифтера (с). Средняя задержка шифтера ≈ половина окна: 9 мс (14 мс при занижении ниже −5 полутонов).
  *
- * Раньше окно было фиксированным (20 мс, для сильного занижения 32 мс), то есть 10–16 мс задержки при ЛЮБОМ сдвиге.
- * Но задержка отвода меняется со скоростью |1 − ratio| отсчёта на отсчёт, поэтому «зерно» звука, которое слышно с одного отвода,
- * длится окно / |1 − ratio|. Для малых сдвигов зерно и так длинное, и окно можно сильно сократить, не ухудшая звук: достаточно,
- * чтобы зерно было ≈ 100 мс (в окне стенда: «Диктор −1,5», «SCP-049 −2», «Далек +1» — задержка 10 → ≈ 4–5 мс при том же качестве).
- * Для больших сдвигов действует верхняя граница (18 мс вверх, 28 мс при занижении ниже −5 полутонов): это на 1–2 мс короче
- * прежних 20/32 мс при небольшой потере чистоты (измерено на синтетическом голосе, см. CHANGELOG v1.14.0).
+ * Окно не укорачивается для малых сдвигов. В v1.14.0–v1.16.0 оно доходило до 8 мс, и «Диктор −1,5» и «SCP-049 −2» звучали
+ * заметно грязнее: чем короче окно, тем чаще перекрёстное затухание двух отводов и тем дальше энергия уходит от гармоник
+ * голоса. Выигрыш в 4–5 мс задержки этого не стоит (см. тест «чистота малых сдвигов»).
  */
-export const PITCH_WINDOW_MIN_SEC = 0.008;
-export const PITCH_WINDOW_MAX_UP_SEC = 0.018;
-export const PITCH_WINDOW_MAX_DOWN_SEC = 0.028;
-const PITCH_GRAIN_SEC = 0.1;
+export const PITCH_WINDOW_UP_SEC = 0.018;
+export const PITCH_WINDOW_DOWN_SEC = 0.028;
 export function pitchWindowSec(pitchSemitones: number): number {
-  const spread = Math.abs(Math.pow(2, pitchSemitones / 12) - 1);
-  const cap = pitchSemitones < -5 ? PITCH_WINDOW_MAX_DOWN_SEC : PITCH_WINDOW_MAX_UP_SEC;
-  return Math.min(cap, Math.max(PITCH_WINDOW_MIN_SEC, PITCH_GRAIN_SEC * spread));
+  return pitchSemitones < -5 ? PITCH_WINDOW_DOWN_SEC : PITCH_WINDOW_UP_SEC;
 }
 /** Средняя задержка питч-шифтера (мс) при данном сдвиге тона. */
 export function pitchLatencyMs(pitchSemitones: number): number {

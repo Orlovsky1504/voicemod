@@ -105,6 +105,17 @@ export async function getShellInfo(): Promise<ShellInfo | null> {
   }
 }
 
+/** Просили ли «Запустить голос» из меню значка, пока окна не было (ответ «да» выдаётся один раз). */
+export async function takeStartRequest(): Promise<boolean> {
+  const invoke = getInvoke();
+  if (!invoke) return false;
+  try {
+    return (await invoke("shell_take_start_request")) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Включает / выключает автозапуск с Windows. Возвращает фактическое состояние; при ошибке бросает исключение. */
 export async function setAutostart(enabled: boolean): Promise<boolean> {
   const invoke = getInvoke();

@@ -182,9 +182,17 @@ pub fn toggle_headless() -> bool {
     }
     let last = lock(&LAST).clone();
     match last {
-        Some((config, controls)) => start(config, controls).is_ok(),
-        None => false,
+        // тестовый режим из трея не поднимаем: «Запустить голос» — это голос в кабель, а не прослушивание себя
+        Some((config, controls)) if !config.preview => start(config, controls).is_ok(),
+        _ => false,
     }
+}
+
+/// Настройки в окне изменились при остановленном прямом тракте — запомненный запуск устарел. Запуск из трея тогда идёт
+/// через страницу, с актуальными настройками (см. `shell::tray_toggle`).
+#[tauri::command]
+pub fn engine_forget() {
+    *lock(&LAST) = None;
 }
 
 #[tauri::command]

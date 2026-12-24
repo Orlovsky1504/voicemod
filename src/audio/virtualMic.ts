@@ -19,7 +19,12 @@ export interface DeviceLike {
   label: string;
 }
 
-const VIRTUAL_RE = /cable|vb-audio|voicemeeter|\bvac\b|virtual audio|virtual cable|virtual mic|blackhole|loopback|soundflower/i;
+/**
+ * Только названия виртуальных устройств. Одного слова «cable» мало: колонки и звуковые карты «… USB Audio Cable»,
+ * «Cable Matters …» — обычное железо, и голос в них не должен считаться ушедшим «в кабель».
+ */
+const VIRTUAL_RE =
+  /\bcable(-[a-z])?\s+(input|output|in\s+\d+)|vb-?audio|vb-?cable|hi-?fi\s*cable|voicemeeter|\bvac\b|virtual\s+(audio|cable|mic)|blackhole|loopback|soundflower/i;
 
 /** Название без префикса «Default - » и без хвоста «(046d:0825)». */
 export function cleanLabel(label: string): string {
@@ -38,6 +43,25 @@ export function isVirtualLabel(label: string): boolean {
   return VIRTUAL_RE.test(String(label ?? ""));
 }
 
+/**
+ * Имя устройства для Windows-части. Она ищет устройства по названию, поэтому для второго и следующих одноимённых
+ * (два одинаковых USB-микрофона) добавляется номер: «Название|vm-nth=1» (разбирает `split_nth` в native_mic.rs).
+ * `devices` — полный список одного вида (только входы или только выходы) в порядке браузера.
+ */
+export function nativeDeviceName(devices: readonly (DeviceLike & { groupId?: string })[], id: string): string {
+  let target = devices.find((d) => d.deviceId === id);
+  if (!target) return "";
+  const key = (d: DeviceLike) => cleanLabel(d.label).toLowerCase();
+  const real = devices.filter((d) => !isAliasDevice(d));
+  if (isAliasDevice(target)) {
+    // «Default - …» указывает на конкретное устройство — находим его по группе, иначе взяли бы первое из одноимённых
+    const alias = target;
+    target = real.find((d) => !!alias.groupId && d.groupId === alias.groupId && key(d) === key(alias)) ?? alias;
+  }
+  const nth = real.filter((d) => key(d) === key(target!)).findIndex((d) => d.deviceId === target!.deviceId);
+  return cleanLabel(target.label) + (nth > 0 ? `|vm-nth=${nth}` : "");
+}
+
 /** Виртуальное устройство воспроизведения («CABLE Input») — сюда приложение отдаёт голос. */
 export function isVirtualSink(d: DeviceLike): boolean {
   return isVirtualLabel(d.label);
@@ -53,8 +77,10 @@ export function isVirtualSource(d: DeviceLike): boolean {
  * «Wave Out Mix», loopback, «Speakers/Динамики» в названии входа. Если взять такой вход «микрофоном»,
  * приложение будет обрабатывать звук колонок вместо голоса.
  */
+// Одно слово «микшер» — не признак: так называют и настоящие микрофоны («Микрофон (USB-микшер)»). Записью динамиков
+// считаются «стерео микшер», «микшер воспроизведения» и вход, который называется просто «Микшер» (возможно, с картой Realtek).
 const SPEAKER_STRONG_RE =
-  /stereo\s*mix|стерео\s*микшер|what\s*u\s*hear|what\s*you\s*hear|wave\s*out|loop-?back|monitor of|микшер|смешанн|mixage\s*stéréo|mezcla\s*est[eé]reo|stereo-?mix/i;
+  /stereo[\s-]*mix|стерео[\s-]*микшер|микшер\s+(стерео|воспроизвед)|^\s*микшер\s*(\((realtek|high definition)[^)]*\))?\s*$|what\s*u\s*hear|what\s*you\s*hear|wave\s*out|loop-?back|monitor of|смешанн|mixage\s*stéréo|mezcla\s*est[eé]reo/i;
 /** «Speakers / Динамики / Колонки» без слова «микрофон»: запись динамиков. Если слово «микрофон» есть («Conference Speaker Mic»), это настоящий микрофон. */
 const SPEAKER_WEAK_RE = /speakers?\b|динамик|колонк/i;
 

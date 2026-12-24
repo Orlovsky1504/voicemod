@@ -115,6 +115,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_mode,
             shell::shell_info,
+            shell::shell_take_start_request,
             shell::shell_set_autostart,
             shell::shell_set_close_to_tray,
             shell::shell_hide_to_tray,
@@ -130,6 +131,7 @@ fn main() {
             shell::shell_set_unloadable,
             live::engine_start,
             live::engine_stop,
+            live::engine_forget,
             live::engine_update,
             live::engine_set_meta,
             live::engine_state,

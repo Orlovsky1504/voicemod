@@ -287,32 +287,46 @@ describe("задержка: уменьшенные запасы", () => {
     expect(typeof last.underruns).toBe("number");
   });
 
-  it("окно питч-шифтера: большие сдвиги ≤ 18/28 мс, малые — заметно короче (задержка падает с ~10 до ~4–5 мс)", () => {
-    expect(pitchWindowSec(3)).toBeLessThanOrEqual(0.018);
-    expect(pitchWindowSec(11)).toBeLessThanOrEqual(0.018);
-    expect(pitchWindowSec(-8)).toBeLessThanOrEqual(0.028);
-    expect(pitchWindowSec(-8)).toBeGreaterThan(pitchWindowSec(3)); // для низкого голоса окно длиннее
-    expect(pitchLatencyMs(3)).toBeLessThanOrEqual(9);
-    expect(pitchLatencyMs(-8)).toBeLessThanOrEqual(14);
-    // малые сдвиги («Диктор» −1,5, «SCP-049» −2, «Далек» +1): раньше 10 мс, теперь в разы короче
-    expect(pitchLatencyMs(-1.5)).toBeLessThan(5);
-    expect(pitchLatencyMs(-2)).toBeLessThan(6);
-    expect(pitchLatencyMs(1)).toBeLessThan(4.5);
+  it("окно питч-шифтера: 18 мс, при сильном занижении 28 мс", () => {
+    for (let s = -12; s <= 12; s += 0.25) expect(pitchWindowSec(s)).toBe(s < -5 ? 0.028 : 0.018);
+    expect(pitchLatencyMs(-1.5)).toBe(9);
+    expect(pitchLatencyMs(-8)).toBe(14);
   });
 
-  it("окно растёт вместе со сдвигом и не выходит за границы", () => {
-    let prev = 0;
-    for (const s of [0.05, 0.5, 1, 2, 3, 4, 6, 12]) {
-      const w = pitchWindowSec(s);
-      expect(w).toBeGreaterThanOrEqual(prev);
-      expect(w).toBeGreaterThanOrEqual(0.008);
-      prev = w;
+  it.each([-1.5, -2, 1])("чистота малых сдвигов (%d полутона): большая часть энергии остаётся у гармоник голоса", (semis) => {
+    const ratio = Math.pow(2, semis / 12);
+    // доля энергии в пределах ±2 Гц от правильных гармоник, в среднем по разным высотам голоса
+    let sum = 0;
+    const count = 12;
+    for (let v = 0; v < count; v++) {
+      const f0 = 91 + ((v * 47.37) % 150);
+      const inp = new Float32Array(SR * 2);
+      for (let i = 0; i < inp.length; i++) for (let h = 1; h <= 4; h++) inp[i] += (0.15 * Math.sin((2 * Math.PI * f0 * h * i) / SR)) / h;
+      const proc = new (loadProcessors()[WORKLET_NAME])();
+      const out = new Float32Array(inp.length);
+      for (let o = 0; o + 128 <= inp.length; o += 128) {
+        const block = new Float32Array(128);
+        proc.process([[inp.subarray(o, o + 128)]], [[block]], { ratio: [ratio], window: [pitchWindowSec(semis)] });
+        out.set(block, o);
+      }
+      let total = 0;
+      for (let i = 0; i < SR; i++) total += out[SR / 2 + i] ** 2;
+      let good = 0;
+      for (let h = 1; h <= 4; h++) {
+        for (let d = -2; d <= 2; d++) {
+          const step = (2 * Math.PI * (f0 * h * ratio + d)) / SR;
+          let re = 0, im = 0;
+          for (let i = 0; i < SR; i++) {
+            const x = out[SR / 2 + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / SR));
+            re += x * Math.cos(step * i);
+            im += x * Math.sin(step * i);
+          }
+          good += re * re + im * im;
+        }
+      }
+      sum += good / ((total * SR * 0.375) / 2);
     }
-    for (let s = -12; s <= 12; s += 0.25) {
-      const w = pitchWindowSec(s);
-      expect(w).toBeGreaterThanOrEqual(0.008);
-      expect(w).toBeLessThanOrEqual(0.028);
-    }
+    expect(sum / count).toBeGreaterThan(0.4); // с окном 8–11 мс было 0,19–0,37
   });
 
   it("смена окна на ходу сглажена: смена пресета не даёт скачка сигнала", () => {

@@ -5,6 +5,7 @@
 // Звук берётся из уже запущенного голоса (тот же тракт, что услышит подавитель) либо — если голос выключен —
 // из отдельного короткого захвата микрофона.
 
+import { nativeDeviceName } from "./virtualMic";
 import { analyzeClicks, ClickAnalysis, ClickEvent, ClickKind } from "./clickProfile";
 import { CLICK_GATE_SOURCE, TAP_NAME } from "./clickGateWorklet";
 import { NATIVE_FEED_NAME, WORKLET_SOURCE } from "./worklet";
@@ -135,7 +136,9 @@ export async function openStandaloneTap(inputId: string, onChunk: (c: Float32Arr
   }
   if (preferNative) {
     // название нужно Windows, чтобы открыть тот же микрофон; браузерный поток после этого не нужен
-    const label = stream.getAudioTracks()[0]?.label ?? "";
+    const track = stream.getAudioTracks()[0];
+    const inputs = (await navigator.mediaDevices.enumerateDevices?.().catch(() => []))?.filter((d) => d.kind === "audioinput") ?? [];
+    const label = nativeDeviceName(inputs, track?.getSettings?.().deviceId ?? "") || (track?.label ?? "");
     const nat = await openNativeTap(label, onChunk);
     if (nat) {
       stream.getTracks().forEach((t) => t.stop());
