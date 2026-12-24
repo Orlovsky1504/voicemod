@@ -65,6 +65,14 @@ fn ps_quote(s: &str) -> String {
     out
 }
 
+/// Полный путь к PowerShell из Windows. По одному имени Rust сначала ищет программу в папке самого приложения:
+/// портативный .exe часто лежит в «Загрузках», и подброшенный туда `powershell.exe` запустился бы вместо системного.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn powershell_path(system_root: Option<std::ffi::OsString>) -> std::path::PathBuf {
+    let root = system_root.filter(|r| !r.is_empty()).unwrap_or_else(|| "C:\\Windows".into());
+    std::path::PathBuf::from(root).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe")
+}
+
 #[cfg(windows)]
 fn install_blocking() -> Result<InstallOutcome, String> {
     use std::os::windows::process::CommandExt;
@@ -75,7 +83,7 @@ fn install_blocking() -> Result<InstallOutcome, String> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     fn powershell(script: &str) -> Result<std::process::Output, String> {
-        Command::new("powershell.exe")
+        Command::new(powershell_path(std::env::var_os("SystemRoot")))
             .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
@@ -172,6 +180,16 @@ pub async fn vbcable_install() -> Result<InstallOutcome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powershell_is_taken_from_windows_not_from_app_folder() {
+        for root in [None, Some("".into()), Some("C:\\Windows".into())] {
+            let p = powershell_path(root);
+            assert!(p.components().count() > 4, "нужен полный путь: {p:?}");
+            assert!(p.ends_with("powershell.exe"));
+            assert!(p.to_string_lossy().starts_with("C:\\Windows"));
+        }
+    }
 
     #[test]
     fn quotes_single_quotes_for_powershell() {

@@ -1263,7 +1263,7 @@ export class VoiceEngine {
     if (this.live && l0) {
       const parts = { capture: l0.captureMs, queue: 0, pitch: l0.pitchMs, gate: l0.gateMs, base: 0, output: l0.renderMs };
       const total = Math.round(Object.values(parts).reduce((a, b) => a + b, 0));
-      return { total, parts, outputKnown: this.preview || l0.renderMs > 0, underruns: l0.underruns };
+      return { total, parts, outputKnown: l0.renderMs > 0, underruns: l0.underruns };
     }
     const ctx = this.ctx;
     if (!this.running || !ctx) return null;

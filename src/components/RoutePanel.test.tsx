@@ -75,3 +75,24 @@ describe("вкладка «Маршрут»: подсказка про микр�
     expect(html).not.toContain("а не в виртуальный кабель");
   });
 });
+
+describe("вкладка «Маршрут»: замечания проверки 1.16.2", () => {
+  const off = decideNoiseSuppression(false, []);
+
+  it("шумодав при остановленном голосе — одно предупреждение, а не два", () => {
+    const html = renderToStaticMarkup(<RoutePanel {...base} directEngine setDirectEngine={noop} noiseSuppression noise={decideNoiseSuppression(true, [])} />);
+    expect(html.split("Шумоподавление браузера включено").length - 1).toBe(1);
+    expect(html).toContain("прямой тракт не используется");
+  });
+
+  it("значок захвата не утверждает, что Equalizer APO работает", () => {
+    const html = renderToStaticMarkup(<RoutePanel {...base} running captureMode="native" noiseSuppression={false} noise={off} />);
+    expect(html).toContain("APO не обходится");
+    expect(html).not.toContain("APO работает");
+  });
+
+  it("при остановленном голосе нет предупреждения о лишней обработке браузера", () => {
+    const html = renderToStaticMarkup(<RoutePanel {...base} micProcessing={{ autoGainControl: true }} noiseSuppression={false} noise={off} />);
+    expect(html).not.toContain("Браузер применил обработку");
+  });
+});
