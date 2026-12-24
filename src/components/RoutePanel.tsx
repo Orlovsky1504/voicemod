@@ -137,7 +137,7 @@ export function RoutePanel(p: Props) {
           subtitle="Equalizer APO, «Улучшения» драйвера и другие системные обработчики действуют только на обычный (не raw) захват"
           right={
             p.captureMode === "native" ? (
-              <Badge tone="ok">через Windows · APO работает</Badge>
+              <Badge tone="info">обычный захват · APO не обходится</Badge>
             ) : p.captureMode === "browser" && p.nativeAvail ? (
               <Badge tone="warn">raw · APO обходится</Badge>
             ) : undefined
@@ -161,9 +161,6 @@ export function RoutePanel(p: Props) {
                 />
               )}
               {p.live && <Badge tone="ok">прямой тракт работает</Badge>}
-              {p.directEngine && p.nativeCapture && p.noise.effective && (
-                <Notice tone="warn">Шумоподавление браузера включено — прямой тракт не используется.</Notice>
-              )}
               {p.captureMode === "native" && (
                 <Notice tone="info">
                   Микрофон «{p.nativeDevice || "по умолчанию"}» читается средствами Windows: Equalizer APO и другие обработчики, установленные на этом
@@ -171,8 +168,11 @@ export function RoutePanel(p: Props) {
                 </Notice>
               )}
               {p.captureNote && <Notice tone="warn">{p.captureNote}</Notice>}
-              {!p.running && p.nativeCapture && p.noise.effective && (
-                <Notice tone="warn">Шумоподавление браузера включено — при нём микрофон читается напрямую (raw), и Equalizer APO обходится. Выключите его.</Notice>
+              {p.nativeCapture && p.noise.effective && (!p.running || p.directEngine) && (
+                <Notice tone="warn">
+                  Шумоподавление браузера включено — при нём микрофон читается напрямую (raw), Equalizer APO обходится
+                  {p.directEngine ? ", а прямой тракт не используется" : ""}. Выключите его.
+                </Notice>
               )}
             </div>
           ) : (

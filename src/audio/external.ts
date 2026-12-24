@@ -308,3 +308,45 @@ export function processingVerdict(outDb: number, postDb: number): ProcessingVerd
     deltaDb: delta,
   };
 }
+
+/** Замеры идут раз в 100 мс: окно сравнения — 8 с, вывод делается не раньше, чем в нём накопится 3 с голоса. */
+export const COMPARE_WINDOW_TICKS = 80;
+export const COMPARE_MIN_VOICE_TICKS = 30;
+/** Ниже этого уровня выхода замер не считается голосом. */
+const VOICE_FLOOR_ENERGY = Math.pow(10, -55 / 10);
+
+/**
+ * Сравнение уровней «выход приложения» и «после кабеля» по общему окну.
+ *
+ * Сигнал «после кабеля» отстаёт (буферы кабеля и второго захвата). Два экспоненциальных средних в начале речи из-за этого
+ * расходились на 1–3 дБ, и разница показывалась без всякой внешней обработки. Здесь обе суммы берутся по одним и тем же
+ * замерам, а вывод делается только по достаточному количеству голоса — вклад отставания на краях окна мал.
+ */
+export function createLevelComparer() {
+  const ring: { out: number; post: number }[] = [];
+  return {
+    reset() {
+      ring.length = 0;
+    },
+    /** `out` и `post` — RMS 0..1. */
+    push(out: number, post: number) {
+      ring.push({ out: out * out, post: post * post });
+      if (ring.length > COMPARE_WINDOW_TICKS) ring.shift();
+    },
+    verdict(): ProcessingVerdict {
+      let out = 0;
+      let post = 0;
+      let voice = 0;
+      for (const t of ring) {
+        out += t.out;
+        post += t.post;
+        if (t.out >= VOICE_FLOOR_ENERGY) voice++;
+      }
+      if (voice === 0) return processingVerdict(-Infinity, -Infinity);
+      if (voice < COMPARE_MIN_VOICE_TICKS) return { state: "waiting", text: "Измеряю — говорите ещё несколько секунд" };
+      // общий делитель не меняет разницу, но паузы в речи не превращают её в «тишину»
+      const db = (e: number) => (e > 0 ? 10 * Math.log10(e / voice) : -Infinity);
+      return processingVerdict(db(out), db(post));
+    },
+  };
+}

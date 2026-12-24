@@ -11,7 +11,7 @@ import {
   findPostCapture,
   getProcessor,
   isDeviceLevelPre,
-  processingVerdict,
+  createLevelComparer,
 } from "@/audio/external";
 import { Badge, Card, Meter, Notice, Segmented, Select, Toggle } from "./ui";
 import { cleanLabel, isAliasDevice } from "@/audio/virtualMic";
@@ -42,8 +42,6 @@ interface Props {
 
 const STAGE_LABEL: Record<Stage, string> = { pre: "До приложения", post: "После приложения" };
 
-const toDb = (e: number) => (e > 0 ? 10 * Math.log10(e) : -Infinity);
-
 const VERDICT_TONE: Record<ProcessingVerdict["state"], "ok" | "warn" | "bad" | "neutral"> = {
   level: "neutral",
   unchanged: "warn",
@@ -71,22 +69,19 @@ function PostCheck(p: Props) {
   const auto = findPostCapture(p.inputs);
 
   useEffect(() => {
-    let eOut = 0;
-    let ePost = 0;
+    const compare = createLevelComparer();
     let tick = 0;
     const id = setInterval(() => {
       if (document.hidden) return; // окно в трее — измерять и перерисовывать некому
       const act = activeRef.current();
       setActive((v) => (v === act ? v : act));
       if (!p.running || !act) {
-        eOut = ePost = 0;
+        compare.reset();
         return;
       }
       const l = getRef.current();
-      // экспоненциальное усреднение энергии (~1.5 с): задержка кабеля не искажает сравнение
-      eOut = eOut * 0.94 + l.output * l.output * 0.06;
-      ePost = ePost * 0.94 + l.post * l.post * 0.06;
-      if (++tick % 5 === 0) setVerdict(processingVerdict(toDb(eOut), toDb(ePost)));
+      compare.push(l.output, l.post);
+      if (++tick % 5 === 0) setVerdict(compare.verdict());
     }, 100);
     return () => clearInterval(id);
   }, [p.running]);

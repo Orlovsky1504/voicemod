@@ -31,6 +31,7 @@ import { RouteKind, routeKindOf } from "@/audio/routeKind";
 import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
+import { coalesce } from "@/utils/coalesce";
 
 const STORE_KEY = "voicemod-studio-v1";
 /** Служебные отметки Windows-оболочки (не настройки голоса): например, «автозапуск уже включали при первом запуске». */
@@ -238,8 +239,13 @@ export default function App() {
       }
     };
     refreshDevices();
-    navigator.mediaDevices?.addEventListener?.("devicechange", onChange);
-    return () => navigator.mediaDevices?.removeEventListener?.("devicechange", onChange);
+    // Windows присылает devicechange пачками (по событию на каждый конец устройства) — опрашиваем не на каждое
+    const onDeviceChange = coalesce(() => void onChange(), 250);
+    navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
+    return () => {
+      onDeviceChange.cancel();
+      navigator.mediaDevices?.removeEventListener?.("devicechange", onDeviceChange);
+    };
   }, [refreshDevices, eng, rearmAutoRun]);
 
   // авто-выбор виртуального микрофона (CABLE Input): первый запуск, смена ПК, устаревший id
