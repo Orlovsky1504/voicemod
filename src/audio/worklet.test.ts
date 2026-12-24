@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MONITOR_MAX_PREBUFFER_MS, MONITOR_PREBUFFER_MS, MONITOR_RX_NAME, MONITOR_SOURCE, MONITOR_TX_NAME, NATIVE_FEED_FLOOR_MS, NATIVE_FEED_MAX_PREBUFFER_MS, NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, PITCH_BYPASS_EPS, pitchLatencyMs, pitchShifterActive, pitchWindowSec } from "./worklet";
+import { MONITOR_MAX_PREBUFFER_MS, MONITOR_PREBUFFER_MS, MONITOR_RX_NAME, MONITOR_SOURCE, MONITOR_TX_NAME, NATIVE_FEED_FLOOR_MS, NATIVE_FEED_MAX_PREBUFFER_MS, NATIVE_FEED_NAME, NATIVE_FEED_PREBUFFER_MS, WORKLET_NAME, WORKLET_SOURCE, PITCH_BYPASS_EPS, pitchLatencyMs, pitchShifterActive, pitchWindowSec, nativeFeedTuning } from "./worklet";
 
 const SR = 48000;
 
@@ -482,5 +482,82 @@ describe("прослушивание себя (MonitorTx → MonitorRx)", () => 
     const hz = zc / (tail.length / 48000);
     expect(hz).toBeGreaterThan(390);
     expect(hz).toBeLessThan(410);
+  });
+});
+
+describe("приёмник при малом периоде захвата (IAudioClient3)", () => {
+  /** Блоки по `block` отсчётов приходят вовремя или с дрожанием главного потока; возвращает среднюю глубину очереди (мс). */
+  function run(block: number, options: object, jitterMs: number, seconds = 60) {
+    const Ctor = loadProcessors()[NATIVE_FEED_NAME];
+    const proc = new Ctor({ processorOptions: { sourceRate: SR, ...options } });
+    let seed = 7;
+    const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+    let k = 1;
+    let due = block / SR;
+    let depth = 0;
+    let n = 0;
+    let lateUnderruns = 0;
+    for (let t = 0; t < seconds; t += 128 / SR) {
+      while (due <= t) {
+        proc.port.onmessage({ data: new Float32Array(block) });
+        k++;
+        due = Math.max(due, (k * block) / SR + (rnd() * jitterMs) / 1000);
+      }
+      const before = proc.underruns;
+      proc.process([], [[new Float32Array(128)]], {});
+      if (t > 20) {
+        lateUnderruns += proc.underruns - before;
+        depth += ((proc.w - proc.r) / SR) * 1000;
+        n++;
+      }
+    }
+    return { depthMs: depth / n, lateUnderruns };
+  }
+
+  it("при периоде 10 мс настройки прежние, при 2,7 мс — меньше", () => {
+    expect(nativeFeedTuning(0)).toEqual({ prebufferMs: NATIVE_FEED_PREBUFFER_MS, floorMs: NATIVE_FEED_FLOOR_MS, stepMs: 10 });
+    expect(nativeFeedTuning(10)).toEqual(nativeFeedTuning(0));
+    const small = nativeFeedTuning(128 / 48);
+    expect(small.prebufferMs).toBeLessThan(NATIVE_FEED_PREBUFFER_MS);
+    expect(small.floorMs).toBeLessThan(NATIVE_FEED_FLOOR_MS);
+  });
+
+  it("очередь заметно короче, чем при 10 мс, и без обрывов — в тишине и при дрожании доставки 2 мс", () => {
+    for (const jitter of [0, 2]) {
+      const before = run(480, nativeFeedTuning(10), jitter);
+      const after = run(128, nativeFeedTuning(128 / 48), jitter);
+      console.log(`jitter ${jitter} ms: queue ${before.depthMs.toFixed(1)} -> ${after.depthMs.toFixed(1)} ms`);
+      expect(after.depthMs).toBeLessThan(before.depthMs - 2);
+      expect(after.lateUnderruns).toBe(0);
+    }
+  });
+});
+
+describe("приёмник не копит задержку", () => {
+  const depthMs = (proc: any) => ((proc.w - proc.r) / SR) * 1000;
+  const make = () => {
+    const Ctor = loadProcessors()[NATIVE_FEED_NAME];
+    const proc = new Ctor({ processorOptions: { sourceRate: SR, ...nativeFeedTuning(128 / 48) } });
+    return { proc, push: (n: number) => proc.port.onmessage({ data: new Float32Array(n) }), pull: () => proc.process([], [[new Float32Array(128)]], {}) };
+  };
+
+  it("накопившееся до старта (пока строился граф) отбрасывается, а не играется с опозданием", () => {
+    const f = make();
+    for (let i = 0; i < 40; i++) f.push(128); // ≈ 107 мс мелкими блоками, как от оболочки
+    f.pull();
+    expect(depthMs(f.proc)).toBeLessThan(15);
+  });
+
+  it("пачка после подвисания окна отрезается за секунду-две", () => {
+    const f = make();
+    let fed = 0;
+    const step = (i: number) => {
+      while (fed < (i + 1) * 128 + 256) { f.push(128); fed += 128; }
+      f.pull();
+    };
+    for (let i = 0; i < 2000; i++) step(i);
+    f.push(2880); // +60 мс разом
+    for (let i = 2000; i < 2900; i++) step(i); // ≈ 2,4 с
+    expect(depthMs(f.proc)).toBeLessThan(15);
   });
 });

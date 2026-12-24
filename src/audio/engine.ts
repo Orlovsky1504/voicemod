@@ -4,14 +4,14 @@ import {
   MONITOR_SOURCE,
   MONITOR_TX_NAME,
   NATIVE_FEED_NAME,
-  NATIVE_FEED_PREBUFFER_MS,
   WORKLET_NAME,
   WORKLET_SOURCE,
+  nativeFeedTuning,
   pitchLatencyMs,
   pitchShifterActive,
   pitchWindowSec,
 } from "./worklet";
-import { LatencyInfo, computeLatency, shaperLatencyMs, shaperOversample } from "./latency";
+import { LatencyInfo, computeLatency } from "./latency";
 import { CLICK_GATE_SOURCE, GATE_LATENCY_SAMPLES, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
 import { sanitizeParams } from "./sanitize";
@@ -223,6 +223,13 @@ export class VoiceEngine {
   gateClicks = 0;
 
   private stream: MediaStream | null = null;
+  /** Устройство открытого микрофона (браузерные дорожки в режиме Windows-захвата уже остановлены). */
+  private micDeviceId = "";
+  /** Номер своего захвата в оболочке; null — захвата нет. */
+  private nativeSession: number | null = null;
+  /** Период захвата Windows (мс); 0 — неизвестен. */
+  private captureBlockMs = 0;
+  private captureWatchdog: ReturnType<typeof setInterval> | null = null;
   private source: AudioNode | null = null;
   private inputGain!: GainNode;
   private gateNode: AudioWorkletNode | null = null;
@@ -241,10 +248,6 @@ export class VoiceEngine {
   private ringDry!: GainNode;
   private ringSum!: GainNode;
   private shaper!: WaveShaperNode;
-  /** Прямая ветка мимо шейпера (0 мс) и «мокрая» через шейпер (+4 мс): между ними плавный кроссфейд при включении искажения. */
-  private shaperDirect!: GainNode;
-  private shaperWet!: GainNode;
-  private shaperSum!: GainNode;
   private radioDry!: GainNode;
   private radioHp!: BiquadFilterNode;
   private radioHp2!: BiquadFilterNode;
@@ -412,6 +415,7 @@ export class VoiceEngine {
     this.strictRoute = virtualOnly;
     const stream = await this.openPhysicalMic(opts);
     this.stream = stream; // сразу запоминаем — stop() освободит микрофон, даже если проверка маршрута упадёт
+    this.micDeviceId = stream.getAudioTracks()[0]?.getSettings?.().deviceId ?? "";
     this.virtualMicId = preview ? "" : await this.resolveVirtualMic(opts);
     // обработанный микрофон программы (VoiceMeeter Output и т. п.) + выход в ту же программу = петля
     if (wouldLoop(this.micLabel, this.virtualMicLabel)) throw new VirtualMicError("loop");
@@ -487,14 +491,8 @@ export class VoiceEngine {
 
     // дисторшн
     this.shaper = ctx.createWaveShaper();
-    // Передискретизация WaveShaper даёт задержку 2,7 мс (2x) / 4 мс (4x) ДАЖЕ без кривой (измерено в Chromium), а смена
-    // oversample на ходу даёт щелчок (≈ 0,6 от амплитуды). Поэтому шейпер всегда «4x», но стоит в ПАРАЛЛЕЛЬНОЙ ветке:
-    // пока искажение выключено, звук идёт прямой веткой (0 мс), при включении ветки плавно меняются местами (applyParams).
-    this.shaper.oversample = "4x";
-    this.shaperDirect = ctx.createGain();
-    this.shaperWet = ctx.createGain();
-    this.shaperWet.gain.value = 0;
-    this.shaperSum = ctx.createGain();
+    // Без передискретизации: «4x» добавлял 192 отсчёта (4 мс) задержки. Пока искажение выключено, кривой нет (сигнал идёт как есть).
+    this.shaper.oversample = "none";
 
     // «рация»: полоса 400–2800 Гц (две ступени по краям — крутой срез), пик на средних, сильное сжатие.
     // При radioBand = 0 идёт только прямая ветка, сигнал не меняется.
@@ -583,14 +581,10 @@ export class VoiceEngine {
     this.ringDry.connect(this.ringSum);
     this.ringWet.connect(this.ringSum);
     // distortion
-    this.ringSum.connect(this.shaperDirect);
     this.ringSum.connect(this.shaper);
-    this.shaper.connect(this.shaperWet);
-    this.shaperDirect.connect(this.shaperSum);
-    this.shaperWet.connect(this.shaperSum);
     // radio
-    this.shaperSum.connect(this.radioDry);
-    this.shaperSum.connect(this.radioHp);
+    this.shaper.connect(this.radioDry);
+    this.shaper.connect(this.radioHp);
     this.radioHp.connect(this.radioHp2);
     this.radioHp2.connect(this.radioSat);
     this.radioSat.connect(this.radioLp);
@@ -724,32 +718,56 @@ export class VoiceEngine {
       return viaBrowser();
     }
 
+    // Сначала минимальный период; если драйвер открылся, но звук не пошёл, — обычный способ, и только потом браузер
+    let failure: unknown;
+    for (const lowLatency of [true, false]) {
+      try {
+        const native = await this.openNativeFeed(ctx, stream, lowLatency);
+        if (!native) return viaBrowser(); // голос остановили, пока открывался микрофон
+        return native;
+      } catch (e) {
+        failure = e;
+      }
+    }
+    this.captureNote = `Не удалось прочитать микрофон средствами Windows (${(failure as Error)?.message ?? failure}). Микрофон читает браузерная часть (raw-режим) — Equalizer APO на нём не применяется.`;
+    return viaBrowser();
+  }
+
+  /** Один захват через Windows. `null` — контекст за это время закрыли; ошибка — звук не пошёл. */
+  private async openNativeFeed(ctx: SinkContext, stream: MediaStream, lowLatency: boolean): Promise<AudioNode | null> {
     let node: AudioWorkletNode | null = null;
     const pending: Float32Array[] = [];
     let pendingLen = 0;
-    let gotAudio = false;
+    let chunks = 0;
+    let session: number | null = null;
     let onFirst: () => void = () => undefined;
     const first = new Promise<void>((res) => (onFirst = res));
     try {
       const label = stream.getAudioTracks()[0]?.label ?? "";
-      const info = await startNativeMic(label, (chunk) => {
-        gotAudio = true;
-        onFirst();
-        if (node) node.port.postMessage(chunk, [chunk.buffer]);
-        else if (pendingLen < 96000) {
-          pending.push(chunk);
-          pendingLen += chunk.length;
-        }
-      });
+      const info = await startNativeMic(
+        label,
+        (chunk) => {
+          chunks++;
+          onFirst();
+          if (node) node.port.postMessage(chunk, [chunk.buffer]);
+          else if (pendingLen < 96000) {
+            pending.push(chunk);
+            pendingLen += chunk.length;
+          }
+        },
+        { lowLatency, onLost: () => this.captureLost(ctx, session) },
+      );
+      session = info.session;
       if (ctx.state === "closed" || this.ctx !== ctx) {
-        await stopNativeMic();
-        return viaBrowser();
+        await stopNativeMic(info.session);
+        return null;
       }
+      const blockMs = info.periodFrames > 0 ? (info.periodFrames / info.sampleRate) * 1000 : 0;
       node = new AudioWorkletNode(ctx, NATIVE_FEED_NAME, {
         numberOfInputs: 0,
         numberOfOutputs: 1,
         outputChannelCount: [1],
-        processorOptions: { sourceRate: info.sampleRate },
+        processorOptions: { sourceRate: info.sampleRate, ...nativeFeedTuning(blockMs) },
       });
       // отчёты приёмника: реальная глубина очереди для индикатора задержки (сглаживаем, чтобы цифра не дёргалась)
       node.port.onmessage = (e: MessageEvent) => {
@@ -763,24 +781,50 @@ export class VoiceEngine {
         };
       };
       for (const c of pending.splice(0)) node.port.postMessage(c, [c.buffer]);
-      await Promise.race([first, new Promise<void>((res) => setTimeout(res, 2500))]);
-      if (!gotAudio) {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([first, new Promise<void>((res) => (timeout = setTimeout(res, 2500)))]);
+      clearTimeout(timeout);
+      if (!chunks) {
         throw new Error("Windows не отдаёт звук с микрофона. Проверьте «Параметры → Конфиденциальность → Микрофон → Разрешить классическим приложениям доступ к микрофону».");
       }
+      this.nativeSession = info.session;
+      this.captureBlockMs = blockMs;
       this.captureMode = "native";
       this.nativeDevice = info.device;
       if (info.device) this.micLabel = cleanLabel(info.device);
       // браузерные фильтры к такому звуку не применяются — их просто нет
       this.micProcessing = { noiseSuppression: false, autoGainControl: false, echoCancellation: false };
+      // Браузерный поток нужен был только для выбора устройства: дальше микрофон не читается дважды
+      stream.getTracks().forEach((t) => t.stop());
+      this.watchCapture(ctx, info.session, () => chunks);
       return node;
     } catch (e) {
       node?.disconnect();
       node?.port.close();
       node = null; // поздние блоки от закрываемого захвата больше не уходят в отключённый узел
-      await stopNativeMic();
-      this.captureNote = `Не удалось прочитать микрофон средствами Windows (${(e as Error)?.message ?? e}). Микрофон читает браузерная часть (raw-режим) — Equalizer APO на нём не применяется.`;
-      return viaBrowser();
+      if (session !== null) await stopNativeMic(session);
+      throw e;
     }
+  }
+
+  /** Захват Windows умер: честно останавливаем голос (раньше интерфейс продолжал показывать «В эфире» в тишине). */
+  private captureLost(ctx: SinkContext, session: number | null) {
+    if (!this.running || this.ctx !== ctx || session === null || session !== this.nativeSession) return;
+    void this.stop().then(() => this.onEnded?.());
+  }
+
+  /** Сторож: три секунды подряд без единого блока — захват умер, даже если Windows об этом не сообщила. */
+  private watchCapture(ctx: SinkContext, session: number, count: () => number) {
+    if (this.captureWatchdog) clearInterval(this.captureWatchdog);
+    let seen = count();
+    let quiet = 0;
+    // считаются такты, а не время: после сна компьютера один «длинный» такт не выглядит обрывом
+    this.captureWatchdog = setInterval(() => {
+      const now = count();
+      quiet = now === seen ? quiet + 1 : 0;
+      seen = now;
+      if (quiet >= 3) this.captureLost(ctx, session);
+    }, 1000);
   }
 
   /**
@@ -790,7 +834,7 @@ export class VoiceEngine {
    */
   private async openPostCapture(ctx: SinkContext, opts: StartOptions) {
     const id = opts.postCaptureId!;
-    if (id === opts.inputId || (this.stream?.getAudioTracks()[0]?.getSettings().deviceId === id)) {
+    if (id === opts.inputId || this.micDeviceId === id) {
       this.postError = "Устройство «после обработки» совпадает с микрофоном — выберите CABLE Output.";
       return;
     }
@@ -809,7 +853,7 @@ export class VoiceEngine {
       }
       // алиас «Default - …» мог указывать на сам микрофон — сверяем реально открытое устройство
       const openedId = stream.getAudioTracks()[0]?.getSettings?.().deviceId;
-      const micId = this.stream?.getAudioTracks()[0]?.getSettings?.().deviceId;
+      const micId = this.micDeviceId;
       if (openedId && micId && openedId === micId) {
         stream.getTracks().forEach((t) => t.stop());
         this.postError = "Устройство «после обработки» совпадает с микрофоном — выберите CABLE Output.";
@@ -900,7 +944,16 @@ export class VoiceEngine {
     const monitorClosed = this.closeMonitor();
     this.fallbackDest = null;
     stream?.getTracks().forEach((t) => t.stop());
-    await stopNativeMic();
+    const session = this.nativeSession;
+    this.nativeSession = null;
+    this.captureBlockMs = 0;
+    this.micDeviceId = "";
+    if (this.captureWatchdog) {
+      clearInterval(this.captureWatchdog);
+      this.captureWatchdog = null;
+    }
+    // останавливаем только свой захват: чужой (запись образцов щелчков) не трогаем
+    if (session !== null) await stopNativeMic(session);
     if (fallbackEl) {
       fallbackEl.pause();
       fallbackEl.srcObject = null;
@@ -945,9 +998,6 @@ export class VoiceEngine {
     g.ringDry = undefined;
     g.ringSum = undefined;
     g.shaper = undefined;
-    g.shaperDirect = undefined;
-    g.shaperWet = undefined;
-    g.shaperSum = undefined;
     g.radioDry = undefined;
     g.radioHp = undefined;
     g.radioHp2 = undefined;
@@ -1005,8 +1055,8 @@ export class VoiceEngine {
       trackMs: this.micTrackLatencyMs,
       pitchMs: effects && pitchShifterActive(pitch) ? pitchLatencyMs(pitch) : 0,
       gateMs: this.clickGate.enabled ? (GATE_LATENCY_SAMPLES / ctx.sampleRate) * 1000 : 0,
-      shaperMs: effects ? shaperLatencyMs(shaperOversample(this.params.distortion) === "none" ? "none" : this.shaper.oversample, ctx.sampleRate) : 0,
-      queueFallbackMs: NATIVE_FEED_PREBUFFER_MS,
+      blockMs: this.captureBlockMs,
+      queueFallbackMs: nativeFeedTuning(this.captureBlockMs).prebufferMs,
     });
     return { ...l, underruns: this.feedStats?.underruns ?? 0 };
   }
@@ -1065,10 +1115,6 @@ export class VoiceEngine {
       this.lastDistortion = p.distortion;
       this.shaper.curve = p.distortion < 0.001 ? null : makeDistortionCurve(p.distortion);
     }
-    const distOn = shaperOversample(p.distortion) !== "none";
-    sm(this.shaperWet.gain, distOn ? 1 : 0);
-    sm(this.shaperDirect.gain, distOn ? 0 : 1);
-
     sm(this.radioWet.gain, p.radioBand);
     sm(this.radioDry.gain, 1 - p.radioBand);
     sm(this.noiseGain.gain, p.radioNoise * 0.15);

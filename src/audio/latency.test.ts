@@ -1,22 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { BROWSER_CAPTURE_FALLBACK_MS, LatencyInfo, NATIVE_CAPTURE_BLOCK_MS, computeLatency, describeLatency, shaperLatencyMs, shaperOversample } from "./latency";
+import { BROWSER_CAPTURE_FALLBACK_MS, LatencyInfo, NATIVE_CAPTURE_BLOCK_MS, computeLatency, describeLatency } from "./latency";
 
-const base = { baseMs: 10, outputMs: 0, captureMode: "native" as const, queueMs: null, trackMs: 0, pitchMs: 0, gateMs: 0, shaperMs: 0, queueFallbackMs: 10 };
-
-describe("шейпер искажения: скрытая задержка передискретизации", () => {
-  it("Chromium даёт 4 мс на 4x и 2,67 мс на 2x при 48 кГц, 0 без передискретизации (измерено в OfflineAudioContext)", () => {
-    expect(shaperLatencyMs("none", 48000)).toBe(0);
-    expect(shaperLatencyMs("2x", 48000)).toBeCloseTo(2.667, 2);
-    expect(shaperLatencyMs("4x", 48000)).toBeCloseTo(4, 5);
-    expect(shaperLatencyMs("4x", 0)).toBe(0);
-  });
-  it("без искажения — «none» (0 мс), с искажением — «4x»", () => {
-    expect(shaperOversample(0)).toBe("none");
-    expect(shaperOversample(0.0005)).toBe("none");
-    expect(shaperOversample(0.12)).toBe("4x");
-    expect(shaperOversample(1)).toBe("4x");
-  });
-});
+const base = { baseMs: 10, outputMs: 0, captureMode: "native" as const, queueMs: null, trackMs: 0, pitchMs: 0, gateMs: 0, queueFallbackMs: 10 };
 
 describe("индикатор задержки", () => {
   it("Windows-захват: блок WASAPI (≈5 мс) + ИЗМЕРЕННАЯ очередь приёмника, а не константа", () => {
@@ -48,16 +33,21 @@ describe("индикатор задержки", () => {
     expect(unknown.outputKnown).toBe(false);
   });
 
-  it("скрытая задержка шейпера и остальные части складываются в итог", () => {
-    const l = computeLatency({ ...base, queueMs: 7, pitchMs: 10, gateMs: 10.7, shaperMs: 4, outputMs: 12 });
-    expect(l.total).toBe(Math.round(5 + 7 + 10 + 10.7 + 4 + 10 + 12));
+  it("все части складываются в итог; искажение задержки не добавляет", () => {
+    const l = computeLatency({ ...base, queueMs: 7, pitchMs: 10, gateMs: 10.7, outputMs: 12 });
+    expect(l.total).toBe(Math.round(5 + 7 + 10 + 10.7 + 10 + 12));
+    expect(Object.keys(l.parts)).not.toContain("shaper");
+  });
+
+  it("при известном периоде захвата берётся половина периода, а не 5 мс", () => {
+    expect(computeLatency({ ...base, blockMs: 128 / 48 }).parts.capture).toBeCloseTo(1.333, 2);
+    expect(computeLatency({ ...base, blockMs: 0 }).parts.capture).toBe(NATIVE_CAPTURE_BLOCK_MS);
   });
 
   it("подсказка перечисляет части и предупреждает об обрывах и о неизвестном выводе", () => {
-    const l: LatencyInfo = { ...computeLatency({ ...base, queueMs: 7, shaperMs: 4 }), underruns: 3 };
+    const l: LatencyInfo = { ...computeLatency({ ...base, queueMs: 7 }), underruns: 3 };
     const t = describeLatency(l);
     expect(t).toContain("очередь приёмника: 7 мс");
-    expect(t).toContain("искажение (передискретизация): 4 мс");
     expect(t).toContain("обрывов очереди с запуска: 3");
     expect(t).toContain("вывода системой не сообщена");
     expect(t).not.toContain("смена тона");

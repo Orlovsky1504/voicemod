@@ -861,7 +861,7 @@ export default function App() {
           <main className="min-w-0">
             {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} />}
             {tab === "clicks" && (
-              <ClickPanel running={running} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputId} getClicks={getGateClicks} native={nativeCapture && !nsEff} pre={preIds} />
+              <ClickPanel running={running} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputId} getClicks={getGateClicks} native={nativeCapture && !nsEff} pre={preIds} />
             )}
             {tab === "route" && (
               <RoutePanel

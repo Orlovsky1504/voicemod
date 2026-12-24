@@ -13,6 +13,25 @@ export interface NativeMicInfo {
   device: string;
   sampleRate: number;
   channels: number;
+  /** Номер захвата в оболочке: им останавливают именно свой захват (0 — не сообщён). */
+  session: number;
+  /** Период захвата в отсчётах; 0 — период Windows по умолчанию (≈ 10 мс). */
+  periodFrames: number;
+  /** Открыт с минимальным периодом (IAudioClient3). */
+  lowLatency: boolean;
+}
+
+export interface NativeMicOptions {
+  /** Просить минимальный период (по умолчанию да). */
+  lowLatency?: boolean;
+  /** Захват умер: устройство отключили, сменили его формат или перезапустилась служба звука Windows. */
+  onLost?: () => void;
+}
+
+/** Пустой блок от оболочки — сигнал «захват умер». */
+function isLostSignal(data: unknown): boolean {
+  if (data instanceof ArrayBuffer) return data.byteLength === 0;
+  return Array.isArray(data) && data.length === 0;
 }
 
 /** Из того, что пришло по IPC-каналу, делает блок сэмплов (моно, f32). */
@@ -30,6 +49,8 @@ export function toSamples(data: unknown): Float32Array | null {
  * (узел AudioWorklet и весь граф старого AudioContext). Без очистки каждый перезапуск голоса оставлял бы граф в памяти.
  */
 let activeChannel: Channel<unknown> | null = null;
+/** Номер захвата, которому принадлежит activeChannel. */
+let activeSession = 0;
 
 /** Отключает канал: больше никаких сообщений, колбэк снят с `window`, замыкание отпущено. */
 function releaseChannel(ch: Channel<unknown> | null) {
@@ -59,35 +80,55 @@ export async function nativeMicAvailable(): Promise<boolean> {
 
 /**
  * Запускает захват. `label` — название микрофона из браузера (пусто — микрофон по умолчанию).
- * Блоки сэмплов приходят в `onChunk` примерно каждые 10 мс.
+ * Блоки сэмплов приходят в `onChunk` раз в период захвата (≈ 3–10 мс).
  */
-export async function startNativeMic(label: string, onChunk: (samples: Float32Array) => void): Promise<NativeMicInfo> {
+export async function startNativeMic(
+  label: string,
+  onChunk: (samples: Float32Array) => void,
+  options: NativeMicOptions = {},
+): Promise<NativeMicInfo> {
   if (!isDesktop()) throw new Error("Захват через Windows доступен только в Windows-приложении.");
   releaseChannel(activeChannel); // прежний захват (если остался) больше не нужен
   const channel = new Channel<unknown>();
   activeChannel = channel;
+  activeSession = 0;
   channel.onmessage = (data) => {
+    if (isLostSignal(data)) return options.onLost?.();
     const s = toSamples(data);
     if (s) onChunk(s);
   };
   try {
-    const r = await invoke<Partial<NativeMicInfo>>("native_mic_start", { label, onData: channel });
+    const r = await invoke<Partial<NativeMicInfo>>("native_mic_start", { label, lowLatency: options.lowLatency !== false, onData: channel });
     const sampleRate = Number(r?.sampleRate);
     if (!Number.isFinite(sampleRate) || sampleRate < 8000 || sampleRate > 384000) throw new Error("Windows вернула неверную частоту дискретизации.");
-    return { device: String(r?.device ?? ""), sampleRate, channels: Number(r?.channels) || 1 };
+    const session = Number(r?.session) || 0;
+    if (activeChannel === channel) activeSession = session;
+    return {
+      device: String(r?.device ?? ""),
+      sampleRate,
+      channels: Number(r?.channels) || 1,
+      session,
+      periodFrames: Number(r?.periodFrames) || 0,
+      lowLatency: r?.lowLatency === true,
+    };
   } catch (e) {
     releaseChannel(channel);
     throw new Error(errorText(e));
   }
 }
 
-export async function stopNativeMic(): Promise<void> {
+/**
+ * Останавливает захват. С номером `session` — только свой: если микрофон уже перехватил более новый захват
+ * (голос запустили во время записи образцов щелчков), он не пострадает.
+ */
+export async function stopNativeMic(session?: number): Promise<void> {
   if (!isDesktop()) return;
+  const channel = !session || session === activeSession ? activeChannel : null;
   try {
-    await invoke("native_mic_stop");
+    await invoke("native_mic_stop", { session: session || null });
   } catch {
     /* уже остановлено */
   } finally {
-    releaseChannel(activeChannel);
+    releaseChannel(channel);
   }
 }

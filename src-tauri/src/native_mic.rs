@@ -21,6 +21,12 @@ pub struct NativeMicInfo {
     pub sample_rate: u32,
     /// Сколько каналов было у устройства (звук отдаётся в моно).
     pub channels: u16,
+    /// Номер захвата: остановить можно именно его, не задев более новый.
+    pub session: u32,
+    /// Период захвата в отсчётах; 0 — неизвестен (cpal, период по умолчанию ≈ 10 мс).
+    pub period_frames: u32,
+    /// Захват открыт через IAudioClient3 с минимальным периодом.
+    pub low_latency: bool,
 }
 
 const ALIAS_PREFIXES: [&str; 6] = [
@@ -34,7 +40,7 @@ const ALIAS_PREFIXES: [&str; 6] = [
 
 /// Название — системный алиас Chromium («Default - …», «Communications - …»).
 #[cfg_attr(not(windows), allow(dead_code))]
-fn is_alias(s: &str) -> bool {
+pub(crate) fn is_alias(s: &str) -> bool {
     let t = s.trim().to_lowercase();
     ALIAS_PREFIXES.iter().any(|p| t.starts_with(p))
 }
@@ -91,7 +97,7 @@ pub fn match_device(names: &[String], wanted: &str) -> Option<usize> {
 
 /// Моно из чередующихся каналов: среднее значение.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn downmix<T: Copy>(data: &[T], channels: usize, conv: impl Fn(T) -> f32) -> Vec<f32> {
+pub(crate) fn downmix<T: Copy>(data: &[T], channels: usize, conv: impl Fn(T) -> f32) -> Vec<f32> {
     let ch = channels.max(1);
     if ch == 1 {
         return data.iter().map(|&x| conv(x)).collect();
@@ -104,18 +110,22 @@ fn downmix<T: Copy>(data: &[T], channels: usize, conv: impl Fn(T) -> f32) -> Vec
 #[cfg(windows)]
 mod imp {
     use super::*;
+    use crate::wasapi_ll;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{SampleFormat, Stream, StreamConfig};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{mpsc, Mutex};
     use std::thread::JoinHandle;
     use std::time::Duration;
 
     struct Running {
+        session: u32,
         stop: mpsc::Sender<()>,
         thread: Option<JoinHandle<()>>,
     }
 
     static CURRENT: Mutex<Option<Running>> = Mutex::new(None);
+    static SESSIONS: AtomicU32 = AtomicU32::new(0);
 
     extern "system" {
         fn GetCurrentThread() -> isize;
@@ -183,7 +193,41 @@ mod imp {
         }
     }
 
-    fn build(label: &str, out: Channel<InvokeResponseBody>) -> Result<(Stream, NativeMicInfo), String> {
+    /// Поток пересылки звука в окно: собирает не меньше ~5 мс и шлёт одним куском. Пустой блок означает «захват умер».
+    /// Очередь ограничена: если окно надолго «зависло», лишние блоки отбрасываются, а не копятся в памяти.
+    fn spawn_forwarder(out: Channel<InvokeResponseBody>) -> Result<mpsc::SyncSender<Vec<f32>>, String> {
+        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(1024);
+        std::thread::Builder::new()
+            .name("native-mic-forward".into())
+            .spawn(move || {
+                // В игре обычный поток просыпается с опозданием, блоки приходят пачками и приёмник увеличивает запас.
+                raise_thread_priority();
+                // 240 отсчётов = 5 мс при 48 кГц. Мелкие сообщения Tauri исполняет как отдельные скрипты — память окна растёт.
+                const MIN_SEND: usize = 240;
+                let mut acc: Vec<f32> = Vec::with_capacity(1024);
+                while let Ok(block) = rx.recv() {
+                    let lost = block.is_empty();
+                    acc.extend_from_slice(&block);
+                    if acc.len() >= MIN_SEND {
+                        let mut bytes = Vec::with_capacity(acc.len() * 4);
+                        for s in acc.drain(..) {
+                            bytes.extend_from_slice(&s.to_le_bytes());
+                        }
+                        if out.send(InvokeResponseBody::Raw(bytes)).is_err() {
+                            break; // окно закрыто
+                        }
+                    }
+                    if lost {
+                        let _ = out.send(InvokeResponseBody::Raw(Vec::new()));
+                    }
+                }
+            })
+            .map_err(|e| format!("Не удалось запустить поток захвата: {e}"))?;
+        Ok(tx)
+    }
+
+    /// Запасной путь: cpal (`IAudioClient::Initialize`, период по умолчанию ≈ 10 мс).
+    fn build(label: &str, session: u32, tx: mpsc::SyncSender<Vec<f32>>) -> Result<(Stream, NativeMicInfo), String> {
         let device = pick_device(label)?;
         let name = device.name().unwrap_or_else(|_| "микрофон".into());
 
@@ -196,35 +240,11 @@ mod imp {
         let channels = config.channels as usize;
         let rate = config.sample_rate.0;
 
-        // Из обработчика звука WASAPI ничего тяжёлого не делаем: кладём блок в очередь,
-        // а отдельный поток собирает блоки не меньше ~5 мс и отправляет их в окно.
-        // Очередь ограничена (≈ 2,5 с звука): если окно надолго «зависло», лишние блоки отбрасываются, а не копятся в памяти.
-        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(256);
-        let chunk = ((rate / 200) as usize).max(64);
-        std::thread::Builder::new()
-            .name("native-mic-forward".into())
-            .spawn(move || {
-                // Поток пересылки делает мало работы, но ждать своей очереди он не должен: в игре процессор занят, обычный поток
-                // просыпается с опозданием, блоки приходят в окно пачками, приёмник «рвётся» и сам увеличивает запас (то есть задержку).
-                raise_thread_priority();
-                let mut acc: Vec<f32> = Vec::with_capacity(chunk * 4);
-                while let Ok(block) = rx.recv() {
-                    acc.extend_from_slice(&block);
-                    // накопившееся (если окно подтормозило) уходит одним куском
-                    if acc.len() >= chunk {
-                        let mut bytes = Vec::with_capacity(acc.len() * 4);
-                        for s in acc.drain(..) {
-                            bytes.extend_from_slice(&s.to_le_bytes());
-                        }
-                        if out.send(InvokeResponseBody::Raw(bytes)).is_err() {
-                            break; // окно закрыто
-                        }
-                    }
-                }
-            })
-            .map_err(|e| format!("Не удалось запустить поток захвата: {e}"))?;
-
-        let err_fn = |e: cpal::StreamError| eprintln!("native-mic: ошибка потока: {e}");
+        let lost = tx.clone();
+        let err_fn = move |e: cpal::StreamError| {
+            eprintln!("native-mic: ошибка потока: {e}");
+            let _ = lost.try_send(Vec::new()); // окно должно узнать, что микрофон замолчал
+        };
         let mut boost = CaptureBoost::default();
         let built = match format {
             SampleFormat::F32 => device.build_input_stream(
@@ -268,11 +288,25 @@ mod imp {
         .map_err(|e| format!("Не удалось открыть микрофон «{name}»: {e}"))?;
 
         built.play().map_err(|e| format!("Не удалось запустить захват с «{name}»: {e}"))?;
-        Ok((built, NativeMicInfo { device: name, sample_rate: rate, channels: config.channels }))
+        let info = NativeMicInfo {
+            device: name,
+            sample_rate: rate,
+            channels: config.channels,
+            session,
+            period_frames: 0,
+            low_latency: false,
+        };
+        Ok((built, info))
     }
 
-    pub fn stop() {
-        let running = CURRENT.lock().ok().and_then(|mut g| g.take());
+    /// Останавливает захват; с номером — только если работает именно он.
+    pub fn stop(session: Option<u32>) {
+        let running = CURRENT.lock().ok().and_then(|mut g| {
+            if session.is_some() && g.as_ref().map(|r| r.session) != session {
+                return None;
+            }
+            g.take()
+        });
         if let Some(mut r) = running {
             let _ = r.stop.send(());
             if let Some(t) = r.thread.take() {
@@ -281,30 +315,81 @@ mod imp {
         }
     }
 
-    pub fn start(label: &str, out: Channel<InvokeResponseBody>) -> Result<NativeMicInfo, String> {
-        stop();
+    type Ready = mpsc::Sender<Result<NativeMicInfo, String>>;
+
+    /// Тело потока захвата: сначала путь с минимальным периодом, при любой неудаче открытия — cpal.
+    fn capture_thread(
+        label: String,
+        low_latency: bool,
+        session: u32,
+        out: Channel<InvokeResponseBody>,
+        ready: Ready,
+        stop: mpsc::Receiver<()>,
+    ) {
+        let tx = match spawn_forwarder(out) {
+            Ok(tx) => tx,
+            Err(e) => {
+                let _ = ready.send(Err(e));
+                return;
+            }
+        };
+        if low_latency {
+            match wasapi_ll::Capture::open(&label) {
+                Ok(capture) => {
+                    raise_thread_priority();
+                    let _ = ready.send(Ok(NativeMicInfo {
+                        device: capture.device.clone(),
+                        sample_rate: capture.sample_rate,
+                        channels: 1,
+                        session,
+                        period_frames: capture.period_frames,
+                        low_latency: true,
+                    }));
+                    let ended = capture.run(
+                        || matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)),
+                        |block| {
+                            if !block.is_empty() {
+                                let _ = tx.try_send(block);
+                            }
+                        },
+                    );
+                    if let Err(e) = ended {
+                        eprintln!("native-mic: захват прерван: {e}");
+                        let _ = tx.send(Vec::new());
+                    }
+                    return;
+                }
+                Err(e) => eprintln!("native-mic: малый период недоступен ({e}), открываем обычным способом"),
+            }
+        }
+        match build(&label, session, tx) {
+            Ok((stream, info)) => {
+                let _ = ready.send(Ok(info));
+                let _ = stop.recv();
+                drop(stream);
+            }
+            Err(e) => {
+                let _ = ready.send(Err(e));
+            }
+        }
+    }
+
+    pub fn start(label: &str, low_latency: bool, out: Channel<InvokeResponseBody>) -> Result<NativeMicInfo, String> {
+        stop(None);
+        let session = SESSIONS.fetch_add(1, Ordering::SeqCst) + 1;
         let label = label.to_string();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<NativeMicInfo, String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        // Поток владеет `Stream` (он не Send) и закрывает его по сигналу.
+        // Поток владеет объектами захвата (они не Send) и закрывает их по сигналу.
         let thread = std::thread::Builder::new()
             .name("native-mic".into())
-            .spawn(move || match build(&label, out) {
-                Ok((stream, info)) => {
-                    let _ = ready_tx.send(Ok(info));
-                    let _ = stop_rx.recv();
-                    drop(stream);
-                }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e));
-                }
-            })
+            .spawn(move || capture_thread(label, low_latency, session, out, ready_tx, stop_rx))
             .map_err(|e| format!("Не удалось запустить поток захвата: {e}"))?;
 
         match ready_rx.recv_timeout(Duration::from_secs(8)) {
             Ok(Ok(info)) => {
                 if let Ok(mut g) = CURRENT.lock() {
-                    *g = Some(Running { stop: stop_tx, thread: Some(thread) });
+                    *g = Some(Running { session, stop: stop_tx, thread: Some(thread) });
                 }
                 Ok(info)
             }
@@ -327,8 +412,8 @@ mod imp {
     pub fn list() -> Vec<String> {
         Vec::new()
     }
-    pub fn stop() {}
-    pub fn start(_label: &str, _out: Channel<InvokeResponseBody>) -> Result<NativeMicInfo, String> {
+    pub fn stop(_session: Option<u32>) {}
+    pub fn start(_label: &str, _low_latency: bool, _out: Channel<InvokeResponseBody>) -> Result<NativeMicInfo, String> {
         Err("Захват через Windows доступен только в Windows-версии приложения.".into())
     }
 }
@@ -346,17 +431,22 @@ pub fn native_mic_devices() -> Vec<String> {
 }
 
 /// Запускает захват. `label` — название микрофона из браузера (пусто — микрофон по умолчанию).
-/// Звук приходит в `on_data` блоками по ~10 мс: моно, `f32` little-endian.
+/// Звук приходит в `on_data` блоками: моно, `f32` little-endian; пустой блок — захват умер.
+/// `low_latency = false` — сразу обычный способ (если с малым периодом звук не пошёл).
 #[tauri::command]
-pub async fn native_mic_start(label: String, on_data: Channel<InvokeResponseBody>) -> Result<NativeMicInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || imp::start(&label, on_data))
+pub async fn native_mic_start(
+    label: String,
+    low_latency: bool,
+    on_data: Channel<InvokeResponseBody>,
+) -> Result<NativeMicInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || imp::start(&label, low_latency, on_data))
         .await
         .map_err(|e| format!("Внутренняя ошибка: {e}"))?
 }
 
 #[tauri::command]
-pub async fn native_mic_stop() {
-    let _ = tauri::async_runtime::spawn_blocking(imp::stop).await;
+pub async fn native_mic_stop(session: Option<u32>) {
+    let _ = tauri::async_runtime::spawn_blocking(move || imp::stop(session)).await;
 }
 
 #[cfg(test)]
@@ -405,6 +495,31 @@ mod tests {
         let n = names(&["Mic"]);
         assert_eq!(match_device(&n, ""), None);
         assert_eq!(match_device(&n, "Something else"), None);
+    }
+
+    /// Живой захват на настоящем устройстве записи (в CI — виртуальный кабель). Запускается явно: `--ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn low_latency_capture_delivers_audio() {
+        use std::time::{Duration, Instant};
+        let label = std::env::var("VM_TEST_MIC").unwrap_or_default();
+        let capture = crate::wasapi_ll::Capture::open(&label).expect("IAudioClient3 capture");
+        let (rate, period) = (capture.sample_rate, capture.period_frames);
+        println!("device={} rate={rate} period_frames={period}", capture.device);
+        let started = Instant::now();
+        let (mut total, mut blocks) = (0usize, 0usize);
+        capture
+            .run(
+                || started.elapsed() < Duration::from_secs(3),
+                |b| {
+                    total += b.len();
+                    blocks += 1;
+                },
+            )
+            .expect("capture loop");
+        println!("samples={total} blocks={blocks} in {:?}", started.elapsed());
+        assert!(total as f64 > f64::from(rate) * 2.5, "too few samples: {total}");
     }
 
     #[test]

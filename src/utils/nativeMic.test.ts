@@ -76,3 +76,42 @@ describe("захват микрофона в Windows-приложении: ут�
     }
   });
 });
+
+describe("захват микрофона: чей захват останавливается", () => {
+  it("остановка со старым номером не трогает новый захват; пустой блок сообщает о потере микрофона", async () => {
+    const registered = new Map<number, (m: unknown) => void>();
+    const stopped: unknown[] = [];
+    let next = 1;
+    let session = 0;
+    (globalThis as unknown as { window: unknown }).window = {
+      __TAURI_INTERNALS__: {
+        transformCallback: (cb: (m: unknown) => void) => {
+          const id = next++;
+          registered.set(id, cb);
+          return id;
+        },
+        unregisterCallback: (id: number) => void registered.delete(id),
+        invoke: async (cmd: string, args: { session?: number | null }) => {
+          if (cmd === "native_mic_start") return { device: "Mic", sampleRate: 48000, channels: 1, session: ++session, periodFrames: 128, lowLatency: true };
+          stopped.push(args.session);
+          return null;
+        },
+      },
+    };
+    try {
+      let lost = 0;
+      const first = await startNativeMic("Mic", () => undefined);
+      const second = await startNativeMic("Mic", () => undefined, { onLost: () => lost++ });
+      expect(second.periodFrames).toBe(128);
+      await stopNativeMic(first.session); // например, закрылась запись образцов щелчков
+      expect(stopped).toEqual([first.session]);
+      expect(registered.size).toBe(1); // канал нового захвата жив
+      [...registered.values()][0]({ index: 0, message: new ArrayBuffer(0) });
+      expect(lost).toBe(1);
+      await stopNativeMic(second.session);
+      expect(registered.size).toBe(0);
+    } finally {
+      delete (globalThis as unknown as { window?: unknown }).window;
+    }
+  });
+});

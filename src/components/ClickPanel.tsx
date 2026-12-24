@@ -7,6 +7,8 @@ import { cn } from "@/utils/cn";
 
 interface Props {
   running: boolean;
+  /** Голос запускается — запись в этот момент перехватила бы у него микрофон. */
+  busy?: boolean;
   settings: ClickGateSettings;
   setSettings: (s: ClickGateSettings) => void;
   engine: VoiceEngine;
@@ -66,7 +68,7 @@ function qualityOf(p: ClickProfile): { tone: "ok" | "warn" | "bad"; text: string
   return { tone: "bad", text: "в записи был шум или голос" };
 }
 
-export function ClickPanel({ running, settings, setSettings, engine, inputId, getClicks, native, pre }: Props) {
+export function ClickPanel({ running, busy, settings, setSettings, engine, inputId, getClicks, native, pre }: Props) {
   const [recKind, setRecKind] = useState<ClickKind | null>(null);
   const [status, setStatus] = useState<RecorderStatus>({ events: 0, seconds: 0, level: 0 });
   const [starting, setStarting] = useState<ClickKind | null>(null);
@@ -189,7 +191,7 @@ export function ClickPanel({ running, settings, setSettings, engine, inputId, ge
     const info = KIND_INFO[kind];
     const profile = settings.profiles[kind];
     const active = recKind === kind;
-    const busyOther = (recKind !== null && !active) || starting !== null;
+    const busyOther = (recKind !== null && !active) || starting !== null || busy === true;
     const q = profile ? qualityOf(profile) : null;
     return (
       <Card

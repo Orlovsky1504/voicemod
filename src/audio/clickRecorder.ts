@@ -83,6 +83,7 @@ async function openNativeTap(label: string, onChunk: (c: Float32Array) => void):
   let node: AudioWorkletNode | null = null;
   const pending: Float32Array[] = [];
   let got = false;
+  let session = 0;
   let onFirst: () => void = () => undefined;
   const first = new Promise<void>((res) => (onFirst = res));
   try {
@@ -93,6 +94,7 @@ async function openNativeTap(label: string, onChunk: (c: Float32Array) => void):
       if (node) node.port.postMessage(chunk, [chunk.buffer]);
       else if (pending.length < 200) pending.push(chunk);
     });
+    session = info.session;
     node = new AudioWorkletNode(ctx, NATIVE_FEED_NAME, {
       numberOfInputs: 0,
       numberOfOutputs: 1,
@@ -109,12 +111,12 @@ async function openNativeTap(label: string, onChunk: (c: Float32Array) => void):
       via: "native",
       close: () => {
         detach();
-        void stopNativeMic();
+        void stopNativeMic(session);
         void ctx.close().catch(() => undefined);
       },
     };
   } catch {
-    await stopNativeMic();
+    if (got || node) await stopNativeMic(session);
     void ctx.close().catch(() => undefined);
     return null;
   }

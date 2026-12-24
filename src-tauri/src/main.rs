@@ -23,6 +23,8 @@ mod memory;
 mod native_mic;
 mod shell;
 mod vbcable;
+#[cfg(windows)]
+mod wasapi_ll;
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
