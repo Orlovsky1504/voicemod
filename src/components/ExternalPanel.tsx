@@ -30,6 +30,8 @@ interface Props {
   muted?: boolean;
   /** Включено ли «Слушать свой голос». */
   monitor?: boolean;
+  /** Микрофон читается (или будет читаться) средствами Windows — системные эффекты не обходятся. */
+  nativeCapture?: boolean;
   inputs: MediaDeviceInfo[];
   postOn: boolean;
   setPostOn: (v: boolean) => void;
@@ -262,9 +264,14 @@ export function ExternalPanel(p: Props) {
           )}
           {deviceLevel.length > 0 && (
             <Notice tone="neutral" className="mt-4">
-              {deviceLevel.map((e) => getProcessor(e.id).name).join(", ")} — обработка прямо на устройстве. Chromium иногда открывает микрофон в «raw»-режиме и обходит такие эффекты.
-              Проверьте, меняется ли индикатор «Микрофон», и при необходимости прочтите{" "}
-              <button onClick={p.openHelp} className="font-medium text-accent-2 hover:underline">справку</button>.
+              {deviceLevel.map((e) => getProcessor(e.id).name).join(", ")} — обработка прямо на устройстве.{" "}
+              {p.nativeCapture
+                ? "Приложение читает микрофон средствами Windows, поэтому такие эффекты не обходятся. Действуют ли они на самом деле, приложение не проверяет — убедитесь на слух или прочтите"
+                : "Chromium открывает микрофон в «raw»-режиме и обходит такие эффекты. Проверьте на слух и прочтите"}{" "}
+              <button onClick={p.openHelp} className="font-medium text-accent-2 hover:underline">
+                справку
+              </button>
+              .
             </Notice>
           )}
         </Card>

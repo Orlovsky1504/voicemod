@@ -134,3 +134,12 @@ describe("учёт внешней обработки", () => {
     expect(findPostCapture([{ deviceId: "a", label: "CABLE-A Output (VB-Audio Cable A)" }, list[2]])?.deviceId).toBe("cable");
   });
 });
+
+describe("шумоподавляющее «железо» — не программа", () => {
+  it("«Noise Cancelling Microphone» не считается сторонней обработкой, виртуальный источник шумодава — считается", () => {
+    expect(detectProcessor("Microphone (Noise Cancelling Headset)")).toBeUndefined();
+    expect(detectProcessor("Headset (Jabra Noise-Cancelling Microphone)")).toBeUndefined();
+    expect(detectProcessor("Noise Canceling source")?.id).toBe("denoise");
+    expect(detectProcessor("NoiseTorch Microphone")?.id).toBe("denoise");
+  });
+});

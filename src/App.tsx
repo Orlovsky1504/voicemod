@@ -389,7 +389,9 @@ export default function App() {
         e?.name === "VirtualMicError"
           ? e.message
           : e?.name === "NotAllowedError"
-          ? "Доступ к микрофону запрещён. Разрешите его в настройках браузера."
+          ? desktop
+            ? "Доступ к микрофону запрещён. Откройте «Параметры Windows → Конфиденциальность → Микрофон» и разрешите доступ приложениям, затем нажмите «Запустить»."
+            : "Доступ к микрофону запрещён. Разрешите его в настройках браузера."
           : e?.name === "NotFoundError" || e?.name === "OverconstrainedError"
           ? "Выбранный микрофон не найден. Выберите другое устройство."
           : `Не удалось запустить: ${e?.message || e}`
@@ -518,6 +520,8 @@ export default function App() {
   }, [autoStart, running, preview, busy, startNormal, leavePreview]);
 
   // смена микрофона/шумоподавления требует перезапуска потока
+  // выбранное устройство «после» без включённого чтения ни на что не влияет — и перезапускать голос из-за него незачем
+  const postEff = postOn ? postId : "";
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
@@ -532,7 +536,7 @@ export default function App() {
       if (seq !== restartSeq.current) return; // пока останавливались, настройки сменились снова (или нажали «Остановить»)
       await startRef.current(); // всегда свежая версия start() — с актуальными настройками
     })();
-  }, [inputId, nsEff, nativeCapture, directEngine, postOn, postId, virtualOnly, eng]);
+  }, [inputId, nsEff, nativeCapture, directEngine, postEff, virtualOnly, eng]);
   useEffect(() => {
     if (!running) return;
     let cancelled = false;
@@ -639,7 +643,9 @@ export default function App() {
   // «Крестик сворачивает в трей» — настройка хранится у страницы, оболочка узнаёт о ней при запуске и при смене
   useEffect(() => { void setCloseToTray(closeToTray); }, [closeToTray]);
   // подсказка и пункт меню значка в трее показывают, работает ли голос
-  useEffect(() => { if (attached) void setTrayRunning(running); }, [running, attached]);
+  // «голос работает» — только когда он действительно идёт в программы с выбранным эффектом
+  const trayNote = !running ? "" : eng.recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : preview ? "тест: в программы не идёт" : bypass ? "эффекты выключены" : "";
+  useEffect(() => { if (attached) void setTrayRunning(running, trayNote); }, [running, attached, trayNote]);
 
   // «Запустить голос» из трея при выгруженном окне и изменившихся настройках: оболочка открыла скрытое окно и ждёт запуска
   const trayTimer = useRef(0);
@@ -911,8 +917,8 @@ export default function App() {
         {autostartBanner && (
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/10 p-3 text-sm text-indigo-100">
             <span>
-              🚀 Voicemod Studio добавлена в автозагрузку: при входе в Windows она запустится свёрнутой в трей и сама включит голос — тогда VB-CABLE всегда
-              получает звук. Закрытие окна убирает программу в трей, а не завершает её.
+              🚀 Voicemod Studio добавлена в автозагрузку: при входе в Windows она запустится свёрнутой в трей и сама включит голос, чтобы установленный VB-CABLE
+              не молчал после перезагрузки. Закрытие окна убирает программу в трей, а не завершает её.
             </span>
             <span className="flex shrink-0 gap-2">
               <button
@@ -953,6 +959,7 @@ export default function App() {
 
         <SignalChain
           running={running && !recovering}
+          recovering={recovering}
           preview={preview}
           bypass={bypass}
           micLabel={micName}
@@ -1024,6 +1031,7 @@ export default function App() {
                 preview={preview}
                 muted={muted}
                 monitor={monitor}
+                nativeCapture={running ? eng.captureMode === "native" : nativeAvail && nativeCapture && !nsEff}
                 inputs={devices.inputs}
                 postOn={postOn}
                 setPostOn={setPostOn}
@@ -1099,6 +1107,9 @@ export default function App() {
           plan={plan}
           // тестовый режим — не «голос идёт в виртуальный микрофон»: мастер предлагает запустить его через кабель
           running={voiceIsLive({ running, preview })}
+          muted={muted}
+          bypass={bypass}
+          recovering={recovering}
           busy={busy}
           startError={error}
           cable={

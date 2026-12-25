@@ -81,7 +81,7 @@ describe("трей и автозапуск", () => {
     expect(await hideToTray()).toBe(true);
     await setTrayRunning(true);
     expect(calls).toContainEqual(["shell_set_autostart", { enabled: false }]);
-    expect(calls).toContainEqual(["shell_set_running", { running: true }]);
+    expect(calls).toContainEqual(["shell_set_running", { running: true, note: "" }]);
   });
 
   it("мусор от оболочки не ломает приложение; ошибка автозапуска пробрасывается", async () => {

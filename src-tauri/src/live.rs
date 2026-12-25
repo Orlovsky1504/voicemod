@@ -415,6 +415,8 @@ mod imp {
             let (s, q) = (stop.clone(), queue.clone());
             let thread = std::thread::spawn(move || {
                 let fail = |e: String| {
+                    // без очереди «слушать после обработки» возвращается к выходу приложения, а не молчит
+                    *lock(&q) = None;
                     let mut st = lock(&shared.stats);
                     st.post_active = false;
                     st.post_error = e;
