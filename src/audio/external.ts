@@ -84,7 +84,8 @@ export const PROCESSORS: ProcessorInfo[] = [
     caps: ["noise"],
     stages: ["pre"],
     defaultStage: "pre",
-    deviceRe: /noisetorch|rnnoise|nvafx|clean\s*mic|noise\s*(cancel|suppress)/i,
+    // «Noise Cancelling Microphone» — обычное название железа, а не программы: само по себе «noise cancel» не признак
+    deviceRe: /noisetorch|rnnoise|nvafx|clean\s*mic|noise[\s-]*(cancell?(ing|ation|ed)|suppress(ion|ed|ing)?)\s+(source|virtual)/i,
   },
   {
     id: "voicemeeter",

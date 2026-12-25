@@ -5,6 +5,8 @@ import { cn } from "@/utils/cn";
 
 interface Props {
   running: boolean;
+  /** Устройство пропало, идёт восстановление: это не «ещё не запущено». */
+  recovering?: boolean;
   /** Тестовый режим: голос слышен только в прослушивании, в кабель и приложения не идёт. */
   preview?: boolean;
   bypass: boolean;
@@ -54,7 +56,7 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, cableMissing = false, onOpenExternal }: Props) {
+export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, cableMissing = false, onOpenExternal }: Props) {
   // зелёные стрелки — только пока голос действительно проходит
   const flow = running && !muted;
   const ext = (e: MergedEntry) => {
@@ -98,7 +100,7 @@ export function SignalChain({ running, preview = false, bypass, muted = false, m
         {!preview && routeKind !== "speakers" && (
           <>
             <Arrow on={flow} />
-            <Node icon="💬" title="Discord · OBS · игра" sub={!running ? "после запуска" : muted ? "получают тишину" : "получают голос"} tone="idle" />
+            <Node icon="💬" title="Discord · OBS · игра" sub={recovering ? "восстанавливаю устройство" : !running ? "после запуска" : muted ? "получают тишину" : "получают голос"} tone="idle" />
           </>
         )}
       </div>

@@ -329,6 +329,23 @@ pub fn shell_quit(app: AppHandle) {
 
 /// Страница сообщает, работает ли голос: обновляются подсказка и пункт меню значка.
 #[tauri::command]
-pub fn shell_set_running(running: bool, app: AppHandle) {
+pub fn shell_set_running(running: bool, note: Option<String>, app: AppHandle) {
     set_running_label(&app, running);
+    let note = note.unwrap_or_default();
+    if running && !note.is_empty() {
+        set_tooltip(&app, &tooltip_with_note(&note));
+    }
+}
+
+/// Подсказка значка для случаев, когда голос запущен, но «голос работает» было бы неправдой.
+/// Windows обрезает подсказку трея, поэтому пояснение ограничено по длине.
+fn tooltip_with_note(note: &str) -> String {
+    format!("Voicemod Studio — {}", note.chars().take(60).collect::<String>())
+}
+
+fn set_tooltip(app: &AppHandle, text: &str) {
+    let state = app.state::<ShellState>();
+    if let Some(tray) = state.tray.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let _ = tray.set_tooltip(Some(text));
+    };
 }

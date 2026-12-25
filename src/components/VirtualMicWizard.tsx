@@ -20,6 +20,12 @@ interface Props {
   scanError: string;
   plan: VirtualMicPlan;
   running: boolean;
+  /** Микрофон выключен кнопкой: в кабель идёт тишина. */
+  muted?: boolean;
+  /** Эффекты выключены: в кабель идёт обычный голос. */
+  bypass?: boolean;
+  /** Устройство пропало, идёт восстановление. */
+  recovering?: boolean;
   busy: boolean;
   /** Ошибка запуска обработки голоса. */
   startError: string;
@@ -199,6 +205,16 @@ export function VirtualMicWizard(p: Props) {
   const ready = p.plan.state === "ready" ? p.plan : null;
   const missing = !p.scanning && !p.scanError && p.plan.state === "missing";
   const live = ready && p.running;
+  // голос запущен, но в кабель идёт не то, что обещает заголовок «идёт с эффектом»
+  const caveat = !live
+    ? ""
+    : p.recovering
+      ? "Устройство звука пропало — идёт восстановление, сейчас в микрофон ничего не идёт."
+      : p.muted
+        ? "Микрофон выключен кнопкой — другие программы получают тишину."
+        : p.bypass
+          ? "Эффекты выключены — другие программы слышат ваш обычный голос."
+          : "";
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()} onKeyDown={trapTab}>
@@ -227,10 +243,10 @@ export function VirtualMicWizard(p: Props) {
           </Step>
 
           <Step
-            state={live ? "done" : ready ? (p.startError ? "fail" : "active") : "todo"}
-            title={live ? "Голос обрабатывается и идёт в виртуальный микрофон" : p.busy ? "Запускаю обработку голоса…" : "Запуск обработки голоса"}
+            state={caveat ? "active" : live ? "done" : ready ? (p.startError ? "fail" : "active") : "todo"}
+            title={caveat ? "Голос запущен, но есть нюанс" : live ? "Голос обрабатывается и идёт в виртуальный микрофон" : p.busy ? "Запускаю обработку голоса…" : "Запуск обработки голоса"}
           >
-            {p.startError || (ready && !live && !p.busy ? "Нажмите «Запустить», чтобы начать." : undefined)}
+            {p.startError || caveat || (ready && !live && !p.busy ? "Нажмите «Запустить», чтобы начать." : undefined)}
           </Step>
         </ol>
 
@@ -239,7 +255,7 @@ export function VirtualMicWizard(p: Props) {
             <div className="text-[11px] uppercase tracking-wider text-cyan-200/70">В Discord / OBS / игре выберите микрофон</div>
             <div className="mt-1 break-words text-lg font-bold text-cyan-300">{ready.micForApps}</div>
             <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
-              Всё, что вы говорите в настоящий микрофон, придёт туда уже с выбранным голосом. Пока приложение запущено — эффект работает во всех программах.{" "}
+              Пока голос запущен, программы, где выбран этот микрофон, получают вас с выбранным голосом. Остальные слышат обычный микрофон.{" "}
               {isTauri
                 ? "Закрытие окна сворачивает его в трей и голос не обрывает; чтобы голос работал сразу после включения компьютера, включите автозапуск в разделе «Программа»."
                 : "Не закрывайте эту вкладку: вместе с ней голос остановится."}

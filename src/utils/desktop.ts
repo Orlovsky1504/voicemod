@@ -167,11 +167,11 @@ export async function quitApp(): Promise<void> {
 }
 
 /** Подсказка и пункт меню значка в трее показывают, работает ли голос. */
-export async function setTrayRunning(running: boolean): Promise<void> {
+export async function setTrayRunning(running: boolean, note = ""): Promise<void> {
   const invoke = getInvoke();
   if (!invoke) return;
   try {
-    await invoke("shell_set_running", { running });
+    await invoke("shell_set_running", { running, note });
   } catch {
     /* ignore */
   }

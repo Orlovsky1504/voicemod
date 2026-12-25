@@ -73,3 +73,16 @@ describe("мастер «Создать виртуальный микрофон�
     });
   });
 });
+
+describe("мастер не обещает эффект, которого нет", () => {
+  const plan = planVirtualMicSetup([d("c", "CABLE Input")], []);
+  it.each([
+    [{ muted: true }, "получают тишину"],
+    [{ bypass: true }, "обычный голос"],
+    [{ recovering: true }, "идёт восстановление"],
+  ])("%o", (flags, text) => {
+    const html = renderToStaticMarkup(<VirtualMicWizard {...base} plan={plan} running {...flags} />);
+    expect(html).toContain(text);
+    expect(html).not.toContain("Голос обрабатывается и идёт в виртуальный микрофон");
+  });
+});
