@@ -347,5 +347,5 @@ fn set_tooltip(app: &AppHandle, text: &str) {
     let state = app.state::<ShellState>();
     if let Some(tray) = state.tray.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let _ = tray.set_tooltip(Some(text));
-    }
+    };
 }
