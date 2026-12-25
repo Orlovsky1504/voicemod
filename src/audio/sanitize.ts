@@ -92,6 +92,13 @@ export function sanitizeSaved(raw: unknown): SavedState {
   const params = sanitizeParams(raw.params);
   // миграция с v1.12.0: тогда «SCP-049» был рацией («415 база»). Сохранённый полностью-радио пресет переезжает в «мем 415»
   if (presetId === "scp049" && params.radioBand >= 0.9) presetId = "meme415";
+  // Подпись пресета обязана соответствовать звуку: после обновления программы в настройках остаются прежние значения
+  // (например, старого SCP-049), а интерфейс показывал новое описание. Звук не меняем — снимаем только отметку пресета.
+  const preset = PRESETS.find((p) => p.id === presetId);
+  if (preset && isRecord(raw.params)) {
+    const expected: VoiceParams = { ...DEFAULT_PARAMS, ...preset.params, outGain: params.outGain };
+    if ((Object.keys(expected) as (keyof VoiceParams)[]).some((k) => Math.abs(expected[k] - params[k]) > 1e-9)) presetId = null;
+  }
 
   let external = sanitizeExternal(raw.external);
   // миграция с версий ≤ 1.6: захват результата Equalizer APO → внешняя обработка «APO»

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { DEFAULT_PARAMS, PRESETS, PRESET_CATEGORIES, PresetCategory, VoiceParams } from "@/audio/presets";
-import { Btn, Card, Segmented, Slider } from "./ui";
+import { Btn, Card, Notice, Segmented, Slider } from "./ui";
 import { cn } from "@/utils/cn";
 
 interface Props {
@@ -10,9 +10,12 @@ interface Props {
   onPreset: (id: string) => void;
   /** Сброс всех параметров (выбирается пресет «Оригинал»). */
   onReset: () => void;
+  /** Включена кнопка «Эффекты выкл.» — выбранный голос не слышен. */
+  bypass?: boolean;
+  onEnableEffects?: () => void;
 }
 
-export function VoicePanel({ params, setParams, presetId, onPreset, onReset }: Props) {
+export function VoicePanel({ params, setParams, presetId, onPreset, onReset, bypass = false, onEnableEffects }: Props) {
   const [cat, setCat] = useState<PresetCategory | "all">("all");
   const set = (patch: Partial<VoiceParams>) => setParams({ ...params, ...patch });
   const list = PRESETS.filter((p) => cat === "all" || p.category === cat);
@@ -20,6 +23,12 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset }: P
 
   return (
     <div className="space-y-5">
+      {bypass && (
+        <Notice tone="warn" className="flex flex-wrap items-center justify-between gap-2">
+          <span>Эффекты выключены: сейчас слышен ваш обычный голос, а не выбранный.</span>
+          <Btn className="!px-2.5 !py-1 !text-xs" onClick={onEnableEffects}>Включить эффекты</Btn>
+        </Notice>
+      )}
       <Card
         title="Голос"
         subtitle={current ? `Выбрано: ${current.name} — ${current.hint}` : "Свои настройки — подберите ползунками ниже"}
@@ -56,7 +65,7 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset }: P
             right={<Btn className="!px-2.5 !py-1 text-xs" onClick={onReset}>Сбросить всё</Btn>}
           >
             <div className="space-y-5">
-              <Slider label="Высота голоса" value={params.pitch} min={-12} max={12} step={0.1} digits={1} unit=" пт" defaultValue={DEFAULT_PARAMS.pitch} onChange={(v) => set({ pitch: v })} hint="Полутоны" />
+              <Slider label="Высота голоса" value={params.pitch} min={-12} max={12} step={0.1} digits={1} unit=" п/т" defaultValue={DEFAULT_PARAMS.pitch} onChange={(v) => set({ pitch: v })} hint="Полутоны" />
               <Slider label="Робот (кольцевая модуляция)" value={params.robot} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.robot} onChange={(v) => set({ robot: v })} />
               <Slider label="Частота модуляции" value={params.robotFreq} min={10} max={400} step={1} digits={0} unit=" Гц" defaultValue={DEFAULT_PARAMS.robotFreq} onChange={(v) => set({ robotFreq: v })} />
               <Slider label="Искажение" value={params.distortion} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.distortion} onChange={(v) => set({ distortion: v })} />

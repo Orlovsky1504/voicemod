@@ -8,6 +8,8 @@ interface Props {
   /** Тестовый режим: голос слышен только в прослушивании, в кабель и приложения не идёт. */
   preview?: boolean;
   bypass: boolean;
+  /** Микрофон выключен кнопкой: по тракту идёт тишина. */
+  muted?: boolean;
   /** Название захваченного (или выбранного) микрофона. */
   micLabel: string;
   /** Что выбирать микрофоном в Discord/OBS (парное устройство кабеля). */
@@ -52,7 +54,9 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, preview = false, bypass, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, cableMissing = false, onOpenExternal }: Props) {
+export function SignalChain({ running, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, cableMissing = false, onOpenExternal }: Props) {
+  // зелёные стрелки — только пока голос действительно проходит
+  const flow = running && !muted;
   const ext = (e: MergedEntry) => {
     const p = getProcessor(e.id);
     return <Node key={e.id} icon={p.emoji} title={p.name} sub={e.auto ? "найдено автоматически" : "внешняя обработка"} tone="ext" />;
@@ -63,19 +67,19 @@ export function SignalChain({ running, preview = false, bypass, micLabel, appMic
         <Node icon="🎙" title={micLabel || "Микрофон"} sub="источник" tone={running ? "on" : "idle"} wide />
         {pre.map((e) => (
           <div key={e.id} className="flex items-center gap-2">
-            <Arrow on={running} />
+            <Arrow on={flow} />
             {ext(e)}
           </div>
         ))}
         {clickGate && (
           <>
-            <Arrow on={running} />
+            <Arrow on={flow} />
             <Node icon="⌨️" title="Без щелчков" sub="клавиатура и мышь" tone={running ? "on" : "idle"} />
           </>
         )}
-        <Arrow on={running} />
-        <Node icon="🎛️" title="Voicemod Studio" sub={bypass ? "эффекты выключены" : "эффекты голоса"} tone={running ? "on" : "idle"} />
-        <Arrow on={running} />
+        <Arrow on={flow} />
+        <Node icon="🎛️" title="Voicemod Studio" sub={muted ? "микрофон выключен" : bypass ? "эффекты выключены" : "эффекты голоса"} tone={running ? "on" : "idle"} />
+        <Arrow on={flow} />
         {preview ? (
           <Node icon="🎧" title="Наушники" sub="тест: только прослушивание" tone="on" wide />
         ) : routeKind === "speakers" ? (
@@ -87,14 +91,14 @@ export function SignalChain({ running, preview = false, bypass, micLabel, appMic
         )}
         {!preview && routeKind !== "speakers" && post.map((e) => (
           <div key={e.id} className="flex items-center gap-2">
-            <Arrow on={running} />
+            <Arrow on={flow} />
             {ext(e)}
           </div>
         ))}
         {!preview && routeKind !== "speakers" && (
           <>
-            <Arrow on={running} />
-            <Node icon="💬" title="Discord · OBS · игра" sub="получают голос" tone="idle" />
+            <Arrow on={flow} />
+            <Node icon="💬" title="Discord · OBS · игра" sub={!running ? "после запуска" : muted ? "получают тишину" : "получают голос"} tone="idle" />
           </>
         )}
       </div>

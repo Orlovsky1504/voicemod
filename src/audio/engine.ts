@@ -421,8 +421,10 @@ export class VoiceEngine {
     const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
     let id = opts.outputId;
     if (virtualOnly) {
-      const known = outputs.some((d) => d.deviceId === id);
-      if (!id || id === "default" || id === "communications" || (outputs.length > 0 && !known)) {
+      const known = outputs.find((d) => d.deviceId === id);
+      // сохранены обычные динамики, а кабель есть — строгий режим означает именно кабель
+      const notCable = !!known?.label && !isVirtualLabel(known.label) && !!findVirtualSink(outputs);
+      if (!id || id === "default" || id === "communications" || (outputs.length > 0 && !known) || notCable) {
         id = findVirtualSink(outputs)?.deviceId ?? "";
       }
     }
@@ -1631,6 +1633,11 @@ export class VoiceEngine {
     // Пустой id = «системный выход по умолчанию». В строгом режиме голос туда уходить не может; в обычном выбор нужно
     // выполнить: раньше он молча игнорировался — в списке стояло «по умолчанию», а голос продолжал идти в кабель.
     if (!id && this.strictRoute) return;
+    if (id && this.strictRoute) {
+      const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
+      const label = outputs.find((d) => d.deviceId === id)?.label ?? "";
+      if (label && !isVirtualLabel(label)) throw new Error("это не виртуальный кабель");
+    }
     if (this.ctx?.setSinkId && !this.fallbackEl) await this.ctx.setSinkId(id);
     else if (this.fallbackEl?.setSinkId) await this.fallbackEl.setSinkId(id);
     else throw new Error("браузер не умеет выбирать устройство вывода");
@@ -1748,7 +1755,7 @@ export class VoiceEngine {
   }
 
   getSpectrum(): Uint8Array | null {
-    if (!this.running) return null;
+    if (!this.running || this.recovering) return null; // при обрыве в оболочке остался старый спектр
     if (this.live) {
       this.spectrumAt = performance.now();
       const s = this.liveStats?.spectrum;

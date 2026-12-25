@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { LatencyInfo, describeLatency } from "@/audio/latency";
 import type { RouteKind } from "@/audio/routeKind";
-import { Badge, Card, Meter, Spectrum, StatusDot } from "./ui";
+import { Badge, Card, Meter, Notice, Spectrum, StatusDot } from "./ui";
 
 interface Props {
   running: boolean;
@@ -20,6 +20,8 @@ interface Props {
   getLatency: () => LatencyInfo | null;
   externalCount: number;
   noiseOn: boolean;
+  /** Почему прослушивание не работает (пусто — всё в порядке или оно выключено). */
+  monitorWarn?: string;
 }
 
 /** Значок «задержка ≈ N мс»: значения живые (очередь приёмника, вывод), поэтому читаются по таймеру, а не при каждой перерисовке. */
@@ -51,7 +53,7 @@ function LatencyBadge({ getLatency, active }: { getLatency: () => LatencyInfo | 
 
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
 export function LivePanel(p: Props) {
-  const state = !p.running ? "Остановлено" : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : p.bypass ? "Оригинал (без эффектов)" : p.preview ? "Тест (наушники)" : p.routeKind === "speakers" ? "В динамики (не в кабель)" : "В эфире";
+  const state = !p.running ? "Остановлено" : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : p.preview ? "Тест (наушники)" : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : "В эфире";
   return (
     <Card
       title="Студия"
@@ -69,11 +71,12 @@ export function LivePanel(p: Props) {
         <Meter label="Микрофон" getValue={p.getIn} active={p.running} />
         <Meter label={p.preview ? "Результат" : p.routeKind === "speakers" ? "В динамики" : "В кабель"} getValue={p.getOut} active={p.running} />
       </div>
+      {p.running && p.monitorWarn && <Notice tone="warn" className="mt-3">{p.monitorWarn}</Notice>}
       <div className="mt-4 flex flex-wrap gap-1.5">
         {p.running ? (
           <>
             <Badge>{p.sampleRateKHz} кГц</Badge>
-            <LatencyBadge getLatency={p.getLatency} active={p.running} />
+            <LatencyBadge getLatency={p.getLatency} active={p.running && !p.recovering} />
           </>
         ) : (
           <Badge>готово к запуску</Badge>

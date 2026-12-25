@@ -251,9 +251,10 @@ export default function App() {
   // авто-выбор виртуального микрофона (CABLE Input): первый запуск, смена ПК, устаревший id
   useEffect(() => {
     if (!virtualOnly || !devices.outputs.some((d) => d.label)) return;
-    const ok = outputId && outputId !== "default" && outputId !== "communications" && devices.outputs.some((d) => d.deviceId === outputId);
-    if (ok) return;
+    const cur = outputId && outputId !== "default" && outputId !== "communications" ? devices.outputs.find((d) => d.deviceId === outputId) : undefined;
     const f = findVirtualSink(devices.outputs);
+    // сохранённые динамики в строгом режиме заменяются кабелем, если он есть
+    if (cur && (isVirtualLabel(cur.label) || !f)) return;
     if (f && f.deviceId !== outputId) setOutputId(f.deviceId);
   }, [devices.outputs, outputId, virtualOnly]);
 
@@ -756,7 +757,12 @@ export default function App() {
     setParams({ ...DEFAULT_PARAMS, ...p.params, outGain: params.outGain });
   };
 
-  const onParams = (p: VoiceParams) => { setParams(p); setPresetId(null); };
+  // громкость в пресет не входит (выбор пресета её сохраняет) — её изменение не превращает голос в «свои настройки»
+  const onParams = (p: VoiceParams) => {
+    const onlyVolume = (Object.keys(p) as (keyof VoiceParams)[]).every((k) => k === "outGain" || p[k] === params[k]);
+    setParams(p);
+    if (!onlyVolume) setPresetId(null);
+  };
   const resetAll = () => { setParams({ ...DEFAULT_PARAMS }); setPresetId("original"); };
 
   const getSpectrum = useCallback(() => eng.getSpectrum(), [eng]);
@@ -770,8 +776,12 @@ export default function App() {
   const getLatency = useCallback(() => eng.getLatency(), [eng]);
 
   const sinkSelected = devices.outputs.find((d) => d.deviceId === outputId);
-  const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel((sinkSelected ?? findVirtualSink(devices.outputs))?.label ?? "");
+  // без строгого режима пустой выбор — системный выход по умолчанию, а не кабель
+  const plannedSink = !virtualOnly && !outputId ? devices.outputs.find((d) => d.deviceId === "default") : sinkSelected ?? findVirtualSink(devices.outputs);
+  const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel(plannedSink?.label ?? "");
   const routeKind: RouteKind = routeKindOf({ running, preview, virtualOnly, sinkId: eng.virtualMicId, sinkLabel: eng.virtualMicLabel });
+  // схема до запуска показывает, куда голос пойдёт, а не всегда «CABLE Output»
+  const chainRoute: RouteKind = running ? routeKind : !virtualOnly && !isVirtualLabel(plannedSink?.label ?? "") ? "speakers" : null;
   // Парное устройство записи («CABLE Output») существует только у виртуального кабеля. Для обычного выхода (динамики)
   // имя «микрофона для Discord» выдумывать нельзя — раньше там показывалось название самих динамиков.
   const appMicLabel = routeKind === "speakers" ? "" : isVirtualLabel(sinkName) ? pairedMicName(sinkName) : "";
@@ -827,7 +837,7 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
             {running && (
               <>
                 <Btn onClick={() => setBypass(!bypass)} className={cn(bypass && "!border-amber-400/60 !bg-amber-400/15 !text-amber-200")} title="Пропустить сигнал без эффектов">
@@ -947,7 +957,8 @@ export default function App() {
           bypass={bypass}
           micLabel={micName}
           appMicLabel={appMicLabel}
-          routeKind={routeKind}
+          routeKind={chainRoute}
+          muted={muted}
           sinkName={sinkName}
           pre={pre}
           post={post}
@@ -956,11 +967,11 @@ export default function App() {
           onOpenExternal={() => setTab("external")}
         />
 
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
           <main className="min-w-0">
-            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} />}
+            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} bypass={bypass} onEnableEffects={() => setBypass(false)} />}
             {tab === "clicks" && (
-              <ClickPanel running={running} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputId} getClicks={getGateClicks} native={nativeCapture && !nsEff} pre={preIds} />
+              <ClickPanel running={running} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputIdEff} getClicks={getGateClicks} native={nativeCapture && !nsEff} pre={preIds} />
             )}
             {tab === "route" && (
               <RoutePanel
@@ -996,6 +1007,7 @@ export default function App() {
                 nativeDevice={running ? eng.nativeDevice : ""}
                 sinkLabel={running ? eng.virtualMicLabel : ""}
                 routeKind={routeKind}
+                recovering={recovering}
                 onOpenExternal={() => setTab("external")}
                 onCreateVirtualMic={openWizard}
               />
@@ -1010,6 +1022,8 @@ export default function App() {
                 warnings={warnings}
                 running={running}
                 preview={preview}
+                muted={muted}
+                monitor={monitor}
                 inputs={devices.inputs}
                 postOn={postOn}
                 setPostOn={setPostOn}
@@ -1035,6 +1049,9 @@ export default function App() {
                 closeToTray={closeToTray}
                 setCloseToTray={setCloseToTrayState}
                 running={running}
+                preview={preview}
+                muted={muted}
+                recovering={recovering}
                 portable={appMode.portable}
                 onHide={() => void hideToTray()}
                 onQuit={() => void quitApp()}
@@ -1058,6 +1075,7 @@ export default function App() {
               getLatency={getLatency}
               externalCount={merged.length}
               noiseOn={nsEff}
+              monitorWarn={monitor ? monitorWarn : ""}
             />
             {monitor && !running && <p className="mt-3 px-1 text-[11px] text-zinc-500">Прослушивание включено — звук появится после запуска.</p>}
           </aside>

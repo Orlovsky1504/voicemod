@@ -97,3 +97,16 @@ describe("Пресеты голоса", () => {
     expect(sanitizeSaved({ presetId: "scp049", params: fresh }).presetId).toBe("scp049");
   });
 });
+
+describe("подпись пресета после загрузки настроек", () => {
+  it("прежние значения под старым названием пресета не выдаются за него (звук не меняется)", () => {
+    const s = sanitizeSaved({ presetId: "scp049", params: { pitch: -3, distortion: 0.3 } });
+    expect(s.presetId).toBeNull();
+    expect(s.params.pitch).toBe(-3);
+  });
+
+  it("громкость в пресет не входит", () => {
+    const deep = PRESETS.find((p) => p.id === "deep")!.params;
+    expect(sanitizeSaved({ presetId: "deep", params: { ...DEFAULT_PARAMS, ...deep, outGain: -6 } }).presetId).toBe("deep");
+  });
+});

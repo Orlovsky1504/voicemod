@@ -235,6 +235,11 @@ export function assertVirtualRoute(
   if (outputs.length > 0 && !outputs.some((d) => d.deviceId === id)) {
     throw new VirtualMicError("no-virtual");
   }
+  // выбраны обычные динамики/наушники: раньше такой запуск проходил, а интерфейс писал «голос идёт в кабель»
+  const label = outputs.find((d) => d.deviceId === id)?.label ?? "";
+  if (label && !isVirtualLabel(label)) {
+    throw new VirtualMicError(findVirtualSink(outputs) ? "not-selected" : "no-virtual");
+  }
 }
 
 /**
