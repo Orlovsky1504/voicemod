@@ -27,6 +27,9 @@ interface Props {
   running: boolean;
   /** Тестовый режим: голос в кабель не уходит, сравнивать «после кабеля» не с чем. */
   preview?: boolean;
+  muted?: boolean;
+  /** Включено ли «Слушать свой голос». */
+  monitor?: boolean;
   inputs: MediaDeviceInfo[];
   postOn: boolean;
   setPostOn: (v: boolean) => void;
@@ -75,6 +78,7 @@ function PostCheck(p: Props) {
       if (document.hidden) return; // окно в трее — измерять и перерисовывать некому
       const act = activeRef.current();
       setActive((v) => (v === act ? v : act));
+      if (p.running) setErr(errRef.current());
       if (!p.running || !act) {
         compare.reset();
         return;
@@ -92,10 +96,8 @@ function PostCheck(p: Props) {
   }, [p.running]);
 
   useEffect(() => {
-    if (!p.running) { setErr(""); return; }
-    const t = setTimeout(() => setErr(errRef.current()), 400);
-    return () => clearTimeout(t);
-  }, [p.running, p.postOn, p.postId]);
+    if (!p.running) setErr("");
+  }, [p.running]);
 
   return (
     <Card
@@ -117,11 +119,16 @@ function PostCheck(p: Props) {
             </button>
           )}
           <Toggle checked={p.monitorPost} onChange={p.setMonitorPost} label="Слушать после обработки" hint="В наушниках — результат внешней обработки, а не выход приложения" />
+          {p.monitorPost && !p.monitor && (
+            <Notice tone="warn">Прослушивание выключено, поэтому ничего не слышно: включите «Слушать свой голос» в разделе «Маршрут».</Notice>
+          )}
           {p.running && active && (
             <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/20 p-3">
               <Meter label="После кабеля" getValue={() => getRef.current().post} active={p.running} />
               {p.preview ? (
                 <Notice tone="neutral">Тестовый режим: голос в кабель не отправляется, поэтому «после кабеля» сравнивать не с чем. Запустите через виртуальный микрофон — тогда здесь появится проверка.</Notice>
+              ) : p.muted ? (
+                <Notice tone="neutral">Микрофон выключен кнопкой — сравнивать нечего.</Notice>
               ) : (
                 <Notice tone={VERDICT_TONE[verdict.state]}>{verdict.text}</Notice>
               )}

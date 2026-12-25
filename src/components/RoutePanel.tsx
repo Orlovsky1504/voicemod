@@ -52,6 +52,8 @@ interface Props {
   sinkLabel: string;
   /** Куда голос уходит на самом деле (после запуска). */
   routeKind: RouteKind;
+  /** Устройство пропало, идёт восстановление: голос сейчас никуда не идёт. */
+  recovering?: boolean;
   onOpenExternal: () => void;
   /** Мастер «Создать виртуальный микрофон». */
   onCreateVirtualMic: () => void;
@@ -80,7 +82,15 @@ export function RoutePanel(p: Props) {
   const others = useMemo(() => sinks.filter((d) => !isVirtualLabel(d.label)), [sinks]);
   const found = findVirtualSink(p.outputs);
   const selected = p.outputs.find((d) => d.deviceId === p.outputId);
-  const shown = p.running && p.sinkLabel ? p.sinkLabel : selected ? cleanLabel(selected.label) : found ? cleanLabel(found.label) : "";
+  // без строгого режима пустой выбор — это системный выход: раньше здесь подставлялось название кабеля и совет выбрать «CABLE Output»
+  const toDefault = !p.virtualOnly && !p.outputId;
+  const defaultLabel = cleanLabel(p.outputs.find((d) => d.deviceId === "default")?.label ?? "");
+  const shown =
+    p.running && p.sinkLabel
+      ? p.sinkLabel
+      : toDefault
+        ? defaultLabel || "Системный выход по умолчанию"
+        : selected ? cleanLabel(selected.label) : found ? cleanLabel(found.label) : "";
   const micForApps = pairedMicName(shown);
 
   const fx = p.micProcessing;
@@ -160,7 +170,7 @@ export function RoutePanel(p: Props) {
                   hint="Голос обрабатывается внутри программы, минуя браузерный движок: задержка и память меньше, а окно в трее выгружается целиком. Выключите, если с ним что-то звучит не так."
                 />
               )}
-              {p.live && <Badge tone="ok">прямой тракт работает</Badge>}
+              {p.live && !p.recovering && <Badge tone="ok">прямой тракт работает</Badge>}
               {p.captureMode === "native" && (
                 <Notice tone="info">
                   Микрофон «{p.nativeDevice || "по умолчанию"}» читается средствами Windows: Equalizer APO и другие обработчики, установленные на этом
@@ -217,8 +227,10 @@ export function RoutePanel(p: Props) {
           title="Виртуальный микрофон"
           subtitle="Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда"
           right={
-            <Badge tone={p.routeKind === "virtual" ? "ok" : p.running ? "warn" : found ? "neutral" : "warn"}>
-              {p.routeKind === "virtual"
+            <Badge tone={p.recovering ? "warn" : p.routeKind === "virtual" ? "ok" : p.running ? "warn" : found ? "neutral" : "warn"}>
+              {p.recovering
+                ? "восстанавливаю устройство"
+                : p.routeKind === "virtual"
                 ? "голос идёт в кабель"
                 : p.routeKind === "preview"
                 ? "тест: в кабель не идёт"
@@ -252,9 +264,9 @@ export function RoutePanel(p: Props) {
                   </optgroup>
                 )}
                 {others.length > 0 && (
-                  <optgroup label="Другие устройства (не виртуальный микрофон)">
+                  <optgroup label={p.virtualOnly ? "Не кабели (сначала выключите «Только через виртуальный микрофон»)" : "Другие устройства (не виртуальный микрофон)"}>
                     {others.map((d, i) => (
-                      <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Выход ${i + 1}`}</option>
+                      <option key={d.deviceId + i} value={d.deviceId} disabled={p.virtualOnly && !!d.label}>{cleanLabel(d.label) || `Выход ${i + 1}`}</option>
                     ))}
                   </optgroup>
                 )}
@@ -293,7 +305,7 @@ export function RoutePanel(p: Props) {
               checked={p.virtualOnly}
               onChange={p.setVirtualOnly}
               label="Только через виртуальный микрофон"
-              hint="Голос никогда не играет в динамики по умолчанию; без кабеля запуск не начнётся"
+              hint="Голос уходит только в виртуальный кабель, а не в динамики или наушники; без кабеля запуск не начнётся"
             />
 
             {!found && (

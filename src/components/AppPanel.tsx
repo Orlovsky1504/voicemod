@@ -14,6 +14,10 @@ interface Props {
   closeToTray: boolean;
   setCloseToTray: (v: boolean) => void;
   running: boolean;
+  /** Тест без кабеля: голос «работает», но в программы не идёт. */
+  preview?: boolean;
+  muted?: boolean;
+  recovering?: boolean;
   portable: boolean;
   onHide: () => void;
   onQuit: () => void;
@@ -22,7 +26,7 @@ interface Props {
 /** Раздел «Программа» (только Windows-приложение): трей, автозапуск, выход. */
 export function AppPanel({
   info, autostart, onAutostart, autostartBusy, error, autoStartVoice, setAutoStartVoice,
-  closeToTray, setCloseToTray, running, portable, onHide, onQuit,
+  closeToTray, setCloseToTray, running, preview = false, muted = false, recovering = false, portable, onHide, onQuit,
 }: Props) {
   const trayOk = info?.trayAvailable !== false;
   return (
@@ -30,7 +34,11 @@ export function AppPanel({
       <Card
         title="Работа в фоне"
         subtitle="Голос идёт в Discord / OBS / игры, пока запущена эта программа"
-        right={<Badge tone={running ? "ok" : "neutral"}>{running ? "голос работает" : "голос выключен"}</Badge>}
+        right={
+          <Badge tone={!running ? "neutral" : recovering || muted || preview ? "warn" : "ok"}>
+            {!running ? "голос выключен" : recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : preview ? "тест: в программы не идёт" : "голос работает"}
+          </Badge>
+        }
         className="lg:col-span-2"
       >
         <Notice tone="info">
