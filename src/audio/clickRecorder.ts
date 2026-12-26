@@ -264,14 +264,26 @@ export class ClickRecording {
     }
     if (e.type === "mousedown") {
       this.downButtons.add(e.button);
-      // средняя кнопка включает автопрокрутку, а она «съедает» следующий клик
-      if (e.button === 1) e.preventDefault();
+      // ползунки и списки реагируют уже на нажатие; средняя кнопка включает автопрокрутку, а она «съедает» следующий клик
+      e.preventDefault();
     } else if (!this.downButtons.delete(e.button)) {
       // отпускание кнопки, нажатой вне записи или на кнопке «Готово» (перетащили курсор) — звука нет
       return;
     }
     this.events.push({ kind: "mouse", perf: performance.now() });
     this.emit();
+  };
+
+  /**
+   * «Кликайте в любом месте окна» — значит, клик не должен ничего нажимать: раньше он мог остановить голос, переключить
+   * раздел (запись при этом пропадала) или щёлкнуть переключатель. Кнопки «Готово» и «Отмена» работают как обычно.
+   */
+  private readonly onClick = (e: MouseEvent) => {
+    if (this.done || this.opts.kind !== "mouse") return;
+    const target = e.target as Element | null;
+    if (target && typeof target.closest === "function" && target.closest("[data-click-ignore]")) return;
+    e.preventDefault();
+    e.stopPropagation();
   };
 
   /** Контекстное меню от правой кнопки перехватывает следующие клики — во время записи мыши оно не нужно. */
@@ -288,6 +300,7 @@ export class ClickRecording {
     window.addEventListener("mousedown", this.onMouse, true);
     window.addEventListener("mouseup", this.onMouse, true);
     window.addEventListener("contextmenu", this.onContextMenu, true);
+    for (const type of ["click", "dblclick", "auxclick"] as const) window.addEventListener(type, this.onClick, true);
   }
 
   private unlisten() {
@@ -296,6 +309,7 @@ export class ClickRecording {
     window.removeEventListener("mousedown", this.onMouse, true);
     window.removeEventListener("mouseup", this.onMouse, true);
     window.removeEventListener("contextmenu", this.onContextMenu, true);
+    for (const type of ["click", "dblclick", "auxclick"] as const) window.removeEventListener(type, this.onClick, true);
   }
 
   cancel() {

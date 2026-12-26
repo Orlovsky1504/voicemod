@@ -11,7 +11,8 @@
 //!  - путь к `.exe` берётся в кавычки (в `C:\Users\Имя\AppData\Local\Voicemod Studio\` есть пробел);
 //!  - если автозапуск отключён в «Диспетчере задач → Автозагрузка» (`StartupApproved`), мы считаем его
 //!    выключенным, а при повторном включении из приложения — снимаем этот запрет;
-//!  - при каждом запуске путь в реестре обновляется, если `.exe` переехал (портативная папка, обновление).
+//!  - при запуске путь в реестре обновляется, если `.exe` переехал (портативная папка, обновление), но портативная
+//!    копия не отбирает автозапуск у установленной программы и наоборот.
 
 use std::path::Path;
 
@@ -23,6 +24,20 @@ pub const MINIMIZED_ARG: &str = "--minimized";
 /// Команда для ключа `Run`: путь в кавычках + аргумент.
 pub fn run_command(exe: &Path) -> String {
     format!("\"{}\" {}", exe.display(), MINIMIZED_ARG)
+}
+
+/// Путь к `.exe` из команды ключа `Run` (`"C:\…\app.exe" --minimized`).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn command_exe(command: &str) -> Option<&str> {
+    command.strip_prefix('"')?.split('"').next().filter(|p| !p.is_empty())
+}
+
+/// Переписывать ли путь автозапуска на запущенный сейчас `.exe`. Да — если прежнего файла больше нет или это та же
+/// разновидность программы (новая версия портативной вместо старой). Портативная копия, запущенная один раз рядом с
+/// установленной программой, чужую запись в реестре не трогает.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn should_repoint(registered_exists: bool, registered_portable: bool, current_portable: bool) -> bool {
+    !registered_exists || registered_portable == current_portable
 }
 
 /// Запущено ли приложение «тихо» (из автозагрузки).
@@ -101,7 +116,13 @@ mod imp {
         let Some(current) = registered() else { return };
         let Ok(exe) = std::env::current_exe() else { return };
         let wanted = run_command(&exe);
-        if current != wanted {
+        let old = command_exe(&current).map(Path::new);
+        let repoint = should_repoint(
+            old.is_some_and(Path::is_file),
+            old.is_some_and(crate::is_portable_exe),
+            crate::is_portable_exe(&exe),
+        );
+        if current != wanted && repoint {
             if let Ok(run) = hkcu().open_subkey_with_flags(RUN_KEY, KEY_WRITE) {
                 let _ = run.set_value(RUN_VALUE_NAME, &wanted);
             }
@@ -134,6 +155,23 @@ mod tests {
             run_command(&p),
             "\"C:\\Users\\Иван\\AppData\\Local\\Voicemod Studio\\voicemod-studio.exe\" --minimized"
         );
+    }
+
+    #[test]
+    fn exe_is_read_back_from_run_command() {
+        let p = PathBuf::from(r"C:\Program Files\Voicemod Studio\voicemod-studio.exe");
+        assert_eq!(command_exe(&run_command(&p)), p.to_str());
+        assert_eq!(command_exe("voicemod.exe --minimized"), None);
+        assert_eq!(command_exe("\"\""), None);
+    }
+
+    #[test]
+    fn portable_copy_does_not_take_over_installed_autostart() {
+        assert!(!should_repoint(true, false, true)); // установленная записана, запустили портативную
+        assert!(!should_repoint(true, true, false));
+        assert!(should_repoint(true, true, true)); // новая портативная версия вместо старой
+        assert!(should_repoint(true, false, false));
+        assert!(should_repoint(false, false, true)); // прежнего файла нет — чиним путь
     }
 
     #[test]

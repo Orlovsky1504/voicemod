@@ -665,6 +665,16 @@ export default function App() {
     });
   }, [desktop]);
 
+  // Автозапуск могли отключить в «Диспетчере задач», пока программа работала: раздел «Программа» перечитывает, как есть
+  useEffect(() => {
+    if (!desktop || tab !== "app") return;
+    let alive = true;
+    const sync = () => void getShellInfo().then((info) => { if (alive && info) setAutostartOn(info.autostart); });
+    sync();
+    window.addEventListener("focus", sync);
+    return () => { alive = false; window.removeEventListener("focus", sync); };
+  }, [desktop, tab]);
+
   // «Крестик сворачивает в трей» — настройка хранится у страницы, оболочка узнаёт о ней при запуске и при смене
   useEffect(() => { void setCloseToTray(closeToTray); }, [closeToTray]);
   // «Запустить голос» из трея при выгруженном окне и изменившихся настройках: оболочка открыла скрытое окно и ждёт запуска

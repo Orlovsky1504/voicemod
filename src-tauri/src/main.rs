@@ -53,7 +53,11 @@ fn is_own_url(url: &Url) -> bool {
 
 /// Запущена ли портативная версия: по имени файла или по `portable.flag` рядом.
 fn is_portable() -> bool {
-    let Ok(exe) = std::env::current_exe() else { return false };
+    std::env::current_exe().is_ok_and(|exe| is_portable_exe(&exe))
+}
+
+/// Является ли этот `.exe` портативной версией.
+pub(crate) fn is_portable_exe(exe: &std::path::Path) -> bool {
     let named = exe.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("portable"));
     named || exe.parent().is_some_and(|d| d.join("portable.flag").is_file())
 }

@@ -70,7 +70,7 @@ describe("запись кликов: события", () => {
     const m = await ClickRecording.start({ kind: "mouse", engine, inputId: "", onStatus: () => undefined });
     expect(win.fire("contextmenu", { target: null }).defaultPrevented).toBe(true);
     expect(win.fire("mousedown", { button: 1, target: null }).defaultPrevented).toBe(true);
-    expect(win.fire("mousedown", { button: 0, target: null }).defaultPrevented).toBe(false);
+    expect(win.fire("mousedown", { button: 0, target: null }).defaultPrevented).toBe(true); // ползунки и списки реагируют уже на нажатие
     m.cancel();
     expect(win.count("contextmenu")).toBe(0);
     const k = await ClickRecording.start({ kind: "key", engine, inputId: "", onStatus: () => undefined });
