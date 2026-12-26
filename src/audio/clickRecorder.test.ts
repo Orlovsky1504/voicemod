@@ -100,3 +100,34 @@ describe("запись образцов: обрыв звука", () => {
     expect(rec.stalledMs()).toBe(0);
   });
 });
+
+describe("запись образцов: чем и с какого момента записано", () => {
+  const engineWith = (missingMicId: string, delayMs = 0) =>
+    ({
+      running: true,
+      missingMicId,
+      captureMode: "browser",
+      openTap: async () => {
+        await new Promise((r) => setTimeout(r, delayMs));
+        return { sampleRate: 48000, close: () => undefined };
+      },
+    }) as unknown as VoiceEngine;
+
+  it("голос идёт с запасного микрофона — запись это помнит", async () => {
+    const other = await ClickRecording.start({ kind: "key", engine: engineWith("usb-mic"), inputId: "usb-mic", onStatus: () => undefined });
+    expect(other.otherMic).toBe(true);
+    other.discard();
+    const own = await ClickRecording.start({ kind: "key", engine: engineWith(""), inputId: "", onStatus: () => undefined });
+    expect(own.otherMic).toBe(false);
+    own.discard();
+  });
+
+  it("ожидание микрофона не входит в длину записи", async () => {
+    let seconds = -1;
+    const rec = await ClickRecording.start({ kind: "key", engine: engineWith("", 300), inputId: "", onStatus: (s) => (seconds = s.seconds) });
+    win.fire("keydown", { key: "a", code: "KeyA", repeat: false });
+    expect(seconds).toBeGreaterThanOrEqual(0);
+    expect(seconds).toBeLessThan(0.2);
+    rec.discard();
+  });
+});

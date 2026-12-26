@@ -17,6 +17,8 @@ export interface TapSource {
   close: () => void;
   /** Как прочитан микрофон: через Windows (системная обработка, Equalizer APO) или браузером (raw). */
   via?: "native" | "browser";
+  /** Выбранного микрофона не оказалось — открыт другой. */
+  fallback?: boolean;
 }
 
 export interface RecorderStatus {
@@ -127,12 +129,15 @@ async function openNativeTap(label: string, onChunk: (c: Float32Array) => void):
 export async function openStandaloneTap(inputId: string, onChunk: (c: Float32Array) => void, preferNative = false): Promise<TapSource> {
   const base: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
   let stream: MediaStream;
+  let fallback = false;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { ...base, deviceId: inputId ? { exact: inputId } : undefined } });
   } catch (e) {
     const name = (e as { name?: string })?.name;
-    if (inputId && (name === "OverconstrainedError" || name === "NotFoundError")) stream = await navigator.mediaDevices.getUserMedia({ audio: base });
-    else throw e;
+    if (inputId && (name === "OverconstrainedError" || name === "NotFoundError")) {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: base });
+      fallback = true;
+    } else throw e;
   }
   if (preferNative) {
     // название нужно Windows, чтобы открыть тот же микрофон; браузерный поток после этого не нужен
@@ -142,7 +147,7 @@ export async function openStandaloneTap(inputId: string, onChunk: (c: Float32Arr
     const nat = await openNativeTap(label, onChunk);
     if (nat) {
       stream.getTracks().forEach((t) => t.stop());
-      return nat;
+      return { ...nat, fallback };
     }
   }
   const ctx = new AudioContext({ latencyHint: "interactive" });
@@ -154,6 +159,7 @@ export async function openStandaloneTap(inputId: string, onChunk: (c: Float32Arr
     return {
       sampleRate: ctx.sampleRate,
       via: "browser",
+      fallback,
       close: () => {
         detach();
         stream.getTracks().forEach((t) => t.stop());
@@ -191,8 +197,11 @@ export class ClickRecording {
   private tap: TapSource | null = null;
   /** Как читался микрофон во время записи (для подписи профиля). */
   captureVia: "native" | "browser" = "browser";
+  /** Образец пишется не с выбранного микрофона (его не оказалось). */
+  otherMic = false;
   private done = false;
-  private readonly started = performance.now();
+  /** Начало записи: момент, когда микрофон уже открыт (ожидание разрешения и устройства в длину записи не входит). */
+  private started = performance.now();
   /** Когда пришёл последний блок звука — по нему видно, что поток оборвался (голос остановили или перезапустили, микрофон отключили). */
   private lastChunkAt = performance.now();
 
@@ -204,6 +213,8 @@ export class ClickRecording {
     const viaEngine = await opts.engine.openTap(onChunk);
     rec.tap = viaEngine ?? (await openStandaloneTap(opts.inputId, onChunk, opts.native === true));
     rec.captureVia = viaEngine ? opts.engine.captureMode : rec.tap.via ?? "browser";
+    rec.otherMic = viaEngine ? !!opts.engine.missingMicId : rec.tap.fallback === true;
+    rec.started = rec.lastChunkAt = performance.now();
     rec.listen();
     return rec;
   }
