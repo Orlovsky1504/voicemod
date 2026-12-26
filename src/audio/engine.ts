@@ -946,7 +946,9 @@ export class VoiceEngine {
         t.addEventListener("ended", () => {
           if (this.postStream !== stream) return;
           this.postActive = false;
-          this.applyMonitor();
+          // без причины карточка писала лишь «не активно», а само чтение не возобновится, когда устройство вернётся
+          this.postError = "Устройство «после обработки» отключено. Подключите его и заново включите «Читать сигнал после кабеля».";
+          void this.applyMonitor();
         })
       );
     } catch (e) {
@@ -1579,9 +1581,13 @@ export class VoiceEngine {
 
   /** Включить/выключить прослушивание себя. Промис завершается, когда тракт наушников открыт (или не удалось — см. `monitorError`). */
   setMonitor(on: boolean): Promise<void> {
+    // выключили и включили после сбоя — это просьба попробовать ещё раз (прямой тракт повторяет попытки сам)
+    const retry = on && !this.monitorOn && this.monitorBlocked && this.running && !this.live;
     this.monitorOn = on;
     this.pushLive();
-    return this.running ? this.applyMonitor() : Promise.resolve();
+    if (!this.running) return Promise.resolve();
+    // routeMonitor заново проверяет петлю и наличие устройства: опасное направление останется заблокированным
+    return retry ? this.routeMonitor(this.monitorDeviceId).then(() => this.applyMonitor()) : this.applyMonitor();
   }
 
   /** Что слушать в наушниках: свой выход или результат после внешней обработки. */

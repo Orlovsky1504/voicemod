@@ -151,6 +151,8 @@ export default function App() {
   const [wizard, setWizard] = useState({ open: false, scanning: false, error: "" });
   const [autoStart, setAutoStart] = useState(false);
   const wizardApplied = useRef(false);
+  /** Номер проверки устройств: окно закрыли, пока она шла, — её итог уже никому не нужен. */
+  const wizardSeq = useRef(0);
   // Windows-приложение: встроенный VB-CABLE и портативный режим
   const [cableInfo, setCableInfo] = useState<VbCableInfo | null>(null);
   const [cableStatus, setCableStatus] = useState<CableInstallStatus>("idle");
@@ -412,8 +414,11 @@ export default function App() {
       setPreview(wantPreview);
       if (wantPreview) {
         // без кабеля слышно только прослушивание; прежнее значение запоминаем, чтобы вернуть его после теста
-        if (monitorBeforePreview.current === null) monitorBeforePreview.current = monitorRef.current;
-        setMonitor(true);
+        // только при входе в тест: перезапуск внутри теста (сменили микрофон) не включает прослушивание, которое выключили
+        if (monitorBeforePreview.current === null) {
+          monitorBeforePreview.current = monitorRef.current;
+          setMonitor(true);
+        }
       } else {
         endPreview(); // тест закончился — прослушивание не должно «залипнуть» включённым
       }
@@ -516,14 +521,18 @@ export default function App() {
   const plan = useMemo(() => planVirtualMicSetup(devices.outputs, devices.inputs, outputId), [devices, outputId]);
 
   const openWizard = useCallback(async () => {
+    const seq = ++wizardSeq.current;
     wizardApplied.current = false;
     setError("");
     setWizard({ open: true, scanning: true, error: "" });
     try {
       await ensureDeviceLabels();
       setDevices(await listDevices());
+      // пока ждали разрешения на микрофон, окно закрыли: раньше оно открывалось заново и само запускало голос
+      if (seq !== wizardSeq.current) return;
       setWizard({ open: true, scanning: false, error: "" });
     } catch (e: any) {
+      if (seq !== wizardSeq.current) return;
       setWizard({
         open: true,
         scanning: false,
@@ -566,7 +575,10 @@ export default function App() {
     }
   }, []);
 
-  const closeWizard = useCallback(() => setWizard((w) => ({ ...w, open: false })), []);
+  const closeWizard = useCallback(() => {
+    wizardSeq.current++;
+    setWizard((w) => ({ ...w, open: false }));
+  }, []);
 
   // кабель найден → один раз настраиваем маршрут и запускаем голос (в том числе когда кабель появился во время работы окна)
   useEffect(() => {
@@ -640,14 +652,16 @@ export default function App() {
       .then(() => { if (!cancelled) setRouteTick((n) => n + 1); })
       .catch(async (e) => {
         if (cancelled) return;
-        const msg = `Не удалось переключить виртуальный микрофон: ${e?.message || e}`;
+        const reason = e?.message || e;
         if (virtualOnlyRef.current) {
           // в строгом режиме нельзя продолжать «вслепую» — голос ушёл бы не туда
           await eng.stop();
           setRunning(false);
-          setError(`${msg}. Голос остановлен.`);
+          setError(`Не удалось переключить виртуальный микрофон: ${reason}. Голос остановлен.`);
         } else {
-          setError(msg);
+          // голос остался на прежнем устройстве — список должен показывать его, а не то, что не открылось
+          setOutputId(eng.virtualMicId);
+          setError(`Не удалось переключить устройство вывода: ${reason}. Голос идёт в прежнее устройство.`);
         }
       });
     return () => { cancelled = true; };
@@ -913,7 +927,7 @@ export default function App() {
 
   // подсказка и пункт меню значка в трее показывают, работает ли голос
   // «голос работает» — только когда он действительно идёт в программы с выбранным эффектом
-  const trayNote = !running ? "" : eng.recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : preview ? "тест: в программы не идёт" : routeKind === "speakers" ? "в динамики, не в кабель" : bypass ? "эффекты выключены" : "";
+  const trayNote = !running ? "" : eng.recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : preview ? "тест: в программы не идёт" : routeKind === "speakers" ? "в динамики, не в кабель" : bypass ? "эффекты выключены" : eng.missingMicId ? "запасной микрофон" : "";
   useEffect(() => { if (attached) void setTrayRunning(running, trayNote); }, [running, attached, trayNote]);
 
   // тест без кабеля слышен только в прослушивании: выключено или не открылось — голос не слышен нигде
@@ -1094,6 +1108,14 @@ export default function App() {
             {eng.engineNote || eng.captureNote}
           </div>
         )}
+        {running && !recovering && !!eng.missingMicId && (
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-100">
+            <span>Выбранный микрофон не подключён — сейчас голос берётся с другого{eng.micLabel ? `: «${eng.micLabel}»` : ""}. Когда выбранный вернётся, приложение переключится на него.</span>
+            <button onClick={() => setTab("route")} className="shrink-0 rounded-lg border border-amber-300/40 bg-amber-400/15 px-3 py-1.5 text-xs font-semibold transition hover:bg-amber-400/25">
+              Выбрать другой
+            </button>
+          </div>
+        )}
         {running && preview && (
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/30 bg-cyan-500/10 p-3 text-sm text-cyan-100">
             <span>
@@ -1241,6 +1263,7 @@ export default function App() {
               running={running}
               preview={preview}
               previewSilent={previewSilent}
+              cableMissing={virtualOnly && devices.outputs.some((d) => d.label) && !findVirtualSink(devices.outputs)}
               // до запуска — куда голос пойдёт, чтобы индикатор не был подписан «В кабель» при выводе в динамики
               routeKind={running ? routeKind : chainRoute}
               bypass={bypass}
