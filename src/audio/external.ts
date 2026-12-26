@@ -231,7 +231,7 @@ export function processingWarnings(entries: readonly ExternalEntry[], opts: { mi
   }
   const agc = names("agc");
   if (agc.length > 0 && opts.micGainDb > 6) {
-    w.push(`Автоусиление уже включено во внешней обработке (${agc.join(", ")}), а усиление микрофона в приложении +${opts.micGainDb.toFixed(0)} дБ — уровень может «качаться» и клиппировать.`);
+    w.push(`Автоусиление может быть включено во внешней обработке (${agc.join(", ")}), а усиление микрофона в приложении +${opts.micGainDb.toFixed(0)} дБ — тогда уровень будет «качаться» и клиппировать.`);
   }
   const eq = names("eq");
   if (eq.length > 1) {
@@ -245,7 +245,7 @@ export function processingWarnings(entries: readonly ExternalEntry[], opts: { mi
     }
     const agcPre = pre.filter((e) => getProcessor(e.id).caps.includes("agc")).map((e) => getProcessor(e.id).name);
     if (agcPre.length > 0) {
-      w.push(`Автоусиление (${agcPre.join(", ")}) подтягивает тишину после каждого щелчка и меняет его форму — подавитель щелчков хуже узнаёт удары. Отключите АРУ в драйвере или Windows.`);
+      w.push(`Автоусиление (${agcPre.join(", ")}), если оно включено, подтягивает тишину после каждого щелчка и меняет его форму — подавитель щелчков хуже узнаёт удары. Отключите АРУ в драйвере или Windows.`);
     }
   }
   return w;

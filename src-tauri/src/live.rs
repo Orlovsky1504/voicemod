@@ -141,7 +141,7 @@ pub fn is_running() -> bool {
 }
 
 /// Почему «голос работает» было бы неправдой (пусто — всё так и есть). Порядок тот же, что у подсказки страницы (App.tsx).
-fn note_for(recovering: bool, preview: bool, speakers: bool, controls: &Controls) -> &'static str {
+fn note_for(recovering: bool, preview: bool, speakers: bool, backup_mic: bool, controls: &Controls) -> &'static str {
     if recovering {
         "восстанавливаю устройство"
     } else if controls.muted {
@@ -152,9 +152,17 @@ fn note_for(recovering: bool, preview: bool, speakers: bool, controls: &Controls
         "в динамики, не в кабель"
     } else if controls.bypass {
         "эффекты выключены"
+    } else if backup_mic {
+        "запасной микрофон"
     } else {
         ""
     }
+}
+
+/// Голос идёт с запасного микрофона: страница записывает это в `meta` (`JSON.stringify`, без пробелов).
+/// Без этого значок после восстановления устройства снова писал «голос работает» поверх пометки страницы.
+fn uses_backup_mic(meta: &str) -> bool {
+    meta.split_once("\"missingMicId\":\"").is_some_and(|(_, rest)| !rest.starts_with('"'))
 }
 
 /// Пояснение для подсказки значка по фактическому состоянию прямого тракта.
@@ -163,7 +171,7 @@ pub fn tray_note() -> &'static str {
     let Some(s) = session.as_ref() else { return "" };
     let recovering = lock(&s.shared.stats).recovering;
     let controls = lock(&s.shared.controls);
-    note_for(recovering, s.config.preview, s.config.speakers, &controls)
+    note_for(recovering, s.config.preview, s.config.speakers, uses_backup_mic(&s.config.meta), &controls)
 }
 
 /// Следит за прямым трактом, когда окна может не быть: устройство пропало или вернулось — подсказка значка меняется.
@@ -774,13 +782,21 @@ mod tray_tests {
     #[test]
     fn tray_note_does_not_claim_a_working_voice() {
         let mut c = Controls::default();
-        assert_eq!(note_for(false, false, false, &c), "");
+        assert_eq!(note_for(false, false, false, false, &c), "");
         c.bypass = true;
-        assert_eq!(note_for(false, false, false, &c), "эффекты выключены");
-        assert_eq!(note_for(false, true, false, &c), "тест: в программы не идёт");
-        assert_eq!(note_for(false, false, true, &c), "в динамики, не в кабель");
+        assert_eq!(note_for(false, false, false, false, &c), "эффекты выключены");
+        assert_eq!(note_for(false, true, false, false, &c), "тест: в программы не идёт");
+        assert_eq!(note_for(false, false, true, false, &c), "в динамики, не в кабель");
         c.muted = true;
-        assert_eq!(note_for(false, true, false, &c), "микрофон выключен");
-        assert_eq!(note_for(true, true, false, &c), "восстанавливаю устройство");
+        assert_eq!(note_for(false, true, false, false, &c), "микрофон выключен");
+        assert_eq!(note_for(true, true, false, false, &c), "восстанавливаю устройство");
+    }
+
+    #[test]
+    fn tray_note_names_the_backup_microphone() {
+        assert!(uses_backup_mic(r#"{"missingMicId":"abc","micLabel":"x"}"#));
+        assert!(!uses_backup_mic(r#"{"missingMicId":"","micLabel":"x"}"#));
+        assert!(!uses_backup_mic(""));
+        assert_eq!(note_for(false, false, false, true, &Controls::default()), "запасной микрофон");
     }
 }
