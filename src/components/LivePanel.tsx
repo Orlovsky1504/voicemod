@@ -8,6 +8,8 @@ interface Props {
   /** Устройство пропало, идёт восстановление: голос сейчас никуда не идёт. */
   recovering?: boolean;
   preview?: boolean;
+  /** Тест, а прослушивание выключено или не открылось: голос не слышен нигде. */
+  previewSilent?: boolean;
   /** Куда реально уходит голос (кабель / динамики / тест). */
   routeKind?: RouteKind;
   bypass: boolean;
@@ -53,7 +55,7 @@ function LatencyBadge({ getLatency, active }: { getLatency: () => LatencyInfo | 
 
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
 export function LivePanel(p: Props) {
-  const state = !p.running ? "Остановлено" : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : p.preview ? "Тест (наушники)" : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : "В эфире";
+  const state = !p.running ? "Остановлено" : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : p.preview ? (p.previewSilent ? "Тест: прослушивание выключено" : "Тест (наушники)") : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : "В эфире";
   return (
     <Card
       title="Студия"

@@ -948,7 +948,10 @@ export class VoiceEngine {
     if (opts.postCaptureId) {
       if (opts.postCaptureId === opts.inputId || opts.postCaptureId === this.micDeviceId) {
         this.postError = "Устройство «после обработки» совпадает с микрофоном — выберите CABLE Output.";
-      } else post = nativeDeviceName(inputs, opts.postCaptureId);
+      } else {
+        post = nativeDeviceName(inputs, opts.postCaptureId);
+        if (!post) this.postError = "Устройство «после обработки» не найдено.";
+      }
     }
     this.liveMonitorDevice = opts.monitorId;
     this.monitorBlocked = false;
@@ -959,7 +962,7 @@ export class VoiceEngine {
     try {
       const controls = this.liveControls(outputs);
       const stats = await liveStart(
-        { input, output, post, strict: opts.virtualOnly !== false && opts.preview !== true, preview: opts.preview === true, meta: this.liveMeta() },
+        { input, output, post, strict: opts.virtualOnly !== false && opts.preview !== true, preview: opts.preview === true, speakers: opts.preview !== true && opts.virtualOnly === false && !isVirtualLabel(this.virtualMicLabel), meta: this.liveMeta() },
         controls,
       );
       this.live = true;
@@ -968,7 +971,7 @@ export class VoiceEngine {
       this.micProcessing = {};
       this.nativeDevice = stats.inputDevice;
       this.actualSampleRate = stats.sampleRate || 48000;
-      this.liveStats = { ...stats, input: 0, output: 0, post: 0, spectrum: null, config: { input, output, post, strict: false, preview: false, meta: "" } };
+      this.liveStats = { ...stats, input: 0, output: 0, post: 0, spectrum: null, config: { input, output, post, strict: false, preview: false, speakers: false, meta: "" } };
       this.postActive = stats.postActive;
       this.pollLive();
       return true;
@@ -998,7 +1001,8 @@ export class VoiceEngine {
     if (outputs) {
       const id = this.liveMonitorDevice;
       // выбранного устройства нет — передаём заведомо несуществующее имя: в динамики по умолчанию уходить нельзя
-      this.liveMonitorLabel = id && id !== "default" ? nativeDeviceName(outputs, id) || id : "";
+      // (не id: он попал бы в сообщение об ошибке длинной строкой из букв и цифр)
+      this.liveMonitorLabel = id && id !== "default" ? nativeDeviceName(outputs, id) || "выбранное ранее (не подключено)" : "";
     }
     return {
       params: this.params,
@@ -1707,6 +1711,22 @@ export class VoiceEngine {
       this.monitorBlocked = true;
       this.monitorError = `Не удалось направить прослушивание на выбранное устройство (${(e as Error)?.message ?? e}) — мониторинг отключён.`;
     }
+  }
+
+  /**
+   * Прямой тракт: список устройств изменился. Название наушников для оболочки вычисляется заново — иначе
+   * подключённые после запуска (или переподключённые под другим номером) так и остались бы «не найденными».
+   */
+  refreshLiveMonitor(outputs: MediaDeviceInfo[]) {
+    if (!this.live) return;
+    if (this.monitorBlocked) {
+      this.monitorBlocked = false;
+      this.monitorError = "";
+    }
+    this.checkLiveMonitor(outputs);
+    this.liveControls(outputs);
+    this.pushLive();
+    this.onStatus?.();
   }
 
   async setMonitorDevice(id: string) {

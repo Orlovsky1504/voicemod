@@ -27,6 +27,8 @@ interface Props {
   running: boolean;
   /** Тестовый режим: голос в кабель не уходит, сравнивать «после кабеля» не с чем. */
   preview?: boolean;
+  /** Устройство пропало, идёт восстановление: измерять нечего. */
+  recovering?: boolean;
   muted?: boolean;
   /** Включено ли «Слушать свой голос». */
   monitor?: boolean;
@@ -127,7 +129,9 @@ function PostCheck(p: Props) {
           {p.running && active && (
             <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/20 p-3">
               <Meter label="После кабеля" getValue={() => getRef.current().post} active={p.running} />
-              {p.preview ? (
+              {p.recovering ? (
+                <Notice tone="warn">Устройство звука пропало, идёт восстановление — сейчас сравнивать нечего.</Notice>
+              ) : p.preview ? (
                 <Notice tone="neutral">Тестовый режим: голос в кабель не отправляется, поэтому «после кабеля» сравнивать не с чем. Запустите через виртуальный микрофон — тогда здесь появится проверка.</Notice>
               ) : p.muted ? (
                 <Notice tone="neutral">Микрофон выключен кнопкой — сравнивать нечего.</Notice>

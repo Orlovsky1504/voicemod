@@ -12,6 +12,8 @@ export interface LiveConfig {
   post: string;
   strict: boolean;
   preview: boolean;
+  /** Голос идёт в обычное устройство вывода, а не в кабель (подсказка значка в трее). */
+  speakers: boolean;
   /** JSON с тем, что странице нужно восстановить после перезагрузки интерфейса. */
   meta: string;
 }

@@ -246,6 +246,7 @@ export default function App() {
             setRouteTick((n) => n + 1);
           }
         }
+        if (eng.running && eng.live) eng.refreshLiveMonitor(list.outputs);
         // прослушивание: пропавшее устройство блокируется с объяснением, вернувшееся подключается снова
         if (eng.running && !eng.live) {
           await eng.setMonitorDevice(monitorIdRef.current);
@@ -664,11 +665,6 @@ export default function App() {
 
   // «Крестик сворачивает в трей» — настройка хранится у страницы, оболочка узнаёт о ней при запуске и при смене
   useEffect(() => { void setCloseToTray(closeToTray); }, [closeToTray]);
-  // подсказка и пункт меню значка в трее показывают, работает ли голос
-  // «голос работает» — только когда он действительно идёт в программы с выбранным эффектом
-  const trayNote = !running ? "" : eng.recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : preview ? "тест: в программы не идёт" : bypass ? "эффекты выключены" : "";
-  useEffect(() => { if (attached) void setTrayRunning(running, trayNote); }, [running, attached, trayNote]);
-
   // «Запустить голос» из трея при выгруженном окне и изменившихся настройках: оболочка открыла скрытое окно и ждёт запуска
   const trayTimer = useRef(0);
   useEffect(() => {
@@ -821,6 +817,18 @@ export default function App() {
   const gone = (list: MediaDeviceInfo[], id: string) => !!id && id !== "default" && id !== "communications" && list.some((d) => d.label) && !list.some((d) => d.deviceId === id);
   const inputMissing = gone(devices.inputs, inputId);
   const outputMissing = gone(devices.outputs, outputId);
+
+  // подсказка и пункт меню значка в трее показывают, работает ли голос
+  // «голос работает» — только когда он действительно идёт в программы с выбранным эффектом
+  const trayNote = !running ? "" : eng.recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : preview ? "тест: в программы не идёт" : routeKind === "speakers" ? "в динамики, не в кабель" : bypass ? "эффекты выключены" : "";
+  useEffect(() => { if (attached) void setTrayRunning(running, trayNote); }, [running, attached, trayNote]);
+
+  // тест без кабеля слышен только в прослушивании: выключено или не открылось — голос не слышен нигде
+  const previewSilent = running && preview && (!monitor || !!monitorWarn);
+  // Equalizer APO и эффекты драйвера действуют только на обычный захват; Chromium (и WebView2) читает микрофон в raw-режиме
+  const rawCapture = desktop
+    ? nativeAvail && (running ? eng.captureMode === "browser" : !nativeCapture || nsEff)
+    : typeof navigator !== "undefined" && /Chrome|Chromium|Edg\//.test(navigator.userAgent);
 
   if (uiAsleep) return <div ref={rootRef} className="min-h-screen bg-ink-950" />;
 
@@ -1005,6 +1013,8 @@ export default function App() {
           clickGate={clickGate.enabled}
           cableMissing={devices.outputs.some((d) => d.label) && !findVirtualSink(devices.outputs)}
           onOpenExternal={() => setTab("external")}
+          previewSilent={previewSilent}
+          rawCapture={rawCapture}
         />
 
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -1064,6 +1074,7 @@ export default function App() {
                 warnings={warnings}
                 running={running}
                 preview={preview}
+                recovering={recovering}
                 muted={muted}
                 monitor={monitor}
                 nativeCapture={running ? eng.captureMode === "native" : nativeAvail && nativeCapture && !nsEff}
@@ -1095,6 +1106,8 @@ export default function App() {
                 preview={preview}
                 muted={muted}
                 recovering={recovering}
+                bypass={bypass}
+                speakers={routeKind === "speakers"}
                 portable={appMode.portable}
                 onHide={() => void hideToTray()}
                 onQuit={() => void quitApp()}
@@ -1108,6 +1121,7 @@ export default function App() {
               recovering={recovering}
               running={running}
               preview={preview}
+              previewSilent={previewSilent}
               // до запуска — куда голос пойдёт, чтобы индикатор не был подписан «В кабель» при выводе в динамики
               routeKind={running ? routeKind : chainRoute}
               bypass={bypass}
