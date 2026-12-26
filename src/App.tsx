@@ -89,6 +89,8 @@ export default function App() {
   const [inputId, setInputId] = useState(initial.inputId);
   const [outputId, setOutputId] = useState(initial.outputId);
   const [monitorId, setMonitorId] = useState(initial.monitorId);
+  const monitorIdRef = useRef(monitorId);
+  monitorIdRef.current = monitorId;
   const [noiseSuppression, setNoiseSuppression] = useState(initial.noiseSuppression);
   const [inputGain, setInputGain] = useState(initial.inputGain);
   const [external, setExternal] = useState<ExternalEntry[]>(initial.external);
@@ -233,6 +235,21 @@ export default function App() {
           setRunning(false);
           setError("Виртуальный микрофон отключён или удалён — запись остановлена, чтобы голос не ушёл в динамики. Подключите кабель и нажмите «Запустить».");
           rearmAutoRun();
+          return;
+        }
+        // без строгого режима: выбранный выход отключили — уходим в системный и говорим об этом; вернулся — возвращаемся
+        if (eng.running && !eng.live && !virtualOnlyRef.current && !eng.preview && list.outputs.some((d) => d.label)) {
+          const wanted = eng.requestedOutputId;
+          const target = list.outputs.some((d) => d.deviceId === wanted) ? wanted : "";
+          if (target !== id) {
+            await eng.setOutputDevice(target, false);
+            setRouteTick((n) => n + 1);
+          }
+        }
+        // прослушивание: пропавшее устройство блокируется с объяснением, вернувшееся подключается снова
+        if (eng.running && !eng.live) {
+          await eng.setMonitorDevice(monitorIdRef.current);
+          setMonitorWarn(eng.monitorError);
         }
       } catch {
         /* ignore */
@@ -392,6 +409,8 @@ export default function App() {
           ? desktop
             ? "Доступ к микрофону запрещён. Откройте «Параметры Windows → Конфиденциальность → Микрофон» и разрешите доступ приложениям, затем нажмите «Запустить»."
             : "Доступ к микрофону запрещён. Разрешите его в настройках браузера."
+          : e?.name === "NotReadableError"
+          ? "Микрофон не открывается: возможно, его занял другой процесс в монопольном режиме или отключил драйвер. Закройте такую программу или выберите другой микрофон."
           : e?.name === "NotFoundError" || e?.name === "OverconstrainedError"
           ? "Выбранный микрофон не найден. Выберите другое устройство."
           : `Не удалось запустить: ${e?.message || e}`
@@ -413,6 +432,8 @@ export default function App() {
   const cancelAutoRun = useCallback(() => {
     autoRun.current.left = 0;
     window.clearTimeout(autoRun.current.timer);
+    // таймер снят — попытка, которая сбросила бы этот флаг, уже не выполнится; с ним окно не выгружалось бы из трея
+    setAutoPending(false);
   }, []);
 
   const stop = useCallback(async () => {
@@ -538,7 +559,8 @@ export default function App() {
     })();
   }, [inputId, nsEff, nativeCapture, directEngine, postEff, virtualOnly, eng]);
   useEffect(() => {
-    if (!running) return;
+    // это значение движок уже получил при запуске (даже если устройства нет и голос ушёл в системный выход)
+    if (!running || outputId === eng.requestedOutputId) return;
     let cancelled = false;
     if (eng.live) {
       // прямой тракт: новое устройство вывода — перезапуск с актуальными настройками (доли секунды)
@@ -783,7 +805,7 @@ export default function App() {
 
   const sinkSelected = devices.outputs.find((d) => d.deviceId === outputId);
   // без строгого режима пустой выбор — системный выход по умолчанию, а не кабель
-  const plannedSink = !virtualOnly && !outputId ? devices.outputs.find((d) => d.deviceId === "default") : sinkSelected ?? findVirtualSink(devices.outputs);
+  const plannedSink = !virtualOnly && !sinkSelected ? devices.outputs.find((d) => d.deviceId === "default") : sinkSelected ?? findVirtualSink(devices.outputs);
   const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel(plannedSink?.label ?? "");
   const routeKind: RouteKind = routeKindOf({ running, preview, virtualOnly, sinkId: eng.virtualMicId, sinkLabel: eng.virtualMicLabel });
   // схема до запуска показывает, куда голос пойдёт, а не всегда «CABLE Output»
@@ -793,7 +815,12 @@ export default function App() {
   const appMicLabel = routeKind === "speakers" ? "" : isVirtualLabel(sinkName) ? pairedMicName(sinkName) : "";
 
   const recovering = running && eng.recovering;
-  const virtualMicActive = running && !recovering && virtualOnly && !!eng.virtualMicLabel;
+  // по факту, а не по переключателю: и без строгого режима голос может идти в кабель
+  const virtualMicActive = running && !recovering && routeKind === "virtual";
+  // сохранённое устройство, которого сейчас нет в системе (только когда список устройств уже получен с названиями)
+  const gone = (list: MediaDeviceInfo[], id: string) => !!id && id !== "default" && id !== "communications" && list.some((d) => d.label) && !list.some((d) => d.deviceId === id);
+  const inputMissing = gone(devices.inputs, inputId);
+  const outputMissing = gone(devices.outputs, outputId);
 
   if (uiAsleep) return <div ref={rootRef} className="min-h-screen bg-ink-950" />;
 
@@ -893,6 +920,12 @@ export default function App() {
           <div role="alert" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">
             <div className="min-w-0">
               <span>{error}</span>
+              {autoPending && !running && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-100/80">
+                  <span>Автозапуск голоса повторит попытку через несколько секунд.</span>
+                  <button onClick={cancelAutoRun} className="font-semibold underline hover:text-white">Не повторять</button>
+                </div>
+              )}
               {noCable && (
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   <button
@@ -995,6 +1028,8 @@ export default function App() {
                 setMonitor={setMonitor}
                 monitorId={monitorId}
                 setMonitorId={setMonitorId}
+                inputMissing={inputMissing}
+                outputMissing={outputMissing}
                 monitorWarn={monitorWarn}
                 inputGain={inputGain}
                 setInputGain={setInputGain}
@@ -1073,7 +1108,8 @@ export default function App() {
               recovering={recovering}
               running={running}
               preview={preview}
-              routeKind={routeKind}
+              // до запуска — куда голос пойдёт, чтобы индикатор не был подписан «В кабель» при выводе в динамики
+              routeKind={running ? routeKind : chainRoute}
               bypass={bypass}
               muted={muted}
               getSpectrum={getSpectrum}

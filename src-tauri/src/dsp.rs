@@ -828,6 +828,8 @@ pub struct Chain {
     window: f64,
     pitch: PitchShifter,
     gate: Option<Box<ClickGate>>,
+    /// Щелчки, подавленные до последнего выключения подавителя: счётчик ведётся с запуска голоса.
+    gate_clicks_before: u32,
     osc: f64,
     robot: Smooth,
     robot_freq: Smooth,
@@ -865,6 +867,7 @@ impl Chain {
             window: 0.008,
             pitch: PitchShifter::new(sr),
             gate: None,
+            gate_clicks_before: 0,
             osc: 0.0,
             robot: z,
             robot_freq: Smooth::new(60.0),
@@ -940,14 +943,14 @@ impl Chain {
             if fresh || c.gate.profiles != self.controls.gate.profiles {
                 g.set_profiles(&c.gate.profiles);
             }
-        } else {
-            self.gate = None;
+        } else if let Some(g) = self.gate.take() {
+            self.gate_clicks_before += g.clicks;
         }
         self.controls = c;
     }
 
     pub fn gate_clicks(&self) -> u32 {
-        self.gate.as_ref().map_or(0, |g| g.clicks)
+        self.gate_clicks_before + self.gate.as_ref().map_or(0, |g| g.clicks)
     }
 
     /// Задержка, которую вносит сама обработка (смена тона + подавитель щелчков), мс.
@@ -1519,5 +1522,24 @@ mod tests {
         println!("gate: max error {err}, clicks {}", g.clicks);
         assert!(err < 1e-4);
         assert!(g.clicks > 0);
+    }
+}
+
+#[cfg(test)]
+mod gate_counter_tests {
+    use super::*;
+
+    #[test]
+    fn click_counter_survives_switching_the_gate_off_and_on() {
+        let mut c = Controls::default();
+        c.gate.enabled = true;
+        let mut chain = Chain::new(48000.0, &c);
+        chain.gate.as_mut().unwrap().clicks = 7;
+        c.gate.enabled = false;
+        chain.set(c.clone());
+        assert_eq!(chain.gate_clicks(), 7);
+        c.gate.enabled = true;
+        chain.set(c);
+        assert_eq!(chain.gate_clicks(), 7);
     }
 }

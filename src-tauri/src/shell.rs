@@ -132,7 +132,15 @@ pub fn shell_set_unloadable(unloadable: bool, app: AppHandle) {
 pub fn set_running_label(app: &AppHandle, running: bool) {
     let state = app.state::<ShellState>();
     if let Some(tray) = state.tray.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        let _ = tray.set_tooltip(Some(if running { TIP_LIVE } else { TIP_IDLE }));
+        // прямой тракт знает своё состояние сам: перезапуск потока или запуск из трея не должны затирать
+        // «микрофон выключен» на «голос работает»
+        let note = if running { crate::live::tray_note() } else { "" };
+        let tip = match (running, note) {
+            (false, _) => TIP_IDLE.to_string(),
+            (true, "") => TIP_LIVE.to_string(),
+            (true, n) => tooltip_with_note(n),
+        };
+        let _ = tray.set_tooltip(Some(tip.as_str()));
     }
     let item = state.toggle_item.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(item) = item.as_ref() {

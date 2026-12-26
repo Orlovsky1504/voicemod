@@ -143,6 +143,8 @@ fn main() {
             if let Err(e) = shell::init_tray(app.handle()) {
                 eprintln!("значок в трее не создан: {e}");
             }
+            // окно в трее выгружается, поэтому о пропавшем устройстве значок должен узнавать без страницы
+            live::watch_tray(app.handle().clone());
             let state = app.state::<shell::ShellState>();
             let start_hidden = state.minimized_launch && state.tray_ok();
             // Путь автозапуска в реестре обновляется, если программу перенесли (в отладочной сборке не трогаем)

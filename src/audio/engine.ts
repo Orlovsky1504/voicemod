@@ -203,6 +203,11 @@ export class VoiceEngine {
   /** Реальный id устройства виртуального микрофона, в которое идёт голос ("" — системный выход по умолчанию). */
   virtualMicId = "";
   virtualMicLabel = "";
+  /**
+   * Устройство вывода, о котором просил интерфейс при запуске или переключении. Отличается от `virtualMicId`, когда
+   * устройства нет и голос ушёл в другое: повторный перезапуск из-за этой разницы не нужен.
+   */
+  requestedOutputId = "";
   /** Запущен тестовый режим: основной выход заглушен, звук идёт только в прослушивание. */
   preview = false;
   /** Запуск был в строгом режиме: голос обязан идти только в виртуальный кабель (на лету на «по умолчанию» не переключается). */
@@ -427,6 +432,9 @@ export class VoiceEngine {
       if (!id || id === "default" || id === "communications" || (outputs.length > 0 && !known) || notCable) {
         id = findVirtualSink(outputs)?.deviceId ?? "";
       }
+    } else if (id && outputs.some((d) => d.label) && !outputs.some((d) => d.deviceId === id)) {
+      // выбранного выхода нет: голос всё равно уйдёт в системный — так и записываем, а не держим «призрак» устройства
+      id = "";
     }
     assertVirtualRoute({ virtualOnly, virtualMicId: id }, outputs);
     this.virtualMicLabel = cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "");
@@ -438,6 +446,7 @@ export class VoiceEngine {
     const virtualOnly = !preview && opts.virtualOnly !== false;
     this.preview = preview;
     this.strictRoute = virtualOnly;
+    this.requestedOutputId = opts.outputId;
     const stream = await this.openPhysicalMic(opts);
     this.stream = stream; // сразу запоминаем — stop() освободит микрофон, даже если проверка маршрута упадёт
     this.micDeviceId = stream.getAudioTracks()[0]?.getSettings?.().deviceId ?? "";
@@ -666,6 +675,7 @@ export class VoiceEngine {
           await ctx.setSinkId(this.virtualMicId);
         } catch (e) {
           if (virtualOnly) throw sinkFail(e);
+          this.forgetSink(); // звук остался на системном выходе — не называем его выбранным устройством
         }
       }
       this.outAnalyser.connect(ctx.destination);
@@ -677,11 +687,13 @@ export class VoiceEngine {
       if (this.virtualMicId) {
         if (!el.setSinkId) {
           if (virtualOnly) throw sinkFail(new Error("браузер не умеет выбирать устройство вывода"));
+          this.forgetSink();
         } else {
           try {
             await el.setSinkId(this.virtualMicId);
           } catch (e) {
             if (virtualOnly) throw sinkFail(e);
+            this.forgetSink();
           }
         }
       }
@@ -969,6 +981,11 @@ export class VoiceEngine {
     }
   }
 
+  private forgetSink() {
+    this.virtualMicId = "";
+    this.virtualMicLabel = "";
+  }
+
   private checkLiveMonitor(outputs: MediaDeviceInfo[]) {
     if (this.virtualMicId && monitorHitsVirtualMic(this.liveMonitorDevice, this.virtualMicId, outputs)) {
       this.monitorBlocked = true;
@@ -999,6 +1016,7 @@ export class VoiceEngine {
     return JSON.stringify({
       virtualMicId: this.virtualMicId,
       virtualMicLabel: this.virtualMicLabel,
+      requestedOutputId: this.requestedOutputId,
       micLabel: this.micLabel,
       strict: this.strictRoute,
       preview: this.preview,
@@ -1073,6 +1091,7 @@ export class VoiceEngine {
       }
       this.virtualMicId = String(m.virtualMicId ?? "");
       this.virtualMicLabel = String(m.virtualMicLabel ?? "");
+      this.requestedOutputId = String(m.requestedOutputId ?? this.virtualMicId);
       this.micLabel = String(m.micLabel ?? "");
       this.strictRoute = m.strict === true;
       this.preview = m.preview === true;
@@ -1626,7 +1645,8 @@ export class VoiceEngine {
    * Переключить устройство виртуального микрофона на лету. Бросает ошибку, если не удалось —
    * раньше сбой глотался, а в интерфейсе оставалось «выбранное» (но не работающее) устройство.
    */
-  async setOutputDevice(id: string) {
+  async setOutputDevice(id: string, remember = true) {
+    if (remember) this.requestedOutputId = id;
     if (!this.running || this.preview || id === this.virtualMicId) return;
     // прямой тракт меняет устройство вывода только перезапуском — его делает интерфейс со всеми своими настройками
     if (this.live) return;
