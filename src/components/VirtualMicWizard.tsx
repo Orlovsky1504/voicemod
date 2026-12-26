@@ -26,6 +26,8 @@ interface Props {
   bypass?: boolean;
   /** Устройство пропало, идёт восстановление. */
   recovering?: boolean;
+  /** Голос берётся с запасного микрофона (его название): выбранный не подключён. */
+  backupMic?: string;
   busy: boolean;
   /** Ошибка запуска обработки голоса. */
   startError: string;
@@ -229,7 +231,9 @@ export function VirtualMicWizard(p: Props) {
         ? "Микрофон выключен кнопкой — другие программы получают тишину."
         : p.bypass
           ? "Эффекты выключены — другие программы слышат ваш обычный голос."
-          : "";
+          : p.backupMic !== undefined
+            ? `Выбранный микрофон не подключён — голос берётся с другого${p.backupMic ? `: «${p.backupMic}»` : ""}.`
+            : "";
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()} onKeyDown={trapTab}>

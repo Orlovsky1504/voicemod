@@ -268,7 +268,7 @@ export function ExternalPanel(p: Props) {
               <span className="mt-0.5">{p.merged.length ? "✅" : "➖"}</span>
               <span className="text-zinc-300">
                 {p.merged.length
-                  ? `В схеме тракта показано программ: ${p.merged.length} (до: ${p.merged.filter((e) => e.stage === "pre").length}, после: ${p.merged.filter((e) => e.stage === "post").length}).`
+                  ? `Учтено внешних программ: ${p.merged.length} (до: ${p.merged.filter((e) => e.stage === "pre").length}, после: ${p.merged.filter((e) => e.stage === "post").length}).`
                   : "Внешняя обработка не указана — приложение считает микрофон «сырым»."}
               </span>
             </li>

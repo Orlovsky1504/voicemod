@@ -919,7 +919,8 @@ impl Chain {
         self.radio_band.t = p.radio_band;
         self.noise.t = p.radio_noise * 0.15;
         self.echo_delay.t = p.echo_time;
-        self.echo_fb.t = p.echo_feedback.min(0.9);
+        // выключенное эхо не должно копить и повторять сказанное (как в веб-движке)
+        self.echo_fb.t = if p.echo_mix > 0.001 { p.echo_feedback.min(0.9) } else { 0.0 };
         self.echo_mix.t = p.echo_mix;
         self.rev_mix.t = p.reverb_mix;
         self.wet.t = if c.bypass { 0.0 } else { 1.0 };
@@ -1042,7 +1043,8 @@ impl Chain {
             let f = pos - pos.floor();
             let a = self.echo[i0] as f64;
             let out = a + (self.echo[(i0 + 1) % len] as f64 - a) * f;
-            let mut w = x + fb * out;
+            let feed = if self.echo_mix.t > 0.001 { x } else { 0.0 };
+            let mut w = feed + fb * out;
             if w.abs() < 1e-20 {
                 w = 0.0;
             }
@@ -1361,6 +1363,24 @@ mod tests {
         assert!(run(&c, &x).iter().all(|v| v.abs() <= 1.0));
         c.muted = true;
         assert!(rms(&run(&c, &x)[4800..]) < 1e-4);
+    }
+
+    #[test]
+    fn echo_does_not_replay_what_was_said_while_it_was_off() {
+        let mut on = Controls::default();
+        on.params.echo_mix = 0.8;
+        on.params.echo_time = 0.3;
+        let off = Controls::default();
+        let mut chain = Chain::new(48000.0, &on);
+        chain.effects(&mut vec![0.0; 4800]);
+        chain.set(off);
+        chain.effects(&mut vec![0.0; 4800]);
+        // сказано при выключенном эхе
+        chain.effects(&mut sine(48000.0, 440.0, 0.4, 0.5));
+        chain.set(on);
+        let mut after = vec![0.0; 24000];
+        chain.effects(&mut after);
+        assert!(rms(&after[4800..]) < 1e-3, "эхо повторило сказанное раньше: {}", rms(&after[4800..]));
     }
 
     #[test]

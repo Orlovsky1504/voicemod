@@ -14,6 +14,8 @@ interface Props {
   muted?: boolean;
   /** Название захваченного (или выбранного) микрофона. */
   micLabel: string;
+  /** Это не выбранный микрофон, а запасной (выбранный не подключён). */
+  backupMic?: boolean;
   /** Что выбирать микрофоном в Discord/OBS (парное устройство кабеля). */
   appMicLabel: string;
   /** Куда голос уходит на самом деле: в кабель, в обычное устройство вывода или только в тест. */
@@ -63,7 +65,7 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false }: Props) {
+export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false, backupMic = false }: Props) {
   // зелёные стрелки — только пока голос действительно проходит
   const flow = running && !muted;
   const ext = (e: MergedEntry) => {
@@ -74,7 +76,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
   return (
     <div className="mb-5 rounded-2xl border border-white/[0.08] bg-ink-800/60 p-3">
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        <Node icon="🎙" title={micLabel || "Микрофон"} sub="источник" tone={running ? "on" : "idle"} wide />
+        <Node icon="🎙" title={micLabel || "Микрофон"} sub={backupMic ? "запасной микрофон" : "источник"} tone={backupMic ? "warn" : running ? "on" : "idle"} wide />
         {pre.map((e) => (
           <div key={e.id} className="flex items-center gap-2">
             <Arrow on={flow} />

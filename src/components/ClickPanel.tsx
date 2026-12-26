@@ -265,7 +265,10 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
               {profile && <Btn variant="danger" onClick={() => remove(kind)} disabled={recKind !== null}>Удалить</Btn>}
             </div>
           )}
-          {result && result.kind === kind && !active && <Notice tone={result.tone === "bad" ? "bad" : result.tone === "warn" ? "warn" : "ok"}>{result.text}</Notice>}
+          {result && result.kind === kind && !active && <Notice tone={result.tone === "bad" ? "bad" : result.tone === "warn" ? "warn" : "ok"}>
+              {result.text}
+              {result.tone !== "bad" && !settings.enabled && " Чтобы он заработал, включите «Подавлять щелчки» выше."}
+            </Notice>}
         </div>
       </Card>
     );

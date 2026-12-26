@@ -28,6 +28,7 @@ import { nativeMicAvailable } from "@/utils/nativeMic";
 import { liveForget } from "@/audio/liveEngine";
 import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
 import { RouteKind, routeKindOf } from "@/audio/routeKind";
+import { autostartVoiceNote } from "@/audio/autostartNote";
 import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
 import { LostDevice, stepLost } from "@/audio/lostDevice";
 import { Btn, StatusDot } from "@/components/ui";
@@ -918,6 +919,8 @@ export default function App() {
   const appMicLabel = routeKind === "speakers" ? "" : isVirtualLabel(sinkName) ? pairedMicName(sinkName) : "";
 
   const recovering = running && eng.recovering;
+  // выбранного микрофона нет и голос берётся с другого — это видно везде, где пишется «всё работает»
+  const backupMic = running && !!eng.missingMicId;
   // по факту, а не по переключателю: и без строгого режима голос может идти в кабель
   const virtualMicActive = running && !recovering && routeKind === "virtual";
   // сохранённое устройство, которого сейчас нет в системе (только когда список устройств уже получен с названиями)
@@ -1076,9 +1079,12 @@ export default function App() {
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/10 p-3 text-sm text-indigo-100">
             <span>
               🚀 Voicemod Studio добавлена в автозагрузку: при входе в Windows она запустится{shell?.trayAvailable !== false && " свёрнутой в трей"}
-              {autoStartVoice
-                ? " и сама включит голос, чтобы установленный VB-CABLE не молчал после перезагрузки."
-                : ", но голос сама не включит: «Включать голос автоматически» выключено."}{hidesToTray && " Закрытие окна убирает программу в трей, а не завершает её."}
+              {autostartVoiceNote({
+                autoStartVoice,
+                virtualOnly,
+                cableFound: !!findVirtualSink(devices.outputs),
+                cableMissing: devices.outputs.some((d) => d.label) && !findVirtualSink(devices.outputs),
+              })}{hidesToTray && " Закрытие окна убирает программу в трей, а не завершает её."}
               {autostartError && <span className="mt-1 block text-amber-200">{autostartError}</span>}
             </span>
             <span className="flex shrink-0 gap-2">
@@ -1139,6 +1145,7 @@ export default function App() {
           preview={preview}
           bypass={bypass}
           micLabel={micName}
+          backupMic={backupMic && !recovering}
           appMicLabel={appMicLabel}
           routeKind={chainRoute}
           muted={muted}
@@ -1248,6 +1255,7 @@ export default function App() {
                 recovering={recovering}
                 bypass={bypass}
                 speakers={routeKind === "speakers"}
+                backupMic={backupMic}
                 portable={appMode.portable}
                 virtualOnly={virtualOnly}
                 onHide={() => void hideToTray()}
@@ -1302,6 +1310,7 @@ export default function App() {
           muted={muted}
           bypass={bypass}
           recovering={recovering}
+          backupMic={backupMic ? eng.micLabel : undefined}
           busy={busy}
           startError={error}
           hidesToTray={hidesToTray}

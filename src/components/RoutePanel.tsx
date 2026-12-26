@@ -287,7 +287,7 @@ export function RoutePanel(p: Props) {
               onClick={p.onCreateVirtualMic}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-accent to-accent-2 px-4 py-3 text-sm font-semibold text-ink-950 shadow-lg shadow-accent/20 transition hover:brightness-110"
             >
-              <span aria-hidden>➕</span>
+              <span aria-hidden>{p.running && found ? "⚙️" : "➕"}</span>
               {p.running && found ? "Виртуальный микрофон: показать настройки" : "Создать виртуальный микрофон"}
             </button>
 
