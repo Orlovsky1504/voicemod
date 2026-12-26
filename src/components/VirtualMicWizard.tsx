@@ -29,6 +29,10 @@ interface Props {
   busy: boolean;
   /** Ошибка запуска обработки голоса. */
   startError: string;
+  /** Крестик действительно прячет окно в трей (настройка включена и значок создан). */
+  hidesToTray?: boolean;
+  /** Автозапуск с Windows и автоматический старт голоса уже включены. */
+  startsWithWindows?: boolean;
   /** Установщик встроенного VB-CABLE; не передан в браузере. */
   cable?: CableInstaller;
   onRescan: () => void;
@@ -150,6 +154,17 @@ function CableInstall({ cable }: { cable: CableInstaller }) {
   );
 }
 
+/** Что будет с голосом после закрытия окна — только то, что соответствует настройкам. */
+export function keepRunningNote(desktop: boolean, hidesToTray: boolean, startsWithWindows: boolean): string {
+  if (!desktop) return "Не закрывайте эту вкладку: вместе с ней голос остановится.";
+  const close = hidesToTray
+    ? "Закрытие окна сворачивает его в трей и голос не обрывает."
+    : "Не закрывайте окно: сворачивание в трей выключено или недоступно, и вместе с программой голос остановится.";
+  return startsWithWindows
+    ? `${close} После включения компьютера голос запустится сам.`
+    : `${close} Чтобы голос работал сразу после включения компьютера, включите автозапуск и автоматический старт голоса в разделе «Программа».`;
+}
+
 /** Мастер «Создать виртуальный микрофон»: найти кабель → настроить маршрут → запустить голос. */
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -256,9 +271,7 @@ export function VirtualMicWizard(p: Props) {
             <div className="mt-1 break-words text-lg font-bold text-cyan-300">{ready.micForApps}</div>
             <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
               Пока голос запущен, программы, где выбран этот микрофон, получают вас с выбранным голосом. Остальные слышат обычный микрофон.{" "}
-              {isTauri
-                ? "Закрытие окна сворачивает его в трей и голос не обрывает; чтобы голос работал сразу после включения компьютера, включите автозапуск в разделе «Программа»."
-                : "Не закрывайте эту вкладку: вместе с ней голос остановится."}
+              {keepRunningNote(isTauri, p.hidesToTray !== false, p.startsWithWindows === true)}
               {!ready.source && " Если устройства записи нет в списке программы, перезапустите её."}
             </p>
           </div>

@@ -58,6 +58,8 @@ interface Props {
   routeKind: RouteKind;
   /** Устройство пропало, идёт восстановление: голос сейчас никуда не идёт. */
   recovering?: boolean;
+  /** Микрофон выключен кнопкой: в кабель идёт тишина. */
+  muted?: boolean;
   onOpenExternal: () => void;
   /** Мастер «Создать виртуальный микрофон». */
   onCreateVirtualMic: () => void;
@@ -138,7 +140,10 @@ export function RoutePanel(p: Props) {
 
             {p.detected && (
               <Notice tone="info">
-                <b>{getProcessor(p.detected.id).name}</b> уже обрабатывает этот микрофон — приложение добавило её в схему и не будет включать своё шумоподавление поверх.{" "}
+                <b>{getProcessor(p.detected.id).name}</b> уже обрабатывает этот микрофон — приложение добавило её в схему
+                {p.detected.caps.includes("noise")
+                  ? " и не будет включать своё шумоподавление поверх."
+                  : ". Шумоподавление браузера при этом остаётся под вашим переключателем."}{" "}
                 <button onClick={p.onOpenExternal} className="font-medium text-accent-2 hover:underline">Внешняя обработка →</button>
               </Notice>
             )}
@@ -239,9 +244,11 @@ export function RoutePanel(p: Props) {
           title="Виртуальный микрофон"
           subtitle="Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда"
           right={
-            <Badge tone={p.recovering ? "warn" : p.routeKind === "virtual" ? "ok" : p.running ? "warn" : found ? "neutral" : "warn"}>
+            <Badge tone={p.recovering || (p.muted && p.running) ? "warn" : p.routeKind === "virtual" ? "ok" : p.running ? "warn" : found ? "neutral" : "warn"}>
               {p.recovering
                 ? "восстанавливаю устройство"
+                : p.muted && p.running
+                ? "микрофон выключен"
                 : p.routeKind === "virtual"
                 ? "голос идёт в кабель"
                 : p.routeKind === "preview"

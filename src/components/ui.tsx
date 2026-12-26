@@ -71,6 +71,7 @@ export function Slider({
   onChange,
   hint,
   defaultValue,
+  inactive = false,
 }: {
   label: string;
   value: number;
@@ -82,6 +83,8 @@ export function Slider({
   hint?: string;
   /** Значение, к которому слайдер возвращается по двойному клику (иначе 0, а если 0 вне диапазона — минимум). */
   defaultValue?: number;
+  /** Сейчас ползунок ни на что не влияет (эффект на нуле): приглушается, но остаётся доступным для настройки заранее. */
+  inactive?: boolean;
   onChange: (v: number) => void;
 }) {
   const pct = ((value - min) / (max - min)) * 100;
@@ -89,7 +92,7 @@ export function Slider({
   // «+» только если после округления значение действительно положительное (иначе «+0.0»)
   const plus = min < 0 && Number(shownText) > 0;
   return (
-    <label className="block" title={hint}>
+    <label className={cn("block transition-opacity", inactive && "opacity-45")} title={hint}>
       <div className="mb-1.5 flex items-baseline justify-between text-sm">
         <span className="text-zinc-300">{label}</span>
         <span className="font-mono text-xs tabular-nums text-cyan-300">

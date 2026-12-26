@@ -1,4 +1,5 @@
 import { isAliasLike } from "./deviceAlias";
+import { cleanLabel, isVirtualLabel, pairedMicName } from "./virtualMic";
 
 /**
  * Сторонняя обработка микрофона.
@@ -259,7 +260,13 @@ export function isDeviceLevelPre(e: ExternalEntry): boolean {
  * Найти среди устройств записи «возврат» виртуального кабеля — то, что слышат Discord/OBS после обработки.
  * Алиасы «Default - …» никогда не выбираются: они могут указывать на сам микрофон. Предпочитается «CABLE Output».
  */
-export function findPostCapture<T extends { label: string; deviceId?: string }>(inputs: readonly T[]): T | undefined {
+export function findPostCapture<T extends { label: string; deviceId?: string }>(inputs: readonly T[], sinkLabel = ""): T | undefined {
+  // пара к тому кабелю, в который реально идёт голос: иначе при VoiceMeeter предлагался бы молчащий «CABLE Output»
+  const paired = pairedMicName(sinkLabel).toLowerCase();
+  if (paired && isVirtualLabel(sinkLabel)) {
+    const exact = inputs.find((d) => !isAliasLike(d) && cleanLabel(d.label).toLowerCase() === paired);
+    if (exact) return exact;
+  }
   const score = (d: T) => {
     const l = d.label ?? "";
     let s = 0;

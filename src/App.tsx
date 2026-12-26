@@ -467,7 +467,7 @@ export default function App() {
   }, [eng, startNormal]);
 
   // --- Мастер «Создать виртуальный микрофон» ------------------------------------------------------------------
-  const plan = useMemo(() => planVirtualMicSetup(devices.outputs, devices.inputs), [devices]);
+  const plan = useMemo(() => planVirtualMicSetup(devices.outputs, devices.inputs, outputId), [devices, outputId]);
 
   const openWizard = useCallback(async () => {
     wizardApplied.current = false;
@@ -738,10 +738,13 @@ export default function App() {
       const actual = await setAutostart(v);
       setAutostartOn(actual);
       if (v && !actual) setAutostartError("Windows не дала включить автозапуск (возможно, запись в автозагрузку запрещена политикой или антивирусом).");
+      if (!v && actual) setAutostartError("Windows не дала выключить автозапуск. Отключите его в «Диспетчере задач» → «Автозагрузка».");
       // автозапуск без включения голоса почти бессмысленен — предлагаем сразу оба (можно отключить отдельно)
       if (v && actual) setAutoStartVoice(true);
+      return actual === v;
     } catch (e) {
       setAutostartError(errorText(e));
+      return false;
     } finally {
       setAutostartBusy(false);
     }
@@ -774,6 +777,9 @@ export default function App() {
     })();
     return () => { alive = false; };
   }, [desktop]);
+
+  // что сделает крестик на самом деле: без значка в трее окно не прячется, даже если переключатель включён
+  const hidesToTray = closeToTray && shell?.trayAvailable !== false;
 
   const applyPreset = (id: string) => {
     const p = PRESETS.find((x) => x.id === id)!;
@@ -885,7 +891,7 @@ export default function App() {
                   {bypass ? "Эффекты выкл." : "Эффекты вкл."}
                 </Btn>
                 <Btn onClick={() => setMuted(!muted)} className={cn(muted && "!border-red-400/60 !bg-red-500/20 !text-red-200")}>
-                  {muted ? "🔇 Микрофон off" : "🎙 Микрофон on"}
+                  {muted ? "🔇 Микрофон выкл." : "🎙 Микрофон вкл."}
                 </Btn>
               </>
             )}
@@ -959,11 +965,18 @@ export default function App() {
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/10 p-3 text-sm text-indigo-100">
             <span>
               🚀 Voicemod Studio добавлена в автозагрузку: при входе в Windows она запустится свёрнутой в трей и сама включит голос, чтобы установленный VB-CABLE
-              не молчал после перезагрузки. Закрытие окна убирает программу в трей, а не завершает её.
+              не молчал после перезагрузки.{hidesToTray && " Закрытие окна убирает программу в трей, а не завершает её."}
+              {autostartError && <span className="mt-1 block text-amber-200">{autostartError}</span>}
             </span>
             <span className="flex shrink-0 gap-2">
               <button
-                onClick={() => { void toggleAutostart(false); setAutoStartVoice(false); setAutostartBanner(false); }}
+                // баннер убирается только когда автозапуск действительно выключен — иначе он «отключён» лишь на вид
+                onClick={async () => {
+                  if (!(await toggleAutostart(false))) return;
+                  setAutoStartVoice(false);
+                  setAutostartBanner(false);
+                }}
+                disabled={autostartBusy}
                 className="rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/[0.1]"
               >
                 Отключить автозапуск
@@ -1060,6 +1073,7 @@ export default function App() {
                 sinkLabel={running ? eng.virtualMicLabel : ""}
                 routeKind={routeKind}
                 recovering={recovering}
+                muted={muted}
                 onOpenExternal={() => setTab("external")}
                 onCreateVirtualMic={openWizard}
               />
@@ -1074,6 +1088,8 @@ export default function App() {
                 warnings={warnings}
                 running={running}
                 preview={preview}
+                speakers={routeKind === "speakers"}
+                sinkLabel={sinkName}
                 recovering={recovering}
                 muted={muted}
                 monitor={monitor}
@@ -1162,6 +1178,8 @@ export default function App() {
           recovering={recovering}
           busy={busy}
           startError={error}
+          hidesToTray={hidesToTray}
+          startsWithWindows={autostartOn && autoStartVoice}
           cable={
             cableInfo?.available
               ? { available: true, version: cableInfo.version, status: cableStatus, error: cableError, onInstall: installCable }

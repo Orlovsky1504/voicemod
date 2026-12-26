@@ -27,6 +27,10 @@ interface Props {
   running: boolean;
   /** Тестовый режим: голос в кабель не уходит, сравнивать «после кабеля» не с чем. */
   preview?: boolean;
+  /** Голос идёт в обычное устройство вывода, а не в кабель: «после кабеля» тоже нечего измерять. */
+  speakers?: boolean;
+  /** Название устройства, в которое идёт голос, — чтобы предлагать именно его пару. */
+  sinkLabel?: string;
   /** Устройство пропало, идёт восстановление: измерять нечего. */
   recovering?: boolean;
   muted?: boolean;
@@ -73,7 +77,7 @@ function PostCheck(p: Props) {
   const errRef = useRef(p.getPostError);
   errRef.current = p.getPostError;
 
-  const auto = findPostCapture(p.inputs);
+  const auto = findPostCapture(p.inputs, p.sinkLabel);
 
   useEffect(() => {
     const compare = createLevelComparer();
@@ -133,6 +137,8 @@ function PostCheck(p: Props) {
                 <Notice tone="warn">Устройство звука пропало, идёт восстановление — сейчас сравнивать нечего.</Notice>
               ) : p.preview ? (
                 <Notice tone="neutral">Тестовый режим: голос в кабель не отправляется, поэтому «после кабеля» сравнивать не с чем. Запустите через виртуальный микрофон — тогда здесь появится проверка.</Notice>
+              ) : p.speakers ? (
+                <Notice tone="warn">Голос сейчас идёт в обычное устройство вывода, а не в виртуальный кабель, поэтому «после кабеля» сравнивать не с чем. Выберите кабель в разделе «Маршрут».</Notice>
               ) : p.muted ? (
                 <Notice tone="neutral">Микрофон выключен кнопкой — сравнивать нечего.</Notice>
               ) : (
