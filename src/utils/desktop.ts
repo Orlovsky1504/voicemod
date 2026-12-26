@@ -75,6 +75,8 @@ export interface ShellInfo {
   /** Автозапуск с Windows включён. */
   autostart: boolean;
   autostartSupported: boolean;
+  /** Путь другой копии программы, которую на самом деле запускает автозапуск (нет поля — запускается эта). */
+  autostartOther?: string;
   /** Крестик прячет окно в трей. */
   closeToTray: boolean;
   trayAvailable: boolean;
@@ -95,6 +97,7 @@ export async function getShellInfo(): Promise<ShellInfo | null> {
     return {
       autostart: r.autostart === true,
       autostartSupported: r.autostartSupported === true,
+      ...(typeof r.autostartOther === "string" && r.autostartOther ? { autostartOther: r.autostartOther } : {}),
       closeToTray: r.closeToTray === true,
       trayAvailable: r.trayAvailable === true,
       minimizedLaunch: r.minimizedLaunch === true,

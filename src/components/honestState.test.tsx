@@ -33,3 +33,23 @@ describe("раздел «Программа»", () => {
     expect(renderToStaticMarkup(<AppPanel {...app} />)).toContain("голос работает");
   });
 });
+
+describe("раздел «Программа»: автозапуск", () => {
+  const app = {
+    autostart: true, onAutostart: noop, autostartBusy: false, error: "", autoStartVoice: true,
+    setAutoStartVoice: noop, closeToTray: true, setCloseToTray: noop, running: false, portable: true, onHide: noop, onQuit: noop,
+  };
+  const info = { autostart: true, autostartSupported: true, closeToTray: true, trayAvailable: true, minimizedLaunch: false };
+
+  it("в автозагрузке другая копия — об этом сказано", () => {
+    const html = renderToStaticMarkup(<AppPanel {...app} info={{ ...info, autostartOther: "C:/Apps/voicemod-studio.exe" }} />);
+    expect(html).toContain("другая копия");
+    expect(html).toContain("C:/Apps/voicemod-studio.exe");
+    expect(renderToStaticMarkup(<AppPanel {...app} info={info} />)).not.toContain("другая копия");
+  });
+
+  it("без строгого режима кабель не обещается", () => {
+    const html = renderToStaticMarkup(<AppPanel {...app} info={info} virtualOnly={false} />);
+    expect(html).toContain("в выбранное устройство вывода");
+  });
+});

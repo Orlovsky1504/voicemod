@@ -26,6 +26,18 @@ export interface DeviceLike {
 const VIRTUAL_RE =
   /\bcable(-[a-z])?\s+(input|output|in\s+\d+)|vb-?audio|vb-?cable|hi-?fi\s*cable|voicemeeter|\bvac\b|virtual\s+(audio|cable|mic)|blackhole|loopback|soundflower/i;
 
+/**
+ * Конец воспроизведения VB-CABLE: «CABLE Input» или 16-канальный «CABLE In 16 Ch» того же драйвера (есть в Pack46).
+ * Это два входа одного кабеля — звук из обоих выходит в «CABLE Output». Hi-Fi Cable — другой драйвер.
+ */
+const VB_PLAYBACK_RE = /(?<!hi-?fi\s*)\bcable(-[a-z])?\s+(?:input\b|in\s+\d+\s*ch\b)/i;
+
+/** Какому кабелю VB-CABLE принадлежит устройство воспроизведения («» — это не он). */
+function vbCableKey(label: string): string {
+  const m = VB_PLAYBACK_RE.exec(String(label ?? ""));
+  return m ? `cable${(m[1] ?? "").toLowerCase()}` : "";
+}
+
 /** Название без префикса «Default - » и без хвоста «(046d:0825)». */
 export function cleanLabel(label: string): string {
   return String(label ?? "")
@@ -157,6 +169,9 @@ export function monitorHitsVirtualMic(
   if (monitorId && monitorId === virtualMicId) return true;
   if (!virt || !target) return false;
   if (target.deviceId === virt.deviceId) return true;
+  // другое устройство того же кабеля («CABLE In 16 Ch» рядом с «CABLE Input») — тоже попадает в Discord
+  const cable = vbCableKey(virt.label);
+  if (cable && cable === vbCableKey(target.label)) return true;
   // алиасы указывают на реальное устройство: сравниваем его группу и название (алиасом может быть любая из двух сторон)
   if (isAliasDevice(target) || isAliasDevice(virt)) {
     if (target.groupId && virt.groupId && target.groupId === virt.groupId) return true;
@@ -211,6 +226,8 @@ export function firstPhysicalInput<T extends DeviceLike>(inputs: readonly T[]): 
 export function pairedMicName(sinkLabel: string): string {
   const name = cleanLabel(sinkLabel);
   if (!name) return "";
+  // у «CABLE In 16 Ch» нет одноимённой записи: его звук выходит в обычный «CABLE Output»
+  if (vbCableKey(name)) return name.replace(/\b(?:input\b|in\s+\d+\s*ch\b)/i, "Output");
   if (/\binput\b/i.test(name)) return name.replace(/\binput\b/i, "Output");
   if (/\bвход\b/i.test(name)) return name.replace(/\bвход\b/i, "выход");
   return name;
