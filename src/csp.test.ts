@@ -40,6 +40,7 @@ describe("CSP страницы и Windows-оболочки согласован�
     const a = directives(htmlCsp());
     const b = directives(tauriCsp());
     expect([...a.keys()].sort()).toEqual([...b.keys()].sort());
-    for (const [name, sources] of b) expect(a.get(name), name).toEqual(sources);
+    // единственное отличие: data: в script-src нужен HTML-файлу, открытому с диска (см. audio/addWorklet.ts)
+    for (const [name, sources] of b) expect(a.get(name), name).toEqual(name === "script-src" ? [...sources, "data:"].sort() : sources);
   });
 });
