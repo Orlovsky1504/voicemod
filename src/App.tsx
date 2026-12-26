@@ -477,10 +477,11 @@ export default function App() {
 
   // Кабель подключили или установили после неудачного запуска — «Виртуальный микрофон не найден» уже неправда
   useEffect(() => {
-    if (!noCable || !findVirtualSink(devices.outputs)) return;
+    // то же, когда строгий режим выключили: кабель для запуска больше не требуется
+    if (!noCable || (virtualOnly && !findVirtualSink(devices.outputs))) return;
     setNoCable(false);
     setError("");
-  }, [noCable, devices.outputs]);
+  }, [noCable, virtualOnly, devices.outputs]);
 
   // --- Мастер «Создать виртуальный микрофон» ------------------------------------------------------------------
   const plan = useMemo(() => planVirtualMicSetup(devices.outputs, devices.inputs, outputId), [devices, outputId]);
@@ -911,7 +912,7 @@ export default function App() {
       />
 
       {/* Шапка */}
-      <header ref={headerRef} className="sticky top-0 z-30 border-b border-white/[0.07] bg-ink-950/95">
+      <header ref={headerRef} className="sticky top-0 z-30 border-b border-white/[0.07] bg-ink-950">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent-2 text-xl shadow-lg shadow-accent/25">🎛️</div>
@@ -941,15 +942,17 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             {/* выключенные микрофон и эффекты переживают остановку — кнопки остаются, чтобы это было видно и исправимо */}
             {(running || muted || bypass) && (
               <>
                 <Btn onClick={() => setBypass(!bypass)} className={cn(bypass && "!border-amber-400/60 !bg-amber-400/15 !text-amber-200")} title="Пропустить сигнал без эффектов">
-                  {bypass ? "Эффекты выкл." : "Эффекты вкл."}
+                  <span className="sm:hidden">{bypass ? "FX выкл." : "FX вкл."}</span>
+                  <span className="hidden sm:inline">{bypass ? "Эффекты выкл." : "Эффекты вкл."}</span>
                 </Btn>
                 <Btn onClick={() => setMuted(!muted)} className={cn(muted && "!border-red-400/60 !bg-red-500/20 !text-red-200")}>
-                  {muted ? "🔇 Микрофон выкл." : "🎙 Микрофон вкл."}
+                  <span aria-hidden>{muted ? "🔇" : "🎙"}</span>
+                  <span className="sr-only sm:not-sr-only"> {muted ? "Микрофон выкл." : "Микрофон вкл."}</span>
                 </Btn>
               </>
             )}
@@ -958,20 +961,20 @@ export default function App() {
               onClick={openWizard}
               title="Найти виртуальный кабель, настроить маршрут и запустить голос в один клик"
               className={cn(
-                "flex items-center gap-2 whitespace-nowrap rounded-xl border px-4 py-2.5 text-sm font-semibold transition disabled:opacity-50",
+                "flex items-center gap-2 whitespace-nowrap rounded-xl border px-2.5 py-2.5 sm:px-4 text-sm font-semibold transition disabled:opacity-50",
                 virtualMicActive
                   ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
                   : "border-cyan-400/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
               )}
             >
               <span aria-hidden>{virtualMicActive ? "✓" : "➕"}</span>
-              {virtualMicActive ? "Виртуальный микрофон" : "Создать виртуальный микрофон"}
+              <span className="sr-only sm:not-sr-only">{virtualMicActive ? "Виртуальный микрофон" : "Создать виртуальный микрофон"}</span>
             </button>
             <button
               disabled={busy || !supported}
               onClick={running ? stop : startNormal}
               className={cn(
-                "flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition disabled:opacity-50",
+                "flex items-center gap-2 rounded-xl px-3.5 py-2.5 sm:px-5 text-sm font-semibold transition disabled:opacity-50",
                 running ? "bg-red-500/85 text-white hover:bg-red-500" : "bg-gradient-to-r from-accent to-accent-2 text-ink-950 shadow-lg shadow-accent/25 hover:brightness-110"
               )}
             >

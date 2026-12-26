@@ -138,3 +138,26 @@ describe("вкладка «Маршрут»: пока голос не запущ
     expect(html).toContain("голос идёт в системный выход");
   });
 });
+
+describe("карточка маршрута не обещает кабель, когда голос идёт не в него", () => {
+  const promise = "Весь голос уходит в виртуальный кабель";
+  const html = (patch: Partial<Parameters<typeof RoutePanel>[0]>) =>
+    renderToStaticMarkup(<RoutePanel {...base} noise={decideNoiseSuppression(false, [])} noiseSuppression={false} {...patch} />);
+
+  it("кабель: обещание на месте", () => {
+    expect(html({})).toContain(promise);
+    expect(html({ running: true, routeKind: "virtual" })).toContain(promise);
+  });
+
+  it.each([
+    [{ running: true, routeKind: "speakers" as const, virtualOnly: false }, "Сейчас голос идёт не в кабель"],
+    [{ virtualOnly: false }, "При запуске голос пойдёт в обычное устройство вывода"],
+    [{ running: true, routeKind: "preview" as const }, "Сейчас тест"],
+    [{ running: true, routeKind: "virtual" as const, muted: true }, "в кабель сейчас идёт тишина"],
+    [{ running: true, routeKind: "virtual" as const, recovering: true }, "сейчас голос никуда не идёт"],
+  ])("%o", (patch, text) => {
+    const out = html(patch);
+    expect(out).toContain(text);
+    expect(out).not.toContain(promise);
+  });
+});

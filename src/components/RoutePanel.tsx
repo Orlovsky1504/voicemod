@@ -100,12 +100,24 @@ export function RoutePanel(p: Props) {
   const monitorLoop = monitorHitsVirtualMic(p.monitorId, sink, p.outputs);
 
   const fx = p.micProcessing;
+  // подзаголовок карточки маршрута — по тому, куда голос идёт (или пойдёт) на самом деле, а не общее обещание про кабель
+  const routeSubtitle = p.recovering
+    ? "Устройство звука пропало, идёт восстановление — сейчас голос никуда не идёт"
+    : p.routeKind === "preview"
+      ? "Сейчас тест: голос в кабель не идёт, Discord / OBS / игры его не получают"
+      : p.routeKind === "speakers"
+        ? "Сейчас голос идёт не в кабель — Discord / OBS / игры его не получают"
+        : !p.running && !p.virtualOnly && !isVirtualLabel(shown)
+          ? "При запуске голос пойдёт в обычное устройство вывода, а не в кабель"
+          : p.running && p.muted
+            ? "Микрофон выключен кнопкой — в кабель сейчас идёт тишина"
+            : "Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда";
   const unexpectedFx = p.running && (fx.noiseSuppression === true && !p.noise.effective || fx.autoGainControl === true);
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
       <div className="space-y-5">
-        <Card title="Микрофон" subtitle="Источник голоса. Приложение захватывает его само, остальные программы слышат виртуальный микрофон">
+        <Card title="Микрофон" subtitle="Источник голоса. Приложение захватывает его само; в Discord / OBS / играх выбирайте не этот микрофон, а виртуальный">
           <div className="space-y-4">
             <Field label="Устройство записи">
               <Select value={p.inputMissing || p.mics.length === 0 || p.mics.some((d) => d.deviceId === p.inputId) ? p.inputId : ""} onChange={p.setInputId}>
@@ -209,7 +221,7 @@ export function RoutePanel(p: Props) {
           ) : (
             <Notice tone="warn">
               Браузеры на Chromium (Chrome, Edge) открывают микрофон в raw-режиме, поэтому Equalizer APO на микрофоне <b>не применяется</b> и голос
-              идёт в VB-CABLE без обработки. Варианты: Windows-приложение Voicemod Studio (читает микрофон в обычном режиме), Firefox, либо в
+              уходит дальше без обработки эквалайзера. Варианты: Windows-приложение Voicemod Studio (читает микрофон в обычном режиме), Firefox, либо в
               Equalizer APO Configurator → «Troubleshooter options» → «Install as LFX/GFX» для микрофона.
             </Notice>
           )}
@@ -246,7 +258,7 @@ export function RoutePanel(p: Props) {
       <div className="space-y-5">
         <Card
           title="Виртуальный микрофон"
-          subtitle="Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда"
+          subtitle={routeSubtitle}
           right={
             <Badge tone={p.recovering || (p.muted && p.running) ? "warn" : p.routeKind === "virtual" ? "ok" : p.running ? "warn" : found ? "neutral" : "warn"}>
               {p.recovering
