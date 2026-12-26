@@ -27,7 +27,7 @@ interface Props {
 }
 
 /** Значок «задержка ≈ N мс»: значения живые (очередь приёмника, вывод), поэтому читаются по таймеру, а не при каждой перерисовке. */
-function LatencyBadge({ getLatency, active }: { getLatency: () => LatencyInfo | null; active: boolean }) {
+function LatencyBadge({ getLatency, active, speakers }: { getLatency: () => LatencyInfo | null; active: boolean; speakers: boolean }) {
   const [info, setInfo] = useState<LatencyInfo | null>(null);
   useEffect(() => {
     if (!active) {
@@ -47,7 +47,7 @@ function LatencyBadge({ getLatency, active }: { getLatency: () => LatencyInfo | 
   }, [getLatency, active]);
   if (!info) return null;
   return (
-    <Badge title={describeLatency(info)} tone={info.underruns > 0 ? "warn" : "neutral"}>
+    <Badge title={describeLatency(info, speakers)} tone={info.underruns > 0 ? "warn" : "neutral"}>
       в программе ≈ {info.total} мс{info.outputKnown ? "" : "+"}
     </Badge>
   );
@@ -61,7 +61,7 @@ export function LivePanel(p: Props) {
       title="Студия"
       right={
         <span className="flex items-center gap-2 whitespace-nowrap text-xs text-zinc-300">
-          <StatusDot on={p.running && !p.muted && !p.recovering} pulse />
+          <StatusDot on={p.running && !p.muted && !p.recovering && !p.previewSilent} pulse />
           {state}
         </span>
       }
@@ -78,7 +78,8 @@ export function LivePanel(p: Props) {
         {p.running ? (
           <>
             <Badge>{p.sampleRateKHz} кГц</Badge>
-            <LatencyBadge getLatency={p.getLatency} active={p.running && !p.recovering} />
+            {/* в тесте выхода в программы нет, а путь до наушников не измеряется — цифре нечего показывать */}
+            <LatencyBadge getLatency={p.getLatency} active={p.running && !p.recovering && !p.preview} speakers={p.routeKind === "speakers"} />
           </>
         ) : (
           <Badge>готово к запуску</Badge>

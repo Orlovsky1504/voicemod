@@ -1006,6 +1006,20 @@ export class VoiceEngine {
     return true;
   }
 
+  /**
+   * Прямой тракт без строгого режима держит то устройство, которое открыл при запуске. `true` — пора перезапуститься:
+   * вернулось выбранное устройство (а голос идёт в системный выход) или сменился сам системный выход по умолчанию.
+   * Веб-движок делает это на лету (см. setOutputDevice и refreshDefaultSink).
+   */
+  liveOutputOutdated(outputs: MediaDeviceInfo[]): boolean {
+    if (!this.running || !this.live || this.preview || this.strictRoute || !outputs.some((d) => d.label)) return false;
+    if (this.virtualMicId && this.virtualMicId !== "default") return false;
+    const wanted = this.requestedOutputId;
+    if (wanted && wanted !== "default" && outputs.some((d) => d.deviceId === wanted)) return true;
+    const label = cleanLabel(outputs.find((d) => d.deviceId === "default")?.label ?? "");
+    return !!label && label !== this.virtualMicLabel;
+  }
+
   private checkLiveMonitor(outputs: MediaDeviceInfo[]) {
     const ref = sinkRef(this.virtualMicId, this.virtualMicLabel);
     if (ref && monitorHitsVirtualMic(this.liveMonitorDevice, ref, outputs)) {

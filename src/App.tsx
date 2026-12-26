@@ -233,7 +233,7 @@ export default function App() {
         if (eng.running && virtualOnlyRef.current && id && list.outputs.some((d) => d.label) && !list.outputs.some((d) => d.deviceId === id)) {
           await eng.stop();
           setRunning(false);
-          setError("Виртуальный микрофон отключён или удалён — запись остановлена, чтобы голос не ушёл в динамики. Подключите кабель и нажмите «Запустить».");
+          setError("Виртуальный микрофон отключён или удалён — голос остановлен, чтобы не уйти в динамики. Подключите кабель и нажмите «Запустить».");
           rearmAutoRun();
           return;
         }
@@ -247,6 +247,13 @@ export default function App() {
           }
         }
         if (eng.running && eng.live) eng.refreshLiveMonitor(list.outputs);
+        // прямой тракт меняет устройство вывода только перезапуском: выбранное вернулось или сменился системный выход
+        if (!virtualOnlyRef.current && eng.liveOutputOutdated(list.outputs)) {
+          const seq = ++restartSeq.current;
+          await eng.stop();
+          if (seq === restartSeq.current) await startRef.current();
+          return;
+        }
         // системный выход по умолчанию сменился — схема и статусы называют новое устройство
         if (eng.refreshDefaultSink(list.outputs)) setRouteTick((n) => n + 1);
         // прослушивание: пропавшее устройство блокируется с объяснением, вернувшееся подключается снова
@@ -586,7 +593,7 @@ export default function App() {
           // в строгом режиме нельзя продолжать «вслепую» — голос ушёл бы не туда
           await eng.stop();
           setRunning(false);
-          setError(`${msg}. Запись остановлена.`);
+          setError(`${msg}. Голос остановлен.`);
         } else {
           setError(msg);
         }
