@@ -942,27 +942,27 @@ export default function App() {
 
       {/* Шапка */}
       <header ref={headerRef} className="sticky top-0 z-30 border-b border-white/[0.07] bg-ink-950">
-        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 xl:gap-x-2">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent-2 text-xl shadow-lg shadow-accent/25">🎛️</div>
             <div className="leading-tight">
               <h1 className="text-base font-bold tracking-tight">Voicemod Studio</h1>
-              <p className="text-[11px] text-zinc-500">голос в реальном времени</p>
+              <p className="text-[11px] text-zinc-500 xl:hidden">голос в реальном времени</p>
             </div>
           </div>
 
-          <nav className="order-3 -mb-1 flex w-full gap-1 overflow-x-auto md:order-none md:mb-0 md:w-auto" aria-label="Разделы">
+          <nav className="order-3 -mb-1 flex w-full gap-1 overflow-x-auto md:order-none md:mb-0 md:w-auto xl:gap-0.5" aria-label="Разделы">
             {tabs.map((t) => (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
                 aria-current={tab === t.id ? "page" : undefined}
                 className={cn(
-                  "flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition",
+                  "flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition xl:gap-1.5 xl:px-2",
                   tab === t.id ? "bg-white/[0.1] text-white" : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
                 )}
               >
-                <span className="text-base leading-none">{t.icon}</span>
+                <span className="text-base leading-none xl:hidden">{t.icon}</span>
                 {t.label}
                 {t.id === "external" && merged.length > 0 && (
                   <span className="rounded-full bg-accent/25 px-1.5 text-[10px] font-semibold text-indigo-200">{merged.length}</span>
@@ -976,21 +976,21 @@ export default function App() {
             {(running || muted || bypass) && (
               <>
                 <Btn onClick={() => setBypass(!bypass)} className={cn(bypass && "!border-amber-400/60 !bg-amber-400/15 !text-amber-200")} title="Пропустить сигнал без эффектов">
-                  <span className="sm:hidden">{bypass ? "FX выкл." : "FX вкл."}</span>
-                  <span className="hidden sm:inline">{bypass ? "Эффекты выкл." : "Эффекты вкл."}</span>
+                  <span className="sm:hidden xl:inline">{bypass ? "FX выкл." : "FX вкл."}</span>
+                  <span className="hidden sm:inline xl:hidden">{bypass ? "Эффекты выкл." : "Эффекты вкл."}</span>
                 </Btn>
-                <Btn onClick={() => setMuted(!muted)} className={cn(muted && "!border-red-400/60 !bg-red-500/20 !text-red-200")}>
+                <Btn onClick={() => setMuted(!muted)} title={muted ? "Микрофон выключен" : "Микрофон включён"} className={cn(muted && "!border-red-400/60 !bg-red-500/20 !text-red-200")}>
                   <span aria-hidden>{muted ? "🔇" : "🎙"}</span>
-                  <span className="sr-only sm:not-sr-only"> {muted ? "Микрофон выкл." : "Микрофон вкл."}</span>
+                  <span className="sr-only sm:not-sr-only xl:sr-only"> {muted ? "Микрофон выкл." : "Микрофон вкл."}</span>
                 </Btn>
               </>
             )}
             <button
               disabled={!supported}
               onClick={openWizard}
-              title="Найти виртуальный кабель, настроить маршрут и запустить голос в один клик"
+              title="Найти виртуальный кабель, настроить маршрут и запустить голос"
               className={cn(
-                "flex items-center gap-2 whitespace-nowrap rounded-xl border px-2.5 py-2.5 sm:px-4 text-sm font-semibold transition disabled:opacity-50",
+                "flex items-center gap-2 whitespace-nowrap rounded-xl border px-2.5 py-2.5 sm:px-4 text-sm font-semibold transition disabled:opacity-50 xl:px-3",
                 virtualMicActive
                   ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
                   : "border-cyan-400/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
@@ -1003,7 +1003,7 @@ export default function App() {
               disabled={busy || !supported}
               onClick={running ? stop : startNormal}
               className={cn(
-                "flex items-center gap-2 rounded-xl px-3.5 py-2.5 sm:px-5 text-sm font-semibold transition disabled:opacity-50",
+                "flex items-center gap-2 rounded-xl px-3.5 py-2.5 sm:px-5 text-sm font-semibold transition disabled:opacity-50 xl:px-3.5",
                 running ? "bg-red-500/85 text-white hover:bg-red-500" : "bg-gradient-to-r from-accent to-accent-2 text-ink-950 shadow-lg shadow-accent/25 hover:brightness-110"
               )}
             >

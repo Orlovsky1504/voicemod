@@ -78,6 +78,13 @@ function PostCheck(p: Props) {
   errRef.current = p.getPostError;
 
   const auto = findPostCapture(p.inputs, p.sinkLabel);
+  // сохранённого устройства сейчас нет (названия получены): без своего пункта список показывал бы «ничего не выбрано»
+  const missing = !!p.postId && p.inputs.some((d) => d.label) && !p.inputs.some((d) => d.deviceId === p.postId);
+  // включили чтение, а устройство ещё не выбрано — берём найденную пару кабеля, как и обещает подпись переключателя
+  const toggle = (on: boolean) => {
+    if (on && !p.postId && auto) p.setPostId(auto.deviceId);
+    p.setPostOn(on);
+  };
 
   useEffect(() => {
     const compare = createLevelComparer();
@@ -112,11 +119,12 @@ function PostCheck(p: Props) {
       title="Проверка результата"
       subtitle="Приложение слушает виртуальный микрофон «после кабеля» и показывает, что в итоге получают Discord и OBS"
     >
-      <Toggle checked={p.postOn} onChange={p.setPostOn} label="Читать сигнал после кабеля" hint="Открывает CABLE Output вторым входом — видно действие программ, стоящих «после»" />
+      <Toggle checked={p.postOn} onChange={toggle} label="Читать сигнал после кабеля" hint="Открывает CABLE Output вторым входом — видно действие программ, стоящих «после»" />
       {p.postOn && (
         <div className="mt-3 space-y-3">
           <Select value={p.postId} onChange={p.setPostId}>
             <option value="">Устройство «после обработки»…</option>
+            {missing && <option value={p.postId}>Выбранное устройство не подключено</option>}
             {p.inputs.filter((d) => !isAliasDevice(d) || d.deviceId === p.postId).map((d, i) => (
               <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Вход ${i + 1}`}</option>
             ))}
