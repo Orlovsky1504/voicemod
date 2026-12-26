@@ -236,7 +236,7 @@ export function ExternalPanel(p: Props) {
         </div>
       </Card>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
         <Card title="Что приложение учитывает" subtitle="Автоматические решения на основе вашего списка">
           <ul className="space-y-3 text-sm">
             <li className="flex gap-3">

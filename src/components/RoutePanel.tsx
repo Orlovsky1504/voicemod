@@ -103,7 +103,7 @@ export function RoutePanel(p: Props) {
   const unexpectedFx = p.running && (fx.noiseSuppression === true && !p.noise.effective || fx.autoGainControl === true);
 
   return (
-    <div className="grid gap-5 lg:grid-cols-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
       <div className="space-y-5">
         <Card title="Микрофон" subtitle="Источник голоса. Приложение захватывает его само, остальные программы слышат виртуальный микрофон">
           <div className="space-y-4">

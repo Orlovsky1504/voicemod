@@ -277,7 +277,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
           settings.enabled && running && recovering ? <Badge tone="warn">восстанавливаю устройство</Badge> : settings.enabled && running ? <Badge tone="ok">подавлено: {clicks}</Badge> : settings.enabled ? <Badge tone="info">включится при запуске</Badge> : <Badge>выключено</Badge>
         }
       >
-        <div className="grid gap-5 md:grid-cols-2">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 md:grid-cols-2">
           <div className="space-y-4">
             <Toggle
               checked={settings.enabled}
@@ -305,9 +305,9 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
         {error && <Notice tone="bad" className="mt-4">{error}</Notice>}
       </Card>
 
-      <div className="grid gap-5 lg:grid-cols-2">{(["key", "mouse"] as ClickKind[]).map(kindCard)}</div>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">{(["key", "mouse"] as ClickKind[]).map(kindCard)}</div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
         <Card title="Как это работает" subtitle="Запись нужна один раз">
           <ol className={cn("list-decimal space-y-2 pl-5 text-sm leading-relaxed text-zinc-400")}>
             <li>Нажмите «Записать», помолчите и сделайте 10–15 нажатий клавиш (или кликов). Приложение слушает микрофон и фиксирует момент каждого нажатия.</li>

@@ -11,6 +11,7 @@ import {
   pitchShifterActive,
   pitchWindowSec,
 } from "./worklet";
+import { addWorkletModule } from "./addWorklet";
 import { LatencyInfo, computeLatency } from "./latency";
 import { CLICK_GATE_SOURCE, GATE_LATENCY_SAMPLES, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
@@ -184,6 +185,25 @@ function makeStaticNoise(ctx: BaseAudioContext) {
   }
   for (let i = 0; i < len; i++) d[i] = Math.max(-1, Math.min(1, d[i]));
   return buf;
+}
+
+/** Сколько ждать, пока браузер запустит звуковой движок. */
+export const RESUME_TIMEOUT_MS = 8000;
+
+/**
+ * Без устройства вывода (или при запрещённом автовоспроизведении) `resume()` не отвечает вовсе: кнопка навсегда
+ * оставалась «Запуск…», а микрофон — открытым. Ждём ограниченное время и говорим, что случилось.
+ */
+export async function resumeOrFail(ctx: Pick<AudioContext, "resume" | "state">, timeoutMs = RESUME_TIMEOUT_MS): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("звуковой движок браузера не запустился — проверьте, что в системе есть рабочее устройство вывода звука")), timeoutMs);
+  });
+  try {
+    await Promise.race([ctx.resume(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const ZERO_LEVELS: Readonly<{ input: number; output: number; post: number }> = Object.freeze({ input: 0, output: 0, post: 0 });
@@ -491,12 +511,7 @@ export class VoiceEngine {
       if (this.running && this.ctx === ctx && ctx.state === "suspended") void ctx.resume().catch(() => undefined);
     });
 
-    const url = URL.createObjectURL(new Blob([WORKLET_SOURCE, "\n", CLICK_GATE_SOURCE, "\n", MONITOR_SOURCE], { type: "application/javascript" }));
-    try {
-      await ctx.audioWorklet.addModule(url);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    await addWorkletModule(ctx, WORKLET_SOURCE, CLICK_GATE_SOURCE, MONITOR_SOURCE);
 
     this.source = await this.createMicSource(ctx, stream, opts);
     this.inputGain = ctx.createGain();
@@ -749,7 +764,7 @@ export class VoiceEngine {
     this.applyParams();
     this.applyBypass();
     this.applyMonitor();
-    if (ctx.state === "suspended") await ctx.resume();
+    if (ctx.state === "suspended") await resumeOrFail(ctx);
   }
 
   /**
@@ -1615,12 +1630,7 @@ export class VoiceEngine {
       let mctx: SinkContext | null = null;
       try {
         mctx = new AudioContext({ latencyHint: 0 });
-        const url = URL.createObjectURL(new Blob([MONITOR_SOURCE], { type: "application/javascript" }));
-        try {
-          await mctx.audioWorklet.addModule(url);
-        } finally {
-          URL.revokeObjectURL(url);
-        }
+        await addWorkletModule(mctx, MONITOR_SOURCE);
         const id = this.monitorDeviceId;
         if (id) {
           if (typeof mctx.setSinkId !== "function") throw new Error("браузер не умеет выбирать устройство вывода");

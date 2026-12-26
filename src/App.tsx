@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { VoiceEngine, listDevices, ensureDeviceLabels, DeviceLists } from "@/audio/engine";
-import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "@/audio/presets";
+import { DEFAULT_PARAMS, PRESETS, VoiceParams, matchPreset } from "@/audio/presets";
 import {
   ExternalEntry,
   decideNoiseSuppression,
@@ -475,6 +475,13 @@ export default function App() {
     await startNormal();
   }, [eng, startNormal]);
 
+  // Кабель подключили или установили после неудачного запуска — «Виртуальный микрофон не найден» уже неправда
+  useEffect(() => {
+    if (!noCable || !findVirtualSink(devices.outputs)) return;
+    setNoCable(false);
+    setError("");
+  }, [noCable, devices.outputs]);
+
   // --- Мастер «Создать виртуальный микрофон» ------------------------------------------------------------------
   const plan = useMemo(() => planVirtualMicSetup(devices.outputs, devices.inputs, outputId), [devices, outputId]);
 
@@ -837,11 +844,11 @@ export default function App() {
     setParams({ ...DEFAULT_PARAMS, ...p.params, outGain: params.outGain });
   };
 
-  // громкость в пресет не входит (выбор пресета её сохраняет) — её изменение не превращает голос в «свои настройки»
+  // отметка пресета следует за звуком: сдвинули ползунок — «свои настройки», вернули как было — снова пресет
+  // (громкость в пресет не входит, поэтому на отметку не влияет)
   const onParams = (p: VoiceParams) => {
-    const onlyVolume = (Object.keys(p) as (keyof VoiceParams)[]).every((k) => k === "outGain" || p[k] === params[k]);
     setParams(p);
-    if (!onlyVolume) setPresetId(null);
+    setPresetId(matchPreset(p, presetId));
   };
   const resetAll = () => { setParams({ ...DEFAULT_PARAMS }); setPresetId("original"); };
 

@@ -5,6 +5,7 @@
 // Звук берётся из уже запущенного голоса (тот же тракт, что услышит подавитель) либо — если голос выключен —
 // из отдельного короткого захвата микрофона.
 
+import { addWorkletModule } from "./addWorklet";
 import { nativeDeviceName } from "./virtualMic";
 import { analyzeClicks, ClickAnalysis, ClickEvent, ClickKind } from "./clickProfile";
 import { CLICK_GATE_SOURCE, TAP_NAME } from "./clickGateWorklet";
@@ -70,14 +71,7 @@ function attachTap(ctx: AudioContext, source: AudioNode, onChunk: (c: Float32Arr
   };
 }
 
-async function loadModule(ctx: AudioContext) {
-  const url = URL.createObjectURL(new Blob([WORKLET_SOURCE, "\n", CLICK_GATE_SOURCE], { type: "application/javascript" }));
-  try {
-    await ctx.audioWorklet.addModule(url);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
+const loadModule = (ctx: AudioContext) => addWorkletModule(ctx, WORKLET_SOURCE, CLICK_GATE_SOURCE);
 
 /** Микрофон средствами Windows (обычный режим: Equalizer APO и системные эффекты применяются). Не вышло — null. */
 async function openNativeTap(label: string, onChunk: (c: Float32Array) => void): Promise<TapSource | null> {

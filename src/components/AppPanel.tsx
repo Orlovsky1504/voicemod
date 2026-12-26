@@ -36,7 +36,7 @@ export function AppPanel({
 }: Props) {
   const trayOk = info?.trayAvailable !== false;
   return (
-    <div className="grid gap-5 lg:grid-cols-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
       <Card
         title="Работа в фоне"
         subtitle="Голос идёт в Discord / OBS / игры, пока запущена эта программа"

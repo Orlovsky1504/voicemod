@@ -46,6 +46,19 @@ export const PRESET_CATEGORIES: { id: PresetCategory | "all"; name: string }[] =
   { id: "space", name: "Атмосфера" },
 ];
 
+/**
+ * Пресет, которому в точности соответствуют ползунки (громкость в пресет не входит). `preferred` проверяется первым.
+ * null — это действительно свои настройки.
+ */
+export function matchPreset(params: VoiceParams, preferred: string | null = null): string | null {
+  const same = (p: VoicePreset) => {
+    const expected: VoiceParams = { ...DEFAULT_PARAMS, ...p.params, outGain: params.outGain };
+    return (Object.keys(expected) as (keyof VoiceParams)[]).every((k) => Math.abs(expected[k] - params[k]) < 1e-9);
+  };
+  const first = PRESETS.find((p) => p.id === preferred);
+  return (first && same(first) ? first : PRESETS.find(same))?.id ?? null;
+}
+
 export const PRESETS: VoicePreset[] = [
   { id: "original", category: "voice", name: "Оригинал", emoji: "🎤", hint: "Без эффектов", params: {} },
   { id: "deep", category: "voice", name: "Низкий мужской", emoji: "🧔", hint: "−4 полутона", params: { pitch: -4 } },
