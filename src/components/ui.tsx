@@ -214,6 +214,7 @@ export function Segmented<T extends string>({
           key={o.id}
           type="button"
           disabled={o.disabled}
+          aria-pressed={value === o.id}
           onClick={() => onChange(o.id)}
           className={cn(
             "whitespace-nowrap rounded-[10px] font-medium transition disabled:cursor-not-allowed disabled:opacity-30",

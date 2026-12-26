@@ -12,3 +12,12 @@ describe("отметка пресета соответствует ползун�
     expect(matchPreset({ ...DEFAULT_PARAMS, pitch: 0.5 }, "original")).toBeNull();
   });
 });
+
+describe("неслышимые настройки не делают пресет «своими настройками»", () => {
+  it("подвинули задержку эха при нулевом миксе — это всё ещё «Оригинал»", () => {
+    expect(matchPreset({ ...DEFAULT_PARAMS, echoTime: 0.6, echoFeedback: 0.8, robotFreq: 200, reverbSize: 3 })).toBe("original");
+  });
+  it("при поднятом миксе те же значения слышны", () => {
+    expect(matchPreset({ ...DEFAULT_PARAMS, echoTime: 0.6, echoMix: 0.1 })).toBeNull();
+  });
+});

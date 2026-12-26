@@ -49,7 +49,7 @@ function Node({ icon, title, sub, tone = "idle", wide }: { icon: ReactNode; titl
     >
       <span className="text-lg leading-none">{icon}</span>
       <span className="min-w-0">
-        <span className="block truncate text-xs font-medium text-zinc-100" title={title}>{title}</span>
+        <span className="line-clamp-2 break-words text-xs font-medium leading-snug text-zinc-100" title={title}>{title}</span>
         <span className="block text-[11px] leading-tight text-zinc-500">{sub}</span>
       </span>
     </div>

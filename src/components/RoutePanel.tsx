@@ -111,7 +111,9 @@ export function RoutePanel(p: Props) {
         ? "Сейчас голос идёт не в кабель — Discord / OBS / игры его не получают"
         : !p.running && !p.virtualOnly && !isVirtualLabel(shown)
           ? "При запуске голос пойдёт в обычное устройство вывода, а не в кабель"
-          : p.running && p.muted
+          : !p.running && p.virtualOnly && !found && p.outputs.some((d) => d.label)
+            ? "Кабель не найден — запуск не начнётся, пока он не появится"
+            : p.running && p.muted
             ? "Микрофон выключен кнопкой — в кабель сейчас идёт тишина"
             : "Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда";
   const unexpectedFx = p.running && (fx.noiseSuppression === true && !p.noise.effective || fx.autoGainControl === true);
