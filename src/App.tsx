@@ -695,7 +695,11 @@ export default function App() {
   useEffect(() => {
     if (!desktop || tab !== "app") return;
     let alive = true;
-    const sync = () => void getShellInfo().then((info) => { if (alive && info) setAutostartOn(info.autostart); });
+    const sync = () => void getShellInfo().then((info) => {
+      if (!alive || !info) return;
+      setShell(info);
+      setAutostartOn(info.autostart);
+    });
     sync();
     window.addEventListener("focus", sync);
     return () => { alive = false; window.removeEventListener("focus", sync); };
@@ -769,12 +773,20 @@ export default function App() {
     return () => { dead = true; window.clearTimeout(st.timer); };
   }, [supported]);
 
+  const refreshShell = useCallback(async () => {
+    const info = await getShellInfo();
+    if (!info) return;
+    shellRef.current = info;
+    setShell(info);
+  }, []);
+
   const toggleAutostart = useCallback(async (v: boolean) => {
     setAutostartError("");
     setAutostartBusy(true);
     try {
       const actual = await setAutostart(v);
       setAutostartOn(actual);
+      await refreshShell(); // чья запись теперь в автозагрузке — этой копии или другой
       if (v && !actual) setAutostartError("Windows не дала включить автозапуск (возможно, запись в автозагрузку запрещена политикой или антивирусом).");
       if (!v && actual) setAutostartError("Windows не дала выключить автозапуск. Отключите его в «Диспетчере задач» → «Автозагрузка».");
       // автозапуск без включения голоса почти бессмысленен — предлагаем сразу оба (можно отключить отдельно)
@@ -786,7 +798,7 @@ export default function App() {
     } finally {
       setAutostartBusy(false);
     }
-  }, []);
+  }, [refreshShell]);
 
   // Первый запуск установленной версии: добавляем программу в автозагрузку один раз (VB-CABLE без работающей программы
   // молчит, а «забытый» переключатель — частая причина тишины). Дальше решает пользователь: баннер и переключатель
@@ -1167,6 +1179,7 @@ export default function App() {
                 bypass={bypass}
                 speakers={routeKind === "speakers"}
                 portable={appMode.portable}
+                virtualOnly={virtualOnly}
                 onHide={() => void hideToTray()}
                 onQuit={() => void quitApp()}
               />
@@ -1221,7 +1234,7 @@ export default function App() {
           busy={busy}
           startError={error}
           hidesToTray={hidesToTray}
-          startsWithWindows={autostartOn && autoStartVoice}
+          startsWithWindows={autostartOn && autoStartVoice && !shell?.autostartOther}
           cable={
             cableInfo?.available
               ? { available: true, version: cableInfo.version, status: cableStatus, error: cableError, onInstall: installCable }

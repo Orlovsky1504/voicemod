@@ -115,8 +115,26 @@ describe("вкладка «Маршрут»: отключённые устрой
   });
 
   it("об отключённых микрофоне и выходе сказано прямо", () => {
-    const html = renderToStaticMarkup(<RoutePanel {...base} virtualOnly={false} outputId="gone" inputMissing outputMissing noiseSuppression={false} noise={noise} />);
+    const html = renderToStaticMarkup(<RoutePanel {...base} running virtualOnly={false} outputId="gone" inputMissing outputMissing noiseSuppression={false} noise={noise} />);
     expect(html).toContain("микрофон сейчас не подключён");
     expect(html).toContain("голос идёт в системный выход по умолчанию");
+  });
+});
+
+describe("вкладка «Маршрут»: пока голос не запущен, о нём не говорят как об идущем", () => {
+  const noise = decideNoiseSuppression(false, []);
+  const render = (running: boolean) =>
+    renderToStaticMarkup(<RoutePanel {...base} running={running} virtualOnly={false} inputMissing outputMissing inputId="x" outputId="y" noiseSuppression={false} noise={noise} />);
+
+  it("остановлено — «при запуске»", () => {
+    const html = render(false);
+    expect(html).toContain("при запуске голос возьмётся с другого");
+    expect(html).toContain("при запуске голос пойдёт в системный выход");
+  });
+
+  it("запущено — настоящее время", () => {
+    const html = render(true);
+    expect(html).toContain("голос берётся с другого");
+    expect(html).toContain("голос идёт в системный выход");
   });
 });

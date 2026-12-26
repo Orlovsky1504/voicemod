@@ -40,6 +40,13 @@ fn should_repoint(registered_exists: bool, registered_portable: bool, current_po
     !registered_exists || registered_portable == current_portable
 }
 
+/// Путь из записи автозапуска, если она запускает не этот `.exe` (регистр букв в путях Windows не важен).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn other_target(command: &str, current: &Path) -> Option<String> {
+    let registered = command_exe(command)?;
+    (registered.to_lowercase() != current.to_string_lossy().to_lowercase()).then(|| registered.to_string())
+}
+
 /// Запущено ли приложение «тихо» (из автозагрузки).
 pub fn is_minimized_launch<I, S>(args: I) -> bool
 where
@@ -82,6 +89,14 @@ mod imp {
 
     pub fn is_enabled() -> bool {
         registered().is_some() && !disabled_in_task_manager()
+    }
+
+    /// Автозапуск включён, но запускает другую копию (портативную рядом с установленной и наоборот).
+    pub fn other_copy() -> Option<String> {
+        if !is_enabled() {
+            return None;
+        }
+        other_target(&registered()?, &std::env::current_exe().ok()?)
     }
 
     pub fn set_enabled(enabled: bool) -> Result<(), String> {
@@ -139,9 +154,12 @@ mod imp {
         Err("Автозапуск доступен только в Windows.".into())
     }
     pub fn refresh_path() {}
+    pub fn other_copy() -> Option<String> {
+        None
+    }
 }
 
-pub use imp::{is_enabled, refresh_path, set_enabled};
+pub use imp::{is_enabled, other_copy, refresh_path, set_enabled};
 
 #[cfg(test)]
 mod tests {
@@ -172,6 +190,15 @@ mod tests {
         assert!(should_repoint(true, true, true)); // новая портативная версия вместо старой
         assert!(should_repoint(true, false, false));
         assert!(should_repoint(false, false, true)); // прежнего файла нет — чиним путь
+    }
+
+    #[test]
+    fn reports_autostart_of_another_copy() {
+        let me = PathBuf::from(r"D:\Tools\voicemod-portable.exe");
+        assert_eq!(other_target(&run_command(&me), &me), None);
+        assert_eq!(other_target(r#""d:\tools\VOICEMOD-portable.exe" --minimized"#, &me), None);
+        assert_eq!(other_target(r#""C:\Apps\voicemod-studio.exe" --minimized"#, &me), Some(r"C:\Apps\voicemod-studio.exe".into()));
+        assert_eq!(other_target("broken", &me), None);
     }
 
     #[test]

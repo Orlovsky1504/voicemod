@@ -254,3 +254,29 @@ describe("замечания аудита v1.16.0", () => {
     expect(nativeDeviceName(list, "нет такого")).toBe("");
   });
 });
+
+describe("VB-CABLE: 16-канальный вход того же кабеля", () => {
+  const outputs = [
+    { deviceId: "in", label: "CABLE Input (VB-Audio Virtual Cable)" },
+    { deviceId: "in16", label: "CABLE In 16 Ch (VB-Audio Virtual Cable)" },
+    { deviceId: "a", label: "CABLE-A Input (VB-Audio Cable A)" },
+    { deviceId: "hifi", label: "Hi-Fi Cable Input (VB-Audio Hi-Fi Cable)" },
+  ];
+
+  it("микрофоном для Discord называется CABLE Output, а не несуществующий «CABLE In»", () => {
+    expect(pairedMicName(outputs[1].label)).toBe("CABLE Output (VB-Audio Virtual Cable)");
+    expect(pairedMicName("CABLE In 16ch")).toBe("CABLE Output");
+    expect(pairedMicName("CABLE-A In 16ch")).toBe("CABLE-A Output");
+    expect(pairedMicName("Hi-Fi Cable Input")).toBe("Hi-Fi Cable Output");
+  });
+
+  it("прослушивание во второй вход того же кабеля — петля", () => {
+    expect(monitorHitsVirtualMic("in16", "in", outputs)).toBe(true);
+    expect(monitorHitsVirtualMic("in", "in16", outputs)).toBe(true);
+  });
+
+  it("другие кабели — не петля", () => {
+    expect(monitorHitsVirtualMic("a", "in", outputs)).toBe(false);
+    expect(monitorHitsVirtualMic("hifi", "in", outputs)).toBe(false);
+  });
+});

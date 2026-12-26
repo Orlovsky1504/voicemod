@@ -175,7 +175,11 @@ export function ClickPanel({ running, busy, settings, setSettings, engine, input
     return () => clearInterval(id);
   }, [recKind, stop]);
 
-  const remove = (kind: ClickKind) => setSettings({ ...settings, profiles: { ...settings.profiles, [kind]: null } });
+  const remove = (kind: ClickKind) => {
+    setSettings({ ...settings, profiles: { ...settings.profiles, [kind]: null } });
+    // «Профиль сохранён…» под удалённым профилем — уже неправда
+    setResult((r) => (r?.kind === kind ? null : r));
+  };
   const hasProfile = !!settings.profiles.key || !!settings.profiles.mouse;
   // профиль снят в другом тракте (иначе читался микрофон / сменились программы на микрофоне) — форма удара могла измениться
   const nowVia = running ? chainSignature(engine.captureMode, pre) : null;

@@ -275,6 +275,8 @@ pub struct ShellInfo {
     /// Автозапуск с Windows включён.
     autostart: bool,
     autostart_supported: bool,
+    /// Путь другой копии, которую запускает автозапуск (`None` — запускается эта).
+    autostart_other: Option<String>,
     /// Крестик сворачивает в трей.
     close_to_tray: bool,
     tray_available: bool,
@@ -289,6 +291,7 @@ pub fn shell_info(state: State<'_, ShellState>) -> ShellInfo {
     ShellInfo {
         autostart: autostart::is_enabled(),
         autostart_supported: cfg!(windows),
+        autostart_other: autostart::other_copy(),
         close_to_tray: state.close_to_tray.load(Ordering::SeqCst) && state.tray_ok(),
         tray_available: state.tray_ok(),
         minimized_launch: state.minimized_launch,

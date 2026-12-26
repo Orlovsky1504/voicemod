@@ -23,6 +23,8 @@ interface Props {
   /** Голос идёт в обычное устройство вывода, а не в виртуальный кабель. */
   speakers?: boolean;
   portable: boolean;
+  /** Включён строгий режим «Только через виртуальный микрофон». */
+  virtualOnly?: boolean;
   onHide: () => void;
   onQuit: () => void;
 }
@@ -30,7 +32,7 @@ interface Props {
 /** Раздел «Программа» (только Windows-приложение): трей, автозапуск, выход. */
 export function AppPanel({
   info, autostart, onAutostart, autostartBusy, error, autoStartVoice, setAutoStartVoice,
-  closeToTray, setCloseToTray, running, preview = false, muted = false, recovering = false, bypass = false, speakers = false, portable, onHide, onQuit,
+  closeToTray, setCloseToTray, running, preview = false, muted = false, recovering = false, bypass = false, speakers = false, portable, virtualOnly = true, onHide, onQuit,
 }: Props) {
   const trayOk = info?.trayAvailable !== false;
   return (
@@ -63,6 +65,12 @@ export function AppPanel({
             hint={`Программа стартует при входе в систему ${trayOk ? "сразу в трей — окно не появляется" : "с открытым окном: значок в трее создать не удалось"}. Права администратора не нужны, меняется только ваш профиль.`}
           />
           {error && <Notice tone="warn">{error}</Notice>}
+          {autostart && info?.autostartOther && (
+            <Notice tone="warn">
+              При входе в Windows запускается <b>другая копия</b> программы, а не эта: <code className="break-all">{info.autostartOther}</code>.
+              У неё могут быть свои настройки. Чтобы запускалась эта, выключите и снова включите переключатель.
+            </Notice>
+          )}
           {portable && (
             <Notice tone="neutral">
               Портативный режим: автозапуск запоминает текущее расположение <code>.exe</code>. Если папку с программой переместить, запустите
@@ -73,7 +81,7 @@ export function AppPanel({
             checked={autoStartVoice}
             onChange={setAutoStartVoice}
             label="Включать голос автоматически"
-            hint="При старте программы сразу запускается обработка и подача голоса в виртуальный микрофон. Если Windows ещё не загрузила звук или кабель, программа повторит попытку в течение пары минут."
+            hint={`При старте программы сразу запускается обработка и подача голоса ${virtualOnly ? "в виртуальный микрофон" : "в выбранное устройство вывода (это могут быть и динамики)"}. Если Windows ещё не загрузила звук или кабель, программа повторит попытку в течение пары минут.`}
           />
         </div>
       </Card>
