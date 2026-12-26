@@ -10,6 +10,8 @@ interface Props {
   preview?: boolean;
   /** Тест, а прослушивание выключено или не открылось: голос не слышен нигде. */
   previewSilent?: boolean;
+  /** Строгий режим, а виртуального кабеля нет: запуск не получится. */
+  cableMissing?: boolean;
   /** Куда реально уходит голос (кабель / динамики / тест). */
   routeKind?: RouteKind;
   bypass: boolean;
@@ -82,7 +84,7 @@ export function LivePanel(p: Props) {
             <LatencyBadge getLatency={p.getLatency} active={p.running && !p.recovering && !p.preview} speakers={p.routeKind === "speakers"} />
           </>
         ) : (
-          <Badge>готово к запуску</Badge>
+          <Badge tone={p.cableMissing ? "warn" : "neutral"}>{p.cableMissing ? "кабель не найден" : "готово к запуску"}</Badge>
         )}
         <Badge tone={p.externalCount ? "info" : "neutral"}>внешняя обработка: {p.externalCount || "нет"}</Badge>
         <Badge tone={p.noiseOn ? "warn" : "neutral"}>шумодав браузера: {p.noiseOn ? "вкл" : "выкл"}</Badge>
