@@ -51,15 +51,20 @@ fn is_own_url(url: &Url) -> bool {
     }
 }
 
-/// Папка данных портативного режима (`None` — обычный режим).
+/// Запущена ли портативная версия: по имени файла или по `portable.flag` рядом.
+fn is_portable() -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let named = exe.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("portable"));
+    named || exe.parent().is_some_and(|d| d.join("portable.flag").is_file())
+}
+
+/// Папка данных портативного режима (`None` — обычный режим или папка только для чтения).
 fn portable_data_dir() -> Option<&'static PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
         let exe = std::env::current_exe().ok()?;
         let dir = exe.parent()?;
-        let name = exe.file_stem()?.to_string_lossy().to_lowercase();
-        let flagged = name.contains("portable") || dir.join("portable.flag").is_file();
-        if !flagged {
+        if !is_portable() {
             return None;
         }
         let data = dir.join("Voicemod-Studio-Data");
@@ -94,7 +99,9 @@ struct AppMode {
 #[tauri::command]
 fn app_mode() -> AppMode {
     let dir = portable_data_dir();
-    AppMode { portable: dir.is_some(), data_dir: dir.map(|d| d.to_string_lossy().into_owned()) }
+    // портативная версия в папке только для чтения хранит данные в профиле, но остаётся портативной:
+    // сама себя в автозагрузку она не добавляет
+    AppMode { portable: is_portable(), data_dir: dir.map(|d| d.to_string_lossy().into_owned()) }
 }
 
 fn main() {

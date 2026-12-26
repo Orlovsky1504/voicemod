@@ -254,7 +254,8 @@ export function findVirtualSource<T extends DeviceLike>(inputs: readonly T[], si
     const name = cleanLabel(d.label).toLowerCase();
     let s = 0;
     if (wanted && name === wanted) s += 20;
-    if (/cable output/i.test(d.label)) s += 10;
+    // приоритет VB-CABLE — только для самого VB-CABLE: к VoiceMeeter Input «CABLE Output» не относится
+    if (/cable output/i.test(d.label) && (!sinkLabel || /cable/i.test(sinkLabel))) s += 10;
     if (/\boutput\b|выход/i.test(d.label)) s += 3;
     if (!isAliasDevice(d)) s += 5;
     if (/cable-[a-z]/i.test(d.label) && !/cable-[a-z]/i.test(sinkLabel)) s -= 2;
@@ -271,10 +272,15 @@ export type VirtualMicPlan<T extends DeviceLike = DeviceLike> =
   /** Кабель найден: можно настраивать маршрут. */
   | { state: "ready"; sink: T; source?: T; micForApps: string };
 
-/** Что делать мастеру «Создать виртуальный микрофон» при текущем списке устройств. */
-export function planVirtualMicSetup<T extends DeviceLike>(outputs: readonly T[], inputs: readonly T[]): VirtualMicPlan<T> {
+/**
+ * Что делать мастеру «Создать виртуальный микрофон» при текущем списке устройств.
+ * `preferredId` — кабель, который пользователь уже выбрал: мастер («показать настройки») не должен молча менять его
+ * на основной CABLE Input и называть для Discord чужой микрофон.
+ */
+export function planVirtualMicSetup<T extends DeviceLike>(outputs: readonly T[], inputs: readonly T[], preferredId = ""): VirtualMicPlan<T> {
   if (!outputs.some((d) => d.label)) return { state: "no-labels" };
-  const sink = findVirtualSink(outputs);
+  const chosen = outputs.find((d) => d.deviceId === preferredId && isVirtualSink(d) && !isAliasDevice(d));
+  const sink = chosen ?? findVirtualSink(outputs);
   if (!sink) return { state: "missing" };
   const source = findVirtualSource(inputs, sink.label);
   return { state: "ready", sink, source, micForApps: source ? cleanLabel(source.label) : pairedMicName(sink.label) };
