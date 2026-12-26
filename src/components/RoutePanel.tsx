@@ -370,10 +370,11 @@ export function RoutePanel(p: Props) {
           {p.monitor && (
             <div className="mt-3">
               <Select value={p.monitorId} onChange={p.setMonitorId}>
-                <option value="">Монитор: по умолчанию</option>
+                <option value="">{defaultLabel ? `Монитор: по умолчанию — ${defaultLabel}` : "Монитор: по умолчанию"}</option>
                 {/* выбранного устройства нет: раньше список показывал «по умолчанию», хотя прослушивание туда не идёт */}
                 {p.monitorId && !p.outputs.some((d) => d.deviceId === p.monitorId) && <option value={p.monitorId}>Выбранное устройство не подключено</option>}
-                {p.outputs.map((d, i) => (
+                {/* «Default - …» и «Communications - …» после очистки названия выглядят как те же наушники ещё раз — оставляем только сохранённый */}
+                {p.outputs.filter((d) => !isAliasDevice(d) || d.deviceId === p.monitorId).map((d, i) => (
                   // сам виртуальный кабель выбрать нельзя: ваш голос в «наушниках» превратился бы в петлю, которую слышит Discord
                   <option key={d.deviceId + i} value={d.deviceId} disabled={monitorHitsVirtualMic(d.deviceId, sink, p.outputs)}>
                     {cleanLabel(d.label) || `Выход ${i + 1}`}
