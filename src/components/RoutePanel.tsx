@@ -16,6 +16,8 @@ interface Props {
   mics: MediaDeviceInfo[];
   outputs: MediaDeviceInfo[];
   inputId: string;
+  /** Микрофон, который реально берётся при выборе «По умолчанию» (пусто — неизвестен). */
+  defaultMicName?: string;
   setInputId: (v: string) => void;
   outputId: string;
   setOutputId: (v: string) => void;
@@ -121,7 +123,7 @@ export function RoutePanel(p: Props) {
           <div className="space-y-4">
             <Field label="Устройство записи">
               <Select value={p.inputMissing || p.mics.length === 0 || p.mics.some((d) => d.deviceId === p.inputId) ? p.inputId : ""} onChange={p.setInputId}>
-                <option value="">По умолчанию</option>
+                <option value="">{p.defaultMicName ? `По умолчанию — ${p.defaultMicName}` : "По умолчанию"}</option>
                 {/* выбранного микрофона нет: раньше список показывал «По умолчанию», и выбрать этот пункт по-настоящему было нельзя */}
                 {p.inputMissing && <option value={p.inputId}>Выбранный микрофон не подключён</option>}
                 {normal.length > 0 && (

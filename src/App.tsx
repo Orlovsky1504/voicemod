@@ -29,6 +29,7 @@ import { liveForget } from "@/audio/liveEngine";
 import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
 import { RouteKind, routeKindOf } from "@/audio/routeKind";
 import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
+import { LostDevice, stepLost } from "@/audio/lostDevice";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
 import { coalesce } from "@/utils/coalesce";
@@ -71,6 +72,12 @@ export default function App() {
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** Устройство, из-за пропажи которого остановился голос, и сообщение о его возвращении. */
+  const [lost, setLost] = useState<LostDevice | null>(null);
+  const [returned, setReturned] = useState("");
+  /** Микрофон работающего голоса: после остановки движок его название уже не помнит. */
+  const lastMicLabel = useRef("");
+  if (running && eng.micLabel) lastMicLabel.current = eng.micLabel;
   /** Ошибка «нет виртуального микрофона» — для неё предлагаем тестовый запуск без кабеля. */
   const [noCable, setNoCable] = useState(false);
   /** Тестовый режим: голос обрабатывается и слышен только в прослушивании, выход в динамики/кабель заглушён. */
@@ -231,9 +238,13 @@ export default function App() {
         // виртуальный кабель пропал во время работы (удалили драйвер / отключили) — голос ушёл бы в никуда или в динамики
         const id = eng.virtualMicId;
         if (eng.running && virtualOnlyRef.current && id && list.outputs.some((d) => d.label) && !list.outputs.some((d) => d.deviceId === id)) {
+          const label = eng.virtualMicLabel; // stop() название забывает
           await eng.stop();
           setRunning(false);
-          setError("Виртуальный микрофон отключён или удалён — голос остановлен, чтобы не уйти в динамики. Подключите кабель и нажмите «Запустить».");
+          const message = "Виртуальный микрофон отключён или удалён — голос остановлен, чтобы не уйти в динамики. Подключите кабель и нажмите «Запустить».";
+          setError(message);
+          setReturned("");
+          setLost({ kind: "cable", label, message, gone: false });
           rearmAutoRun();
           return;
         }
@@ -378,7 +389,10 @@ export default function App() {
       setRunning(false);
       setPreview(false);
       endPreview(); // микрофон пропал во время теста — прослушивание не должно остаться включённым «насовсем»
-      setError("Микрофон отключён или недоступен. Подключите устройство и нажмите «Запустить».");
+      const message = "Микрофон отключён или недоступен. Подключите устройство и нажмите «Запустить».";
+      setError(message);
+      setReturned("");
+      setLost({ kind: "mic", label: lastMicLabel.current, message, gone: false });
       rearmAutoRun();
     };
     return () => { eng.onEnded = null; };
@@ -388,6 +402,8 @@ export default function App() {
     setBusy(true);
     setError("");
     setNoCable(false);
+    setLost(null);
+    setReturned("");
     const wantPreview = previewRef.current;
     try {
       await eng.start({ inputId: inputIdEff, outputId, virtualOnly, monitorId, noiseSuppression: nsEff, nativeCapture, directEngine, postCaptureId: postOn ? postId : "", preview: wantPreview });
@@ -474,6 +490,19 @@ export default function App() {
     setPreview(false);
     await startNormal();
   }, [eng, startNormal]);
+
+  // Пропавшее устройство вернулось, а голос так и стоит: вместо «подключите…» говорим, что уже можно запускать
+  useEffect(() => {
+    if (!lost) return;
+    if (running || error !== lost.message) { setLost(null); return; } // запустили или закрыли сообщение
+    const step = stepLost(lost, devices.inputs, devices.outputs);
+    if (step === "gone") setLost({ ...lost, gone: true });
+    else if (step === "back") {
+      setLost(null);
+      setError("");
+      setReturned(`${lost.kind === "mic" ? "Микрофон" : "Кабель"} «${lost.label}» снова подключён. Голос остановлен — нажмите «Запустить».`);
+    }
+  }, [lost, running, error, devices]);
 
   // Кабель подключили или установили после неудачного запуска — «Виртуальный микрофон не найден» уже неправда
   useEffect(() => {
@@ -1022,6 +1051,12 @@ export default function App() {
             <button onClick={() => { setError(""); setNoCable(false); }} className="shrink-0 text-red-300 hover:text-white" aria-label="Закрыть">✕</button>
           </div>
         )}
+        {returned && !running && (
+          <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-sm text-emerald-100">
+            <span className="min-w-0">{returned}</span>
+            <button onClick={() => setReturned("")} className="shrink-0 text-emerald-300 hover:text-white" aria-label="Закрыть">✕</button>
+          </div>
+        )}
         {/* баннер описывает только то, что включено сейчас: выключили автозапуск в «Программе» — его нет */}
         {autostartBanner && autostartOn && (
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/10 p-3 text-sm text-indigo-100">
@@ -1063,7 +1098,7 @@ export default function App() {
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/30 bg-cyan-500/10 p-3 text-sm text-cyan-100">
             <span>
               🎧 Тестовый режим: голос обрабатывается и слышен только в прослушивании — <b>используйте наушники</b>. В Discord / OBS / игры он не попадает.
-              Чтобы отдать голос в другие программы, установите VB-CABLE.
+              {findVirtualSink(devices.outputs) ? " Виртуальный кабель уже найден — можно перейти на виртуальный микрофон." : " Чтобы отдать голос в другие программы, установите VB-CABLE."}
             </span>
             <button
               onClick={leavePreview}
@@ -1088,6 +1123,7 @@ export default function App() {
           pre={pre}
           post={post}
           clickGate={clickGate.enabled}
+          noEffects={matchPreset(params) === "original"}
           cableMissing={devices.outputs.some((d) => d.label) && !findVirtualSink(devices.outputs)}
           onOpenExternal={() => setTab("external")}
           previewSilent={previewSilent}
@@ -1104,6 +1140,7 @@ export default function App() {
               <RoutePanel
                 running={running}
                 mics={mics}
+                defaultMicName={!inputId || inputId === "default" ? micName : ""}
                 outputs={devices.outputs}
                 inputId={inputId}
                 setInputId={setInputId}

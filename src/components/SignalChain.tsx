@@ -24,6 +24,8 @@ interface Props {
   post: MergedEntry[];
   /** Подавитель щелчков клавиатуры и мыши включён. */
   clickGate?: boolean;
+  /** Выбран «Оригинал»: голос идёт без эффектов. */
+  noEffects?: boolean;
   /** Устройства видны (есть метки), но виртуального кабеля среди них нет — схема не должна выдавать «CABLE Output» за существующее. */
   cableMissing?: boolean;
   onOpenExternal: () => void;
@@ -48,7 +50,7 @@ function Node({ icon, title, sub, tone = "idle", wide }: { icon: ReactNode; titl
       <span className="text-lg leading-none">{icon}</span>
       <span className="min-w-0">
         <span className="block truncate text-xs font-medium text-zinc-100" title={title}>{title}</span>
-        <span className="block truncate text-[11px] text-zinc-500" title={sub}>{sub}</span>
+        <span className="block text-[11px] leading-tight text-zinc-500">{sub}</span>
       </span>
     </div>
   );
@@ -61,7 +63,7 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false }: Props) {
+export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false }: Props) {
   // зелёные стрелки — только пока голос действительно проходит
   const flow = running && !muted;
   const ext = (e: MergedEntry) => {
@@ -86,7 +88,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
           </>
         )}
         <Arrow on={flow} />
-        <Node icon="🎛️" title="Voicemod Studio" sub={muted ? "микрофон выключен" : bypass ? "эффекты выключены" : "эффекты голоса"} tone={running ? "on" : "idle"} />
+        <Node icon="🎛️" title="Voicemod Studio" sub={muted ? "микрофон выключен" : bypass ? "эффекты выключены" : noEffects ? "без эффектов" : "эффекты голоса"} tone={running ? "on" : "idle"} />
         <Arrow on={flow} />
         {preview && previewSilent ? (
           <Node icon="🔇" title="Прослушивание выключено" sub="тест: голос не слышен" tone="warn" wide />
