@@ -30,6 +30,8 @@ pub struct LiveConfig {
     pub strict: bool,
     /// Тестовый режим: основного выхода нет, только прослушивание.
     pub preview: bool,
+    /// Голос идёт в обычное устройство вывода (динамики), а не в виртуальный кабель, — для подсказки значка в трее.
+    pub speakers: bool,
     /// Произвольные данные страницы — возвращаются ей после перезагрузки интерфейса.
     pub meta: String,
 }
@@ -139,13 +141,15 @@ pub fn is_running() -> bool {
 }
 
 /// Почему «голос работает» было бы неправдой (пусто — всё так и есть). Порядок тот же, что у подсказки страницы (App.tsx).
-fn note_for(recovering: bool, preview: bool, controls: &Controls) -> &'static str {
+fn note_for(recovering: bool, preview: bool, speakers: bool, controls: &Controls) -> &'static str {
     if recovering {
         "восстанавливаю устройство"
     } else if controls.muted {
         "микрофон выключен"
     } else if preview {
         "тест: в программы не идёт"
+    } else if speakers {
+        "в динамики, не в кабель"
     } else if controls.bypass {
         "эффекты выключены"
     } else {
@@ -159,7 +163,7 @@ pub fn tray_note() -> &'static str {
     let Some(s) = session.as_ref() else { return "" };
     let recovering = lock(&s.shared.stats).recovering;
     let controls = lock(&s.shared.controls);
-    note_for(recovering, s.config.preview, &controls)
+    note_for(recovering, s.config.preview, s.config.speakers, &controls)
 }
 
 /// Следит за прямым трактом, когда окна может не быть: устройство пропало или вернулось — подсказка значка меняется.
@@ -524,6 +528,9 @@ mod imp {
         let mut chain = Chain::new(f64::from(rate), &controls);
         let mut monitor: Option<Sink> = None;
         let mut monitor_failed = false;
+        let mut monitor_failed_at = Instant::now();
+        // счётчик щелчков ведётся с запуска голоса: восстановление после обрыва его не обнуляет
+        let clicks_before = lock(&shared.stats).gate_clicks;
         let mut monitor_label = controls.monitor_device.clone();
         {
             let mut st = lock(&shared.stats);
@@ -536,6 +543,7 @@ mod imp {
                 capture_ms: f64::from(capture.period_frames) * 500.0 / f64::from(rate),
                 post_active: st.post_active,
                 post_error: std::mem::take(&mut st.post_error),
+                gate_clicks: clicks_before,
                 ..Stats::default()
             };
         }
@@ -583,6 +591,10 @@ mod imp {
                         monitor = None;
                     }
                 }
+                // наушники могли переподключить — после сбоя прослушивание пробуется снова (окна при этом может не быть)
+                if monitor_failed && monitor_failed_at.elapsed() > Duration::from_secs(3) {
+                    monitor_failed = false;
+                }
                 // прослушивание открывается и закрывается по переключателю
                 if controls.monitor && monitor.is_none() && !monitor_failed {
                     match Sink::spawn(monitor_label.clone(), output_id.clone(), rate, block_sec) {
@@ -591,6 +603,7 @@ mod imp {
                         }
                         Err(e) => {
                             monitor_failed = true;
+                            monitor_failed_at = Instant::now();
                             lock(&shared.stats).monitor_error = e;
                         }
                     }
@@ -599,7 +612,11 @@ mod imp {
                 }
                 let mut monitor_error = None;
                 if let Some(m) = &monitor {
-                    if let Ok(Err(e)) = m.ready.try_recv() {
+                    let opened = m.ready.try_recv();
+                    if matches!(opened, Ok(Ok(_))) {
+                        lock(&shared.stats).monitor_error.clear();
+                    }
+                    if let Ok(Err(e)) = opened {
                         monitor_error = Some(e);
                     } else if let Some(e) = m.failure() {
                         monitor_error = Some(e);
@@ -608,6 +625,7 @@ mod imp {
                 if let Some(e) = monitor_error {
                     monitor = None;
                     monitor_failed = true;
+                    monitor_failed_at = Instant::now();
                     lock(&shared.stats).monitor_error =
                         format!("Не удалось направить прослушивание на выбранное устройство ({e}) — мониторинг отключён.");
                 }
@@ -656,7 +674,7 @@ mod imp {
                     let mut st = lock(&shared.stats);
                     st.pitch_ms = pitch;
                     st.gate_ms = gate;
-                    st.gate_clicks = chain.gate_clicks();
+                    st.gate_clicks = clicks_before + chain.gate_clicks();
                     st.capture_gaps = gaps.load(Ordering::Relaxed);
                     if let Some(o) = &output {
                         st.render_ms = f64::from(o.meter.render_us.load(Ordering::Relaxed)) / 1000.0;
@@ -746,12 +764,13 @@ mod tray_tests {
     #[test]
     fn tray_note_does_not_claim_a_working_voice() {
         let mut c = Controls::default();
-        assert_eq!(note_for(false, false, &c), "");
+        assert_eq!(note_for(false, false, false, &c), "");
         c.bypass = true;
-        assert_eq!(note_for(false, false, &c), "эффекты выключены");
-        assert_eq!(note_for(false, true, &c), "тест: в программы не идёт");
+        assert_eq!(note_for(false, false, false, &c), "эффекты выключены");
+        assert_eq!(note_for(false, true, false, &c), "тест: в программы не идёт");
+        assert_eq!(note_for(false, false, true, &c), "в динамики, не в кабель");
         c.muted = true;
-        assert_eq!(note_for(false, true, &c), "микрофон выключен");
-        assert_eq!(note_for(true, true, &c), "восстанавливаю устройство");
+        assert_eq!(note_for(false, true, false, &c), "микрофон выключен");
+        assert_eq!(note_for(true, true, false, &c), "восстанавливаю устройство");
     }
 }

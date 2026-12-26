@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { MergedEntry, getProcessor } from "@/audio/external";
+import { MergedEntry, getProcessor, isDeviceLevelPre } from "@/audio/external";
 import type { RouteKind } from "@/audio/routeKind";
 import { cn } from "@/utils/cn";
 
@@ -27,9 +27,13 @@ interface Props {
   /** Устройства видны (есть метки), но виртуального кабеля среди них нет — схема не должна выдавать «CABLE Output» за существующее. */
   cableMissing?: boolean;
   onOpenExternal: () => void;
+  /** Тест без кабеля, а прослушивание выключено или не открылось: голос не слышен нигде. */
+  previewSilent?: boolean;
+  /** Микрофон читается в raw-режиме: эффекты на самом устройстве (Equalizer APO, драйвер) могут обходиться. */
+  rawCapture?: boolean;
 }
 
-function Node({ icon, title, sub, tone = "idle", wide }: { icon: ReactNode; title: string; sub: string; tone?: "idle" | "on" | "ext"; wide?: boolean }) {
+function Node({ icon, title, sub, tone = "idle", wide }: { icon: ReactNode; title: string; sub: string; tone?: "idle" | "on" | "ext" | "warn"; wide?: boolean }) {
   return (
     <div
       className={cn(
@@ -37,6 +41,7 @@ function Node({ icon, title, sub, tone = "idle", wide }: { icon: ReactNode; titl
         wide ? "min-w-[150px] max-w-[210px]" : "min-w-[120px] max-w-[190px]",
         tone === "on" && "border-emerald-400/30 bg-emerald-500/[0.08]",
         tone === "ext" && "border-accent/30 bg-accent/[0.08]",
+        tone === "warn" && "border-amber-400/40 bg-amber-500/[0.08]",
         tone === "idle" && "border-white/10 bg-white/[0.03]"
       )}
     >
@@ -56,12 +61,13 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, cableMissing = false, onOpenExternal }: Props) {
+export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false }: Props) {
   // зелёные стрелки — только пока голос действительно проходит
   const flow = running && !muted;
   const ext = (e: MergedEntry) => {
     const p = getProcessor(e.id);
-    return <Node key={e.id} icon={p.emoji} title={p.name} sub={e.auto ? "найдено автоматически" : "внешняя обработка"} tone="ext" />;
+    const bypassed = rawCapture && isDeviceLevelPre(e);
+    return <Node key={e.id} icon={p.emoji} title={p.name} sub={bypassed ? "может обходиться (raw)" : e.auto ? "найдено автоматически" : "внешняя обработка"} tone={bypassed ? "warn" : "ext"} />;
   };
   return (
     <div className="mb-5 rounded-2xl border border-white/[0.08] bg-ink-800/60 p-3">
@@ -82,7 +88,9 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
         <Arrow on={flow} />
         <Node icon="🎛️" title="Voicemod Studio" sub={muted ? "микрофон выключен" : bypass ? "эффекты выключены" : "эффекты голоса"} tone={running ? "on" : "idle"} />
         <Arrow on={flow} />
-        {preview ? (
+        {preview && previewSilent ? (
+          <Node icon="🔇" title="Прослушивание выключено" sub="тест: голос не слышен" tone="warn" wide />
+        ) : preview ? (
           <Node icon="🎧" title="Наушники" sub="тест: только прослушивание" tone="on" wide />
         ) : routeKind === "speakers" ? (
           <Node icon="🔊" title={sinkName || "Динамики по умолчанию"} sub="не виртуальный микрофон" tone="idle" wide />
@@ -100,7 +108,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
         {!preview && routeKind !== "speakers" && (
           <>
             <Arrow on={flow} />
-            <Node icon="💬" title="Discord · OBS · игра" sub={recovering ? "восстанавливаю устройство" : !running ? "после запуска" : muted ? "получают тишину" : "получают голос"} tone="idle" />
+            <Node icon="💬" title="Discord · OBS · игра" sub={recovering ? "восстанавливаю устройство" : !running ? "после запуска" : muted ? "получают тишину" : "если выбран этот микрофон"} tone="idle" />
           </>
         )}
       </div>

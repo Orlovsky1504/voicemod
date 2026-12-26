@@ -18,6 +18,10 @@ interface Props {
   preview?: boolean;
   muted?: boolean;
   recovering?: boolean;
+  /** Эффекты выключены: идёт обычный голос. */
+  bypass?: boolean;
+  /** Голос идёт в обычное устройство вывода, а не в виртуальный кабель. */
+  speakers?: boolean;
   portable: boolean;
   onHide: () => void;
   onQuit: () => void;
@@ -26,7 +30,7 @@ interface Props {
 /** Раздел «Программа» (только Windows-приложение): трей, автозапуск, выход. */
 export function AppPanel({
   info, autostart, onAutostart, autostartBusy, error, autoStartVoice, setAutoStartVoice,
-  closeToTray, setCloseToTray, running, preview = false, muted = false, recovering = false, portable, onHide, onQuit,
+  closeToTray, setCloseToTray, running, preview = false, muted = false, recovering = false, bypass = false, speakers = false, portable, onHide, onQuit,
 }: Props) {
   const trayOk = info?.trayAvailable !== false;
   return (
@@ -35,8 +39,8 @@ export function AppPanel({
         title="Работа в фоне"
         subtitle="Голос идёт в Discord / OBS / игры, пока запущена эта программа"
         right={
-          <Badge tone={!running ? "neutral" : recovering || muted || preview ? "warn" : "ok"}>
-            {!running ? "голос выключен" : recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : preview ? "тест: в программы не идёт" : "голос работает"}
+          <Badge tone={!running ? "neutral" : recovering || muted || preview || speakers || bypass ? "warn" : "ok"}>
+            {!running ? "голос выключен" : recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : preview ? "тест: в программы не идёт" : speakers ? "в динамики, не в кабель" : bypass ? "эффекты выключены" : "голос работает"}
           </Badge>
         }
         className="lg:col-span-2"
