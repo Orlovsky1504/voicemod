@@ -60,7 +60,7 @@ export function AppPanel({
             onChange={onAutostart}
             disabled={autostartBusy || info?.autostartSupported === false}
             label="Запускать вместе с Windows"
-            hint="Программа стартует при входе в систему сразу в трей — окно не появляется. Права администратора не нужны, меняется только ваш профиль."
+            hint={`Программа стартует при входе в систему ${trayOk ? "сразу в трей — окно не появляется" : "с открытым окном: значок в трее создать не удалось"}. Права администратора не нужны, меняется только ваш профиль.`}
           />
           {error && <Notice tone="warn">{error}</Notice>}
           {portable && (

@@ -217,6 +217,11 @@ export class VoiceEngine {
   preview = false;
   /** Запуск был в строгом режиме: голос обязан идти только в виртуальный кабель (на лету на «по умолчанию» не переключается). */
   private strictRoute = false;
+  /**
+   * Микрофон, о котором просили, но которого не оказалось: голос идёт с другого. Когда он появится, интерфейс
+   * перезапустит голос — иначе список показывал бы выбранный микрофон, а звук шёл бы с запасного. "" — всё штатно.
+   */
+  missingMicId = "";
   /** Название физического микрофона, который захвачен. */
   micLabel = "";
   /**
@@ -369,7 +374,9 @@ export class VoiceEngine {
       // сохранённый микрофон отсутствует (другой ПК / отключён) — пробуем устройство по умолчанию
       const name = (e as { name?: string })?.name;
       if (inputId && (name === "OverconstrainedError" || name === "NotFoundError")) {
-        return navigator.mediaDevices.getUserMedia({ audio: base });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: base });
+        if (!idOverride && inputId !== "default" && inputId !== "communications") this.missingMicId = inputId;
+        return stream;
       }
       throw e;
     }
@@ -393,6 +400,7 @@ export class VoiceEngine {
    * если выбран он — ошибка; если «по умолчанию» указывает на кабель — берём первый реальный микрофон.
    */
   private async openPhysicalMic(opts: StartOptions): Promise<MediaStream> {
+    this.missingMicId = "";
     let stream = await this.openMic(opts);
     const label = () => stream.getAudioTracks()[0]?.label ?? "";
     const remember = () => {
@@ -1056,6 +1064,7 @@ export class VoiceEngine {
       virtualMicId: this.virtualMicId,
       virtualMicLabel: this.virtualMicLabel,
       requestedOutputId: this.requestedOutputId,
+      missingMicId: this.missingMicId,
       micLabel: this.micLabel,
       strict: this.strictRoute,
       preview: this.preview,
@@ -1132,6 +1141,7 @@ export class VoiceEngine {
       this.virtualMicLabel = String(m.virtualMicLabel ?? "");
       this.requestedOutputId = String(m.requestedOutputId ?? this.virtualMicId);
       this.micLabel = String(m.micLabel ?? "");
+      this.missingMicId = String(m.missingMicId ?? "");
       this.strictRoute = m.strict === true;
       this.preview = m.preview === true;
       this.monitorOn = m.monitor === true;
@@ -1170,7 +1180,8 @@ export class VoiceEngine {
       if (this.livePoll) clearTimeout(this.livePoll);
       this.livePoll = null;
       await liveStop();
-      if (this.preview) await liveForget(); // тест из трея заново не поднимается
+      // тест из трея заново не поднимается; запуск на запасном микрофоне тоже не запоминаем — свой мог уже вернуться
+      if (this.preview || this.missingMicId) await liveForget();
     }
     this.running = false;
     this.preview = false;
@@ -1200,6 +1211,7 @@ export class VoiceEngine {
     this.virtualMicId = "";
     this.virtualMicLabel = "";
     this.micLabel = "";
+    this.missingMicId = "";
     this.micProcessing = {};
     this.captureMode = "browser";
     this.captureNote = "";
