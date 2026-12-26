@@ -7,6 +7,8 @@ import { cn } from "@/utils/cn";
 
 interface Props {
   running: boolean;
+  /** Устройство пропало, идёт восстановление: подавлять сейчас нечего. */
+  recovering?: boolean;
   /** Голос запускается — запись в этот момент перехватила бы у него микрофон. */
   busy?: boolean;
   settings: ClickGateSettings;
@@ -68,7 +70,7 @@ function qualityOf(p: ClickProfile): { tone: "ok" | "warn" | "bad"; text: string
   return { tone: "bad", text: "в записи был шум или голос" };
 }
 
-export function ClickPanel({ running, busy, settings, setSettings, engine, inputId, getClicks, native, pre }: Props) {
+export function ClickPanel({ running, recovering = false, busy, settings, setSettings, engine, inputId, getClicks, native, pre }: Props) {
   const [recKind, setRecKind] = useState<ClickKind | null>(null);
   const [status, setStatus] = useState<RecorderStatus>({ events: 0, seconds: 0, level: 0 });
   const [starting, setStarting] = useState<ClickKind | null>(null);
@@ -76,6 +78,8 @@ export function ClickPanel({ running, busy, settings, setSettings, engine, input
   const [result, setResult] = useState<{ kind: ClickKind; tone: "ok" | "warn" | "bad"; text: string } | null>(null);
   const [clicks, setClicks] = useState(0);
   const rec = useRef<ClickRecording | null>(null);
+  /** Раздел ещё открыт: запись, открывшаяся после ухода из него, должна сразу закрыться. */
+  const alive = useRef(true);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -96,6 +100,7 @@ export function ClickPanel({ running, busy, settings, setSettings, engine, input
     if (!r || !kind) return;
     if (!save) { r.discard(); return; }
     const { analysis, seconds, events } = r.finish();
+    const micNote = r.otherMic ? " Запись шла не с выбранного микрофона (он не подключён) — подключите его и перезапишите." : "";
     const found = analysis.profiles[kind];
     const profile = found ? { ...found, via: chainSignature(r.captureVia, pre) } : null;
     if (profile) {
@@ -103,10 +108,10 @@ export function ClickPanel({ running, busy, settings, setSettings, engine, input
       const q = qualityOf(profile);
       setResult({
         kind,
-        tone: q.tone,
+        tone: r.otherMic && q.tone === "ok" ? "warn" : q.tone,
         text: `Профиль сохранён: ${profile.count} из ${events} событий использовано, затухание ≈ ${Math.round(profile.decayMs)} мс. ${
           q.tone === "ok" ? "" : "Лучше перезаписать в тишине, без голоса и других звуков."
-        }`,
+        }${micNote}`,
       });
     } else {
       const { quiet, overlap } = analysis.rejected;
@@ -119,7 +124,7 @@ export function ClickPanel({ running, busy, settings, setSettings, engine, input
       setResult({
         kind,
         tone: "bad",
-        text: `Профиль не построен: принято ${analysis.accepted[kind]} из ${events} событий (нажатие и отпускание считаются отдельно; нужно минимум ${MIN_CLICKS}, записано ${Math.round(seconds)} с). ${hint}`,
+        text: `Профиль не построен: принято ${analysis.accepted[kind]} из ${events} событий (нажатие и отпускание считаются отдельно; нужно минимум ${MIN_CLICKS}, записано ${Math.round(seconds)} с). ${hint}${micNote}`,
       });
     }
   }, [recKind, setSettings, pre]);
@@ -132,6 +137,9 @@ export function ClickPanel({ running, busy, settings, setSettings, engine, input
     (document.activeElement as HTMLElement | null)?.blur?.();
     try {
       const r = await ClickRecording.start({ kind, engine, inputId, native, onStatus: setStatus });
+      // пока открывался микрофон, из раздела ушли: без этого запись шла бы без интерфейса — микрофон оставался открытым,
+      // а клавиши и клики во всём приложении переставали работать до перезапуска
+      if (!alive.current) { r.discard(); return; }
       rec.current = r;
       setStatus({ events: 0, seconds: 0, level: 0 });
       setRecKind(kind);
@@ -161,7 +169,10 @@ export function ClickPanel({ running, busy, settings, setSettings, engine, input
   useEffect(() => {
     if (recKind && status.seconds >= MAX_RECORD_SECONDS) stop(true);
   }, [recKind, status.seconds, stop]);
-  useEffect(() => () => { rec.current?.discard(); rec.current = null; }, []);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; rec.current?.discard(); rec.current = null; };
+  }, []);
   // Звук перестал поступать (голос остановили или перезапустили во время записи, микрофон отключили): раньше счётчик секунд
   // продолжал идти, а запись молча была пустой, — теперь она отменяется с понятным сообщением
   useEffect(() => {
@@ -263,7 +274,7 @@ export function ClickPanel({ running, busy, settings, setSettings, engine, input
         title="Подавление звуков клавиатуры и мыши"
         subtitle="Приглушает в голосе стук клавиш и щелчки мыши, оставляя речь"
         right={
-          settings.enabled && running ? <Badge tone="ok">подавлено: {clicks}</Badge> : settings.enabled ? <Badge tone="info">включится при запуске</Badge> : <Badge>выключено</Badge>
+          settings.enabled && running && recovering ? <Badge tone="warn">восстанавливаю устройство</Badge> : settings.enabled && running ? <Badge tone="ok">подавлено: {clicks}</Badge> : settings.enabled ? <Badge tone="info">включится при запуске</Badge> : <Badge>выключено</Badge>
         }
       >
         <div className="grid gap-5 md:grid-cols-2">
