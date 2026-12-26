@@ -157,14 +157,35 @@ export function monitorHitsVirtualMic(
   if (monitorId && monitorId === virtualMicId) return true;
   if (!virt || !target) return false;
   if (target.deviceId === virt.deviceId) return true;
-  // алиасы указывают на реальное устройство: сравниваем его группу и название
-  if (isAliasDevice(target) && !isAliasDevice(virt)) {
+  // алиасы указывают на реальное устройство: сравниваем его группу и название (алиасом может быть любая из двух сторон)
+  if (isAliasDevice(target) || isAliasDevice(virt)) {
     if (target.groupId && virt.groupId && target.groupId === virt.groupId) return true;
     const a = cleanLabel(target.label).toLowerCase();
     return !!a && a === cleanLabel(virt.label).toLowerCase();
   }
   return false;
 }
+
+/**
+ * Куда на самом деле уходит голос, когда id пуст: это системный выход по умолчанию. Если он сам является виртуальным
+ * кабелем (установщик VB-CABLE нередко назначает его таким), для проверок петли это устройство «default».
+ */
+export function sinkRef(sinkId: string, sinkLabel: string): string {
+  return sinkId || (isVirtualLabel(sinkLabel) ? "default" : "");
+}
+
+/**
+ * Голос идёт не в кабель (тест или динамики), а прослушивание — в кабель: тогда Discord всё равно услышит,
+ * хотя интерфейс обещает обратное. `sinkLabel` — устройство основного выхода (в тесте пусто).
+ */
+export function monitorLeaksToCable(monitorId: string, sinkLabel: string, outputs: readonly DeviceLike[]): boolean {
+  if (isVirtualLabel(sinkLabel)) return false;
+  const target = outputs.find((d) => d.deviceId === (monitorId || "default"));
+  return !!target && isVirtualLabel(target.label);
+}
+
+export const MONITOR_LEAK_MESSAGE =
+  "Прослушивание направлено в виртуальный кабель — вас услышали бы в Discord / OBS. Выберите наушники — мониторинг отключён.";
 
 /** Физические микрофоны: без виртуальных кабелей и без «Стерео микшера» (записи динамиков). */
 export function physicalInputs<T extends DeviceLike>(inputs: readonly T[]): T[] {
