@@ -568,6 +568,21 @@ export default function App() {
       await startRef.current(); // всегда свежая версия start() — с актуальными настройками
     })();
   }, [inputId, nsEff, nativeCapture, directEngine, postEff, virtualOnly, eng]);
+  // Голос запущен на запасном микрофоне (выбранного не было: USB ещё не проснулся после включения, гарнитуру не подключили),
+  // а теперь выбранный появился — переходим на него. Одна попытка на каждое появление, чтобы не зациклиться.
+  const micReturned = running && !busy && !!eng.missingMicId && eng.missingMicId === inputId && devices.inputs.some((d) => d.deviceId === inputId);
+  const micRetried = useRef("");
+  useEffect(() => {
+    if (micRetried.current && !devices.inputs.some((d) => d.deviceId === micRetried.current)) micRetried.current = "";
+  }, [devices.inputs]);
+  useEffect(() => {
+    if (!micReturned || micRetried.current === inputId) return;
+    micRetried.current = inputId;
+    const seq = ++restartSeq.current;
+    void eng.stop().then(async () => {
+      if (seq === restartSeq.current) await startRef.current();
+    });
+  }, [micReturned, inputId, eng]);
   useEffect(() => {
     // это значение движок уже получил при запуске (даже если устройства нет и голос ушёл в системный выход)
     if (!running || outputId === eng.requestedOutputId) return;
@@ -647,7 +662,11 @@ export default function App() {
   /** «Запустить голос» из трея открыл это окно: пока не запустили, выгружать его нельзя. */
   const [trayStart, setTrayStart] = useState(false);
   // Пока окно в трее, его можно выгрузить целиком: голос идёт в оболочке (или выключен) и странице нечего делать
-  const canUnload = desktop && attached && !trayStart && !busy && !autoPending && (!running || eng.live) && cableStatus !== "installing" && cableStatus !== "verifying";
+  // Не выгружаем и когда: ждём возвращения выбранного микрофона (заметить его может только страница); голос выключен, а
+  // «Микрофон выкл.» / «Эффекты выкл.» нажаты — новая страница забыла бы их, и «Запустить голос» из трея включил бы живой микрофон.
+  const waitingForMic = running && !!eng.missingMicId;
+  const pendingSwitches = !running && (muted || bypass);
+  const canUnload = desktop && attached && !trayStart && !busy && !autoPending && !waitingForMic && !pendingSwitches && (!running || eng.live) && cableStatus !== "installing" && cableStatus !== "verifying";
   useEffect(() => {
     if (!desktop) return;
     if (canUnload) flushSave();

@@ -532,10 +532,15 @@ mod imp {
         // счётчик щелчков ведётся с запуска голоса: восстановление после обрыва его не обнуляет
         let clicks_before = lock(&shared.stats).gate_clicks;
         let mut monitor_label = controls.monitor_device.clone();
+        // Повторный заход после обрыва: устройства открылись, но звук ещё не идёт — «восстанавливаю» остаётся до первого
+        // блока. Иначе окно и значок на несколько секунд писали «В эфире», пока молчащий микрофон не признавался снова.
+        let restarting = ready.is_none();
         {
             let mut st = lock(&shared.stats);
             *st = Stats {
                 running: true,
+                recovering: restarting,
+                error: if restarting { std::mem::take(&mut st.error) } else { String::new() },
                 sample_rate: rate,
                 input_device: capture.device.clone(),
                 output_device,
@@ -574,6 +579,11 @@ mod imp {
             |mut block| {
                 if block.is_empty() {
                     return;
+                }
+                if restarting && last_packet.get().is_none() {
+                    let mut st = lock(&shared.stats);
+                    st.recovering = false;
+                    st.error.clear();
                 }
                 last_packet.set(Some(Instant::now()));
                 if let Some(tx) = ready_cell.borrow_mut().take() {
