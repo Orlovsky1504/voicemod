@@ -1,7 +1,7 @@
 // Валидация данных из localStorage: любое значение может быть повреждено или подменено.
 // Нефинитные числа (NaN/Infinity) в AudioParam бросают исключение и «роняют» движок.
 
-import { DEFAULT_PARAMS, PRESETS, VoiceParams, matchPreset } from "./presets";
+import { DEFAULT_PARAMS, PRESETS, VoiceParams, matchPreset, soundsSame } from "./presets";
 import { ExternalEntry, sanitizeExternal } from "./external";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, sanitizeClickGate } from "./clickProfile";
 import { clampNum, isRecord } from "@/utils/safe";
@@ -97,7 +97,7 @@ export function sanitizeSaved(raw: unknown): SavedState {
   const preset = PRESETS.find((p) => p.id === presetId);
   if (preset && isRecord(raw.params)) {
     const expected: VoiceParams = { ...DEFAULT_PARAMS, ...preset.params, outGain: params.outGain };
-    if ((Object.keys(expected) as (keyof VoiceParams)[]).some((k) => Math.abs(expected[k] - params[k]) > 1e-9)) presetId = null;
+    if (!soundsSame(expected, params)) presetId = null;
   }
 
   let external = sanitizeExternal(raw.external);

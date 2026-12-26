@@ -1100,12 +1100,13 @@ export default function App() {
               🎧 Тестовый режим: голос обрабатывается и слышен только в прослушивании — <b>используйте наушники</b>. В Discord / OBS / игры он не попадает.
               {findVirtualSink(devices.outputs) ? " Виртуальный кабель уже найден — можно перейти на виртуальный микрофон." : " Чтобы отдать голос в другие программы, установите VB-CABLE."}
             </span>
+            {/* без кабеля «запустить через него» нельзя: такая кнопка только обрывала тест ошибкой */}
             <button
-              onClick={leavePreview}
+              onClick={findVirtualSink(devices.outputs) ? leavePreview : openWizard}
               disabled={busy}
               className="shrink-0 rounded-lg border border-cyan-300/40 bg-cyan-400/15 px-3 py-1.5 text-xs font-semibold transition hover:bg-cyan-400/25 disabled:opacity-50"
             >
-              Запустить через виртуальный микрофон
+              {findVirtualSink(devices.outputs) ? "Запустить через виртуальный микрофон" : cableInfo?.available ? "Установить VB-CABLE…" : "Как установить кабель"}
             </button>
           </div>
         )}

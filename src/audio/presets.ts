@@ -46,15 +46,28 @@ export const PRESET_CATEGORIES: { id: PresetCategory | "all"; name: string }[] =
   { id: "space", name: "Атмосфера" },
 ];
 
+/** Настройки, которые не слышны, пока эффект, к которому они относятся, на нуле. */
+const DEPENDS_ON: Partial<Record<keyof VoiceParams, keyof VoiceParams>> = {
+  robotFreq: "robot",
+  echoTime: "echoMix",
+  echoFeedback: "echoMix",
+  reverbSize: "reverbMix",
+};
+
+/** Одинаково ли звучат два набора настроек (неслышимые различия не считаются). */
+export function soundsSame(a: VoiceParams, b: VoiceParams): boolean {
+  return (Object.keys(a) as (keyof VoiceParams)[]).every((k) => {
+    const effect = DEPENDS_ON[k];
+    return (effect && a[effect] === 0 && b[effect] === 0) || Math.abs(a[k] - b[k]) < 1e-9;
+  });
+}
+
 /**
- * Пресет, которому в точности соответствуют ползунки (громкость в пресет не входит). `preferred` проверяется первым.
+ * Пресет, которому по звучанию соответствуют ползунки (громкость в пресет не входит). `preferred` проверяется первым.
  * null — это действительно свои настройки.
  */
 export function matchPreset(params: VoiceParams, preferred: string | null = null): string | null {
-  const same = (p: VoicePreset) => {
-    const expected: VoiceParams = { ...DEFAULT_PARAMS, ...p.params, outGain: params.outGain };
-    return (Object.keys(expected) as (keyof VoiceParams)[]).every((k) => Math.abs(expected[k] - params[k]) < 1e-9);
-  };
+  const same = (p: VoicePreset) => soundsSame({ ...DEFAULT_PARAMS, ...p.params, outGain: params.outGain }, params);
   const first = PRESETS.find((p) => p.id === preferred);
   return (first && same(first) ? first : PRESETS.find(same))?.id ?? null;
 }

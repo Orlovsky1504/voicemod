@@ -208,6 +208,8 @@ export async function resumeOrFail(ctx: Pick<AudioContext, "resume" | "state">, 
 
 const ZERO_LEVELS: Readonly<{ input: number; output: number; post: number }> = Object.freeze({ input: 0, output: 0, post: 0 });
 
+export const MONITOR_GONE_MESSAGE = "Выбранное устройство прослушивания отключено — себя вы сейчас не слышите. Подключите его или выберите другое.";
+
 export class VoiceEngine {
   ctx: SinkContext | null = null;
   running = false;
@@ -1754,6 +1756,15 @@ export class VoiceEngine {
     if (monitorLeaksToCable(id, this.virtualMicLabel, outputs)) {
       this.monitorBlocked = true;
       this.monitorError = MONITOR_LEAK_MESSAGE;
+      return;
+    }
+    // Наушники отключили во время работы. Повторный setSinkId с тем же id браузер подтверждает без проверки (так велит
+    // спецификация), поэтому пропажу видно только по списку. Старый тракт закрываем: вернувшееся устройство откроется заново.
+    if (id && outputs.some((d) => d.label) && !outputs.some((d) => d.deviceId === id)) {
+      await this.closeMonitor();
+      // прослушивание выключено — предупреждать не о чем; включат — сбой покажет само открытие тракта
+      this.monitorBlocked = this.monitorOn;
+      this.monitorError = this.monitorOn ? MONITOR_GONE_MESSAGE : "";
       return;
     }
     const mctx = this.monitorCtx;
