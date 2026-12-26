@@ -1,7 +1,7 @@
 // Валидация данных из localStorage: любое значение может быть повреждено или подменено.
 // Нефинитные числа (NaN/Infinity) в AudioParam бросают исключение и «роняют» движок.
 
-import { DEFAULT_PARAMS, PRESETS, VoiceParams } from "./presets";
+import { DEFAULT_PARAMS, PRESETS, VoiceParams, matchPreset } from "./presets";
 import { ExternalEntry, sanitizeExternal } from "./external";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, sanitizeClickGate } from "./clickProfile";
 import { clampNum, isRecord } from "@/utils/safe";
@@ -108,7 +108,8 @@ export function sanitizeSaved(raw: unknown): SavedState {
 
   return {
     params,
-    presetId: raw.presetId === undefined ? base.presetId : presetId,
+    // отметки в старых настройках нет — определяем по звуку: «Оригинал» поверх своих значений был бы неправдой
+    presetId: raw.presetId === undefined ? matchPreset(params) : presetId,
     inputId: str(raw.inputId),
     outputId: str(raw.outputId),
     monitorId: str(raw.monitorId),

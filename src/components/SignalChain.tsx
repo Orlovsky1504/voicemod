@@ -114,11 +114,10 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
       </div>
       {pre.length + post.length === 0 && (
         <p className="mt-2 px-1 text-[11px] text-zinc-500">
-          Сторонняя обработка не указана.{" "}
+          Сторонняя обработка не указана. Если микрофон обрабатывают NVIDIA Broadcast, Krisp, Equalizer APO и т. п. —{" "}
           <button onClick={onOpenExternal} className="text-accent-2 hover:underline">
-            Добавить программу
+            добавьте программу
           </button>
-          , если микрофон обрабатывают NVIDIA Broadcast, Krisp, Equalizer APO и т. п.
         </p>
       )}
     </div>
