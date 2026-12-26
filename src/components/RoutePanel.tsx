@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Badge, Card, Field, Notice, Select, Slider, Toggle } from "./ui";
 import { NoiseDecision, ProcessorInfo, detectProcessor, getProcessor } from "@/audio/external";
 import type { RouteKind } from "@/audio/routeKind";
-import { cleanLabel, findVirtualSink, isAliasDevice, isVirtualLabel, monitorHitsVirtualMic, pairedMicName } from "@/audio/virtualMic";
+import { cleanLabel, findVirtualSink, isAliasDevice, isVirtualLabel, monitorHitsVirtualMic, pairedMicName, sinkRef } from "@/audio/virtualMic";
 
 interface MicProcessing {
   noiseSuppression?: boolean;
@@ -80,9 +80,6 @@ export function RoutePanel(p: Props) {
   const processed = useMemo(() => p.mics.filter((d) => !!detectProcessor(d.label)), [p.mics]);
   const suggestion = p.detected ? undefined : processed.find((d) => d.deviceId !== p.inputId && !isAliasDevice(d));
 
-  // прослушивание попадает в тот же кабель, что и голос (в том числе через «Default - …») — это петля
-  const monitorLoop = p.virtualOnly || !!p.outputId ? monitorHitsVirtualMic(p.monitorId, p.outputId, p.outputs) : false;
-
   const sinks = useMemo(() => p.outputs.filter((d) => !isAliasDevice(d)), [p.outputs]);
   const virtual = useMemo(() => sinks.filter((d) => isVirtualLabel(d.label)), [sinks]);
   const others = useMemo(() => sinks.filter((d) => !isVirtualLabel(d.label)), [sinks]);
@@ -98,6 +95,9 @@ export function RoutePanel(p: Props) {
         ? defaultLabel || "Системный выход по умолчанию"
         : selected ? cleanLabel(selected.label) : found ? cleanLabel(found.label) : "";
   const micForApps = pairedMicName(shown);
+  // прослушивание попадает в тот же кабель, что и голос (в том числе когда кабель — системный выход) — это петля
+  const sink = toDefault ? sinkRef("", defaultLabel) : p.outputId;
+  const monitorLoop = monitorHitsVirtualMic(p.monitorId, sink, p.outputs);
 
   const fx = p.micProcessing;
   const unexpectedFx = p.running && (fx.noiseSuppression === true && !p.noise.effective || fx.autoGainControl === true);
@@ -352,9 +352,9 @@ export function RoutePanel(p: Props) {
                 {p.monitorId && !p.outputs.some((d) => d.deviceId === p.monitorId) && <option value={p.monitorId}>Выбранное устройство не подключено</option>}
                 {p.outputs.map((d, i) => (
                   // сам виртуальный кабель выбрать нельзя: ваш голос в «наушниках» превратился бы в петлю, которую слышит Discord
-                  <option key={d.deviceId + i} value={d.deviceId} disabled={monitorHitsVirtualMic(d.deviceId, p.outputId, p.outputs)}>
+                  <option key={d.deviceId + i} value={d.deviceId} disabled={monitorHitsVirtualMic(d.deviceId, sink, p.outputs)}>
                     {cleanLabel(d.label) || `Выход ${i + 1}`}
-                    {monitorHitsVirtualMic(d.deviceId, p.outputId, p.outputs) ? " — виртуальный микрофон" : ""}
+                    {monitorHitsVirtualMic(d.deviceId, sink, p.outputs) ? " — виртуальный микрофон" : ""}
                   </option>
                 ))}
               </Select>

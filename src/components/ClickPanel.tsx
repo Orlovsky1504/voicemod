@@ -257,7 +257,7 @@ export function ClickPanel({ running, busy, settings, setSettings, engine, input
     <div className="space-y-5">
       <Card
         title="Подавление звуков клавиатуры и мыши"
-        subtitle="Убирает из голоса стук клавиш и щелчки мыши — Discord, OBS и игры слышат только речь"
+        subtitle="Приглушает в голосе стук клавиш и щелчки мыши, оставляя речь"
         right={
           settings.enabled && running ? <Badge tone="ok">подавлено: {clicks}</Badge> : settings.enabled ? <Badge tone="info">включится при запуске</Badge> : <Badge>выключено</Badge>
         }

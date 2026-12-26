@@ -247,6 +247,8 @@ export default function App() {
           }
         }
         if (eng.running && eng.live) eng.refreshLiveMonitor(list.outputs);
+        // системный выход по умолчанию сменился — схема и статусы называют новое устройство
+        if (eng.refreshDefaultSink(list.outputs)) setRouteTick((n) => n + 1);
         // прослушивание: пропавшее устройство блокируется с объяснением, вернувшееся подключается снова
         if (eng.running && !eng.live) {
           await eng.setMonitorDevice(monitorIdRef.current);
@@ -885,7 +887,8 @@ export default function App() {
           </nav>
 
           <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-            {running && (
+            {/* выключенные микрофон и эффекты переживают остановку — кнопки остаются, чтобы это было видно и исправимо */}
+            {(running || muted || bypass) && (
               <>
                 <Btn onClick={() => setBypass(!bypass)} className={cn(bypass && "!border-amber-400/60 !bg-amber-400/15 !text-amber-200")} title="Пропустить сигнал без эффектов">
                   {bypass ? "Эффекты выкл." : "Эффекты вкл."}
@@ -961,11 +964,14 @@ export default function App() {
             <button onClick={() => { setError(""); setNoCable(false); }} className="shrink-0 text-red-300 hover:text-white" aria-label="Закрыть">✕</button>
           </div>
         )}
-        {autostartBanner && (
+        {/* баннер описывает только то, что включено сейчас: выключили автозапуск в «Программе» — его нет */}
+        {autostartBanner && autostartOn && (
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/10 p-3 text-sm text-indigo-100">
             <span>
-              🚀 Voicemod Studio добавлена в автозагрузку: при входе в Windows она запустится свёрнутой в трей и сама включит голос, чтобы установленный VB-CABLE
-              не молчал после перезагрузки.{hidesToTray && " Закрытие окна убирает программу в трей, а не завершает её."}
+              🚀 Voicemod Studio добавлена в автозагрузку: при входе в Windows она запустится{shell?.trayAvailable !== false && " свёрнутой в трей"}
+              {autoStartVoice
+                ? " и сама включит голос, чтобы установленный VB-CABLE не молчал после перезагрузки."
+                : ", но голос сама не включит: «Включать голос автоматически» выключено."}{hidesToTray && " Закрытие окна убирает программу в трей, а не завершает её."}
               {autostartError && <span className="mt-1 block text-amber-200">{autostartError}</span>}
             </span>
             <span className="flex shrink-0 gap-2">
@@ -1032,7 +1038,7 @@ export default function App() {
 
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
           <main className="min-w-0">
-            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} bypass={bypass} onEnableEffects={() => setBypass(false)} />}
+            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} bypass={bypass} running={running} onEnableEffects={() => setBypass(false)} />}
             {tab === "clicks" && (
               <ClickPanel running={running} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputIdEff} getClicks={getGateClicks} native={nativeCapture && !nsEff} pre={preIds} />
             )}

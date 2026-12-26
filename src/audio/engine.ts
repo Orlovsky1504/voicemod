@@ -28,6 +28,9 @@ import {
   isUnsuitableMicLabel,
   isVirtualLabel,
   monitorHitsVirtualMic,
+  monitorLeaksToCable,
+  sinkRef,
+  MONITOR_LEAK_MESSAGE,
   nativeDeviceName,
   wouldLoop,
 } from "./virtualMic";
@@ -203,6 +206,8 @@ export class VoiceEngine {
   /** Реальный id устройства виртуального микрофона, в которое идёт голос ("" — системный выход по умолчанию). */
   virtualMicId = "";
   virtualMicLabel = "";
+  /** Название системного выхода по умолчанию — туда идёт голос, когда `virtualMicId` пуст. */
+  private defaultSinkLabel = "";
   /**
    * Устройство вывода, о котором просил интерфейс при запуске или переключении. Отличается от `virtualMicId`, когда
    * устройства нет и голос ушёл в другое: повторный перезапуск из-за этой разницы не нужен.
@@ -437,7 +442,9 @@ export class VoiceEngine {
       id = "";
     }
     assertVirtualRoute({ virtualOnly, virtualMicId: id }, outputs);
-    this.virtualMicLabel = cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "");
+    // пустой id — системный выход: называем его по имени, иначе кабель по умолчанию выдавался бы за «динамики»
+    this.defaultSinkLabel = cleanLabel(outputs.find((d) => d.deviceId === "default")?.label ?? "");
+    this.virtualMicLabel = id ? cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "") : this.defaultSinkLabel;
     return id;
   }
 
@@ -986,13 +993,27 @@ export class VoiceEngine {
 
   private forgetSink() {
     this.virtualMicId = "";
-    this.virtualMicLabel = "";
+    this.virtualMicLabel = this.defaultSinkLabel;
+  }
+
+  /** Веб-движок следует за системным выходом по умолчанию — обновляем его название. `true` — название изменилось. */
+  refreshDefaultSink(outputs: MediaDeviceInfo[]): boolean {
+    if (!this.running || this.live || this.preview || this.virtualMicId || !outputs.some((d) => d.label)) return false;
+    const label = cleanLabel(outputs.find((d) => d.deviceId === "default")?.label ?? "");
+    if (label === this.virtualMicLabel) return false;
+    this.defaultSinkLabel = label;
+    this.virtualMicLabel = label;
+    return true;
   }
 
   private checkLiveMonitor(outputs: MediaDeviceInfo[]) {
-    if (this.virtualMicId && monitorHitsVirtualMic(this.liveMonitorDevice, this.virtualMicId, outputs)) {
+    const ref = sinkRef(this.virtualMicId, this.virtualMicLabel);
+    if (ref && monitorHitsVirtualMic(this.liveMonitorDevice, ref, outputs)) {
       this.monitorBlocked = true;
       this.monitorError = "Прослушивание совпадает с виртуальным микрофоном — это петля, мониторинг отключён. Выберите наушники.";
+    } else if (monitorLeaksToCable(this.liveMonitorDevice, this.virtualMicLabel, outputs)) {
+      this.monitorBlocked = true;
+      this.monitorError = MONITOR_LEAK_MESSAGE;
     }
   }
 
@@ -1104,6 +1125,9 @@ export class VoiceEngine {
       this.muted = m.muted === true;
       this.liveMonitorDevice = String(m.monitorDevice ?? "");
       const { outputs } = await listDevices();
+      this.monitorBlocked = false;
+      this.monitorError = "";
+      this.checkLiveMonitor(outputs);
       this.liveControls(outputs);
       this.live = true;
       this.running = true;
@@ -1667,7 +1691,8 @@ export class VoiceEngine {
     else throw new Error("браузер не умеет выбирать устройство вывода");
     this.virtualMicId = id;
     const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
-    this.virtualMicLabel = id ? cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "") : "";
+    if (!id) this.defaultSinkLabel = cleanLabel(outputs.find((d) => d.deviceId === "default")?.label ?? "");
+    this.virtualMicLabel = id ? cleanLabel(outputs.find((d) => d.deviceId === id)?.label ?? "") : this.defaultSinkLabel;
     // кабель сменился — прослушивание могло оказаться на нём (или, наоборот, освободиться)
     const tx = this.monitorTx;
     if (tx && this.running) {
@@ -1683,13 +1708,17 @@ export class VoiceEngine {
   private async routeMonitor(id: string) {
     this.monitorDeviceId = id;
     // Прослушивание на сам виртуальный кабель = петля: голос в «наушниках» слышит Discord. Блокируем до setSinkId.
-    if (this.virtualMicId) {
-      const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
-      if (monitorHitsVirtualMic(id, this.virtualMicId, outputs)) {
-        this.monitorBlocked = true;
-        this.monitorError = "Прослушивание направлено в виртуальный микрофон — вас услышат в Discord. Выберите наушники или динамики — мониторинг отключён.";
-        return;
-      }
+    const { outputs } = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
+    const ref = sinkRef(this.virtualMicId, this.virtualMicLabel);
+    if (ref && monitorHitsVirtualMic(id, ref, outputs)) {
+      this.monitorBlocked = true;
+      this.monitorError = "Прослушивание направлено в виртуальный микрофон — вас услышат в Discord. Выберите наушники или динамики — мониторинг отключён.";
+      return;
+    }
+    if (monitorLeaksToCable(id, this.virtualMicLabel, outputs)) {
+      this.monitorBlocked = true;
+      this.monitorError = MONITOR_LEAK_MESSAGE;
+      return;
     }
     const mctx = this.monitorCtx;
     if (id && !(mctx ? typeof mctx.setSinkId === "function" : typeof (AudioContext.prototype as SinkContext).setSinkId === "function")) {
