@@ -33,7 +33,7 @@ describe("подпись тракта профиля", () => {
     expect(chainSignature("native", ["krisp", "apo"])).toBe("native|apo,krisp");
     expect(chainSignature("browser", [])).toBe("browser|");
     expect(chainSignature("native", ["a b", "apo"])).toBe("native|apo");
-    expect(describeChain("native|apo")).toMatch(/Windows.*apo/);
+    expect(describeChain("native|apo")).toMatch(/Windows.*Equalizer APO/);
     expect(describeChain("browser|")).toMatch(/raw/);
     expect(sanitizeProfile({ bands: Array.from({ length: BANDS }, (_, i) => (i === 5 ? 1 : 0)), via: chainSignature("browser", []) })!.via).toBe("browser|");
   });

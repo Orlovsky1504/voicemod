@@ -4,6 +4,7 @@
 // время каждого события (keydown/keyup, mousedown/mouseup). По событиям находится реальный момент звука в записи,
 // из него берётся спектральная «форма» удара и время затухания. Среднее по всем ударам — профиль.
 
+import { getProcessor, isProcessorId } from "./external";
 import { clampNum, isRecord } from "@/utils/safe";
 
 export type ClickKind = "key" | "mouse";
@@ -77,7 +78,7 @@ export function chainSignature(mode: "native" | "browser", pre: readonly string[
 export function describeChain(sig: string): string {
   const [mode, pre = ""] = sig.split("|");
   const m = mode === "native" ? "чтение через Windows (APO работают)" : "raw-режим браузера (APO обходятся)";
-  return pre ? `${m}, до приложения: ${pre.split(",").join(", ")}` : m;
+  return pre ? `${m}, до приложения: ${pre.split(",").map((id) => (isProcessorId(id) ? getProcessor(id).name : id)).join(", ")}` : m;
 }
 
 export function sanitizeClickGate(raw: unknown): ClickGateSettings {
@@ -269,6 +270,14 @@ export function analyzeClicks(samples: Float32Array, sampleRate: number, events:
 
   // два события, попавшие в один и тот же звук (быстрый набор) — оба отбрасываем: непонятно, чей это удар
   hits.sort((a, b) => a.onset - b.onset);
+  // Один и тот же звук, найденный дважды, — не наложение. Так бывает при задержке микрофона: тихое отпускание клавиши
+  // «находит» удар своего же нажатия, и раньше выбрасывались оба — ни один образец не принимался.
+  for (let i = hits.length - 1; i > 0; i--) {
+    if (hits[i].kind === hits[i - 1].kind && hits[i].onset - hits[i - 1].onset <= 0.003 * sampleRate) {
+      hits.splice(i, 1);
+      rejected.quiet++; // у этого события своего звука нет
+    }
+  }
   const keep: Hit[] = [];
   for (let i = 0; i < hits.length; i++) {
     const near = (i > 0 && hits[i].onset - hits[i - 1].onset < 0.015 * sampleRate) || (i < hits.length - 1 && hits[i + 1].onset - hits[i].onset < 0.015 * sampleRate);

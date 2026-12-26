@@ -97,6 +97,8 @@ export interface StartOptions {
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 
+/** Ниже этой доли эхо считается выключенным (в линию задержки ничего не подаётся) — как в прямом тракте. */
+const ECHO_OFF_EPS = 0.001;
 /** Ниже этой доли реверб считается выключенным (импульс не нужен). */
 const REVERB_OFF_EPS = 0.001;
 /** Ниже этого уровня шум эфира считается выключенным: источник и его буфер не держатся в памяти. */
@@ -323,6 +325,8 @@ export class VoiceEngine {
   private noiseIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private noiseBand!: BiquadFilterNode;
   private noiseGain!: GainNode;
+  /** Вход линии эха: закрыт, пока эхо выключено. */
+  private echoIn!: GainNode;
   private echoDelay!: DelayNode;
   private echoFb!: GainNode;
   private echoWet!: GainNode;
@@ -609,6 +613,8 @@ export class VoiceEngine {
 
     // эхо
     this.echoDelay = ctx.createDelay(1); // эхо ≤ 1 с (см. PARAM_RANGES.echoTime) — линия на 2 с держала лишнюю память
+    this.echoIn = ctx.createGain();
+    this.echoIn.gain.value = 0;
     this.echoFb = ctx.createGain();
     this.echoWet = ctx.createGain();
     this.echoDry = ctx.createGain();
@@ -665,7 +671,8 @@ export class VoiceEngine {
     this.radioWet.connect(this.radioSum);
     // echo
     this.radioSum.connect(this.echoDry);
-    this.radioSum.connect(this.echoDelay);
+    this.radioSum.connect(this.echoIn);
+    this.echoIn.connect(this.echoDelay);
     this.echoDelay.connect(this.echoFb);
     this.echoFb.connect(this.echoDelay);
     this.echoDelay.connect(this.echoWet);
@@ -1321,6 +1328,7 @@ export class VoiceEngine {
     g.noiseSrc = undefined;
     g.noiseBand = undefined;
     g.noiseGain = undefined;
+    g.echoIn = undefined;
     g.echoDelay = undefined;
     g.echoFb = undefined;
     g.echoWet = undefined;
@@ -1438,7 +1446,11 @@ export class VoiceEngine {
     this.syncNoise(ctx, p.radioNoise > NOISE_OFF_EPS);
 
     sm(this.echoDelay.delayTime, p.echoTime);
-    sm(this.echoFb.gain, Math.min(0.9, p.echoFeedback));
+    // Пока эхо выключено, линия задержки пуста: раньше голос копился в ней и при выключенном эхе, и включение эхового
+    // пресета проигрывало в эфир только что сказанные слова (прямой тракт на Rust линию освобождает).
+    const echoOn = p.echoMix > ECHO_OFF_EPS;
+    sm(this.echoIn.gain, echoOn ? 1 : 0);
+    sm(this.echoFb.gain, echoOn ? Math.min(0.9, p.echoFeedback) : 0);
     sm(this.echoWet.gain, p.echoMix);
     sm(this.echoDry.gain, 1);
 

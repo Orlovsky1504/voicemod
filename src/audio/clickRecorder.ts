@@ -25,6 +25,8 @@ export interface TapSource {
 export interface RecorderStatus {
   /** Сколько событий (нажатий/кликов) поймано. */
   events: number;
+  /** Из них нажатий (без отпусканий). */
+  presses: number;
   /** Секунд записано. */
   seconds: number;
   /** Громкость микрофона 0..1 (RMS последнего блока). */
@@ -184,6 +186,8 @@ export class ClickRecording {
   private firstPerf = 0;
   private events: { kind: ClickKind; perf: number }[] = [];
   private level = 0;
+  /** Только нажатия (без отпусканий) — их и показывает счётчик записи. */
+  private presses = 0;
   private lastStatus = 0;
   /** Клавиши и кнопки мыши, нажатие которых мы видели во время записи (отпускание «чужого» нажатия звука не даёт). */
   private readonly downKeys = new Set<string>();
@@ -239,7 +243,7 @@ export class ClickRecording {
 
   private emit() {
     this.lastStatus = performance.now();
-    this.opts.onStatus({ events: this.events.length, seconds: this.tap ? (this.lastStatus - this.started) / 1000 : 0, level: this.level });
+    this.opts.onStatus({ events: this.events.length, presses: this.presses, seconds: this.tap ? (this.lastStatus - this.started) / 1000 : 0, level: this.level });
   }
 
   private readonly onKey = (e: KeyboardEvent) => {
@@ -252,6 +256,7 @@ export class ClickRecording {
     if (e.type === "keydown") {
       if (e.repeat) return;
       this.downKeys.add(id);
+      this.presses++;
     } else {
       // отпускание клавиши, нажатой до начала записи (например, Enter на кнопке «Записать»), звука в записи не оставило
       if (!this.downKeys.delete(id)) return;
@@ -269,6 +274,7 @@ export class ClickRecording {
     }
     if (e.type === "mousedown") {
       this.downButtons.add(e.button);
+      this.presses++;
       // ползунки и списки реагируют уже на нажатие; средняя кнопка включает автопрокрутку, а она «съедает» следующий клик
       e.preventDefault();
     } else if (!this.downButtons.delete(e.button)) {

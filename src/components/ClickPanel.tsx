@@ -26,13 +26,14 @@ interface Props {
 /** Сколько мс без звука считаем обрывом записи. */
 const STALL_MS = 2500;
 
-const KIND_INFO: Record<ClickKind, { title: string; icon: string; what: string; how: string; unit: string }> = {
+const KIND_INFO: Record<ClickKind, { title: string; icon: string; what: string; how: string; unit: string; counter: string }> = {
   key: {
     title: "Клавиатура",
     icon: "⌨️",
     what: "нажатия и отпускания клавиш",
     how: "Нажимайте клавиши по одной — разные, в том числе пробел и Enter, — с паузой около полсекунды. Не говорите.",
     unit: "звуков",
+    counter: "Отмечено нажатий",
   },
   mouse: {
     title: "Мышь",
@@ -40,6 +41,7 @@ const KIND_INFO: Record<ClickKind, { title: string; icon: string; what: string; 
     what: "клики кнопок мыши",
     how: "Кликайте мышью по одному разу в любом месте окна (левой и правой кнопкой), с паузой около полсекунды. Во время записи клики ничего не нажимают. Не говорите.",
     unit: "звуков",
+    counter: "Отмечено кликов",
   },
 };
 
@@ -72,7 +74,7 @@ function qualityOf(p: ClickProfile): { tone: "ok" | "warn" | "bad"; text: string
 
 export function ClickPanel({ running, recovering = false, busy, settings, setSettings, engine, inputId, getClicks, native, pre }: Props) {
   const [recKind, setRecKind] = useState<ClickKind | null>(null);
-  const [status, setStatus] = useState<RecorderStatus>({ events: 0, seconds: 0, level: 0 });
+  const [status, setStatus] = useState<RecorderStatus>({ events: 0, presses: 0, seconds: 0, level: 0 });
   const [starting, setStarting] = useState<ClickKind | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ kind: ClickKind; tone: "ok" | "warn" | "bad"; text: string } | null>(null);
@@ -120,7 +122,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
           ? `Не поймано ни одного события — ${kind === "key" ? "нажимайте клавиши" : "кликайте мышью"} в этом окне во время записи.`
           : analysis.accepted[kind] < MIN_CLICKS && quiet > overlap
           ? "Звук ударов не слышен на фоне шума: приблизьте микрофон к клавиатуре или мыши, уберите посторонний шум или нажимайте сильнее."
-          : "Удары шли слишком часто или накладывались друг на друга — делайте паузу около полсекунды.";
+          : "Перед ударами не было тишины или они накладывались друг на друга: уберите голос, музыку и другие звуки, делайте паузу около полсекунды.";
       setResult({
         kind,
         tone: "bad",
@@ -141,7 +143,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
       // а клавиши и клики во всём приложении переставали работать до перезапуска
       if (!alive.current) { r.discard(); return; }
       rec.current = r;
-      setStatus({ events: 0, seconds: 0, level: 0 });
+      setStatus({ events: 0, presses: 0, seconds: 0, level: 0 });
       setRecKind(kind);
     } catch (e) {
       const name = (e as { name?: string })?.name;
@@ -234,13 +236,14 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
               <p className="text-xs leading-relaxed text-red-100/80">{info.how}</p>
               <div>
                 <div className="mb-1 flex justify-between text-xs text-zinc-300">
-                  <span>Поймано {info.unit}</span>
-                  <span className="font-mono tabular-nums">{status.events} / {goal}</span>
+                  <span>{info.counter}</span>
+                  <span className="font-mono tabular-nums">{status.presses} / {goal}</span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-black/40">
-                  <div className="h-full rounded-full bg-gradient-to-r from-accent to-accent-2 transition-all" style={{ width: `${Math.min(100, (status.events / goal) * 100)}%` }} />
+                  <div className="h-full rounded-full bg-gradient-to-r from-accent to-accent-2 transition-all" style={{ width: `${Math.min(100, (status.presses / goal) * 100)}%` }} />
                 </div>
               </div>
+              <p className="text-[11px] leading-relaxed text-zinc-500">Счётчик показывает нажатия. Слышит ли удары микрофон, станет ясно после «Готово».</p>
               <div className="flex items-center gap-2 text-[11px] text-zinc-400">
                 <span>Микрофон</span>
                 <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/40">
@@ -287,7 +290,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
             />
             {staleKinds.length > 0 && settings.enabled && (
               <Notice tone="warn">
-                {staleKinds.map((k) => KIND_INFO[k].title.toLowerCase()).join(" и ")}: образец записан в другом тракте микрофона ({describeChain(settings.profiles[staleKinds[0]]!.via!)}),
+                {staleKinds.map((k, i) => (i ? KIND_INFO[k].title.toLowerCase() : KIND_INFO[k].title)).join(" и ")}: образец записан в другом тракте микрофона ({describeChain(settings.profiles[staleKinds[0]]!.via!)}),
                 а сейчас — {describeChain(nowVia!)}. Эквалайзер и шумодав меняют спектр удара, поэтому подавитель может хуже узнавать щелчки — перезапишите образец.
               </Notice>
             )}
