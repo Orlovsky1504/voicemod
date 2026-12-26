@@ -96,3 +96,27 @@ describe("вкладка «Маршрут»: замечания проверки
     expect(html).not.toContain("Браузер применил обработку");
   });
 });
+
+describe("вкладка «Маршрут»: отключённые устройства и имя микрофона (1.16.5)", () => {
+  const noise = decideNoiseSuppression(false, []);
+  const out = (deviceId: string, label: string) => ({ deviceId, label, kind: "audiooutput", groupId: deviceId }) as MediaDeviceInfo;
+
+  it("при выводе в колонки их название не выдаётся за микрофон для других программ", () => {
+    const html = renderToStaticMarkup(
+      <RoutePanel {...base} running virtualOnly={false} routeKind="speakers" sinkLabel="Колонки (Realtek)" outputs={[out("s", "Колонки (Realtek)")]} noiseSuppression={false} noise={noise} />,
+    );
+    expect(html).toContain("будет «CABLE Output»");
+    expect(html).not.toContain("будет «Колонки");
+  });
+
+  it("отключённое устройство прослушивания не выглядит как «по умолчанию»", () => {
+    const html = renderToStaticMarkup(<RoutePanel {...base} monitor monitorId="gone" outputs={[out("s", "Наушники")]} noiseSuppression={false} noise={noise} />);
+    expect(html).toContain("Выбранное устройство не подключено");
+  });
+
+  it("об отключённых микрофоне и выходе сказано прямо", () => {
+    const html = renderToStaticMarkup(<RoutePanel {...base} virtualOnly={false} outputId="gone" inputMissing outputMissing noiseSuppression={false} noise={noise} />);
+    expect(html).toContain("микрофон сейчас не подключён");
+    expect(html).toContain("голос идёт в системный выход по умолчанию");
+  });
+});

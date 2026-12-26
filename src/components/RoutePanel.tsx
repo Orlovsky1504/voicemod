@@ -26,6 +26,10 @@ interface Props {
   monitorId: string;
   setMonitorId: (v: string) => void;
   monitorWarn: string;
+  /** Сохранённый микрофон сейчас не подключён. */
+  inputMissing?: boolean;
+  /** Сохранённое устройство вывода сейчас не подключено. */
+  outputMissing?: boolean;
   inputGain: number;
   setInputGain: (v: number) => void;
   noiseSuppression: boolean;
@@ -83,7 +87,7 @@ export function RoutePanel(p: Props) {
   const found = findVirtualSink(p.outputs);
   const selected = p.outputs.find((d) => d.deviceId === p.outputId);
   // без строгого режима пустой выбор — это системный выход: раньше здесь подставлялось название кабеля и совет выбрать «CABLE Output»
-  const toDefault = !p.virtualOnly && !p.outputId;
+  const toDefault = !p.virtualOnly && (!p.outputId || !!p.outputMissing);
   const defaultLabel = cleanLabel(p.outputs.find((d) => d.deviceId === "default")?.label ?? "");
   const shown =
     p.running && p.sinkLabel
@@ -123,6 +127,10 @@ export function RoutePanel(p: Props) {
                 Виртуальные кабели и «Стерео микшер» в списке скрыты: их нельзя брать микрофоном (будет петля или звук колонок).
               </p>
             </Field>
+
+            {p.inputMissing && (
+              <Notice tone="warn">Выбранный раньше микрофон сейчас не подключён — голос берётся с другого (обычно с микрофона по умолчанию). Подключите его или выберите другой в списке.</Notice>
+            )}
 
             {p.detected && (
               <Notice tone="info">
@@ -271,6 +279,9 @@ export function RoutePanel(p: Props) {
                   </optgroup>
                 )}
               </Select>
+              {p.outputMissing && !p.virtualOnly && (
+                <p className="mt-1.5 text-[11px] text-amber-300">Выбранное раньше устройство не подключено — голос идёт в системный выход по умолчанию.</p>
+              )}
               {found && p.outputId !== found.deviceId && (
                 <button onClick={() => p.setOutputId(found.deviceId)} className="mt-1.5 text-xs text-accent-2 hover:underline">
                   Найден «{cleanLabel(found.label)}» — выбрать
@@ -288,7 +299,7 @@ export function RoutePanel(p: Props) {
             ) : p.routeKind === "speakers" ? (
               <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3.5 py-3 text-xs leading-relaxed text-amber-200">
                 Голос сейчас идёт в «{shown || "системный выход по умолчанию"}», а не в виртуальный кабель: Discord / OBS / игры его не услышат, а вы можете услышать себя в колонках.
-                Включите «Только через виртуальный микрофон» и выберите «CABLE Input» — тогда микрофоном в других программах будет «{micForApps || "CABLE Output"}».
+                Включите «Только через виртуальный микрофон» и выберите «CABLE Input» — тогда микрофоном в других программах будет «{(found && pairedMicName(cleanLabel(found.label))) || "CABLE Output"}».
               </div>
             ) : shown && !isVirtualLabel(shown) ? (
               <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3.5 py-3 text-xs leading-relaxed text-amber-200">
@@ -320,8 +331,10 @@ export function RoutePanel(p: Props) {
           <Toggle checked={p.monitor} onChange={p.setMonitor} label="Слушать свой голос" hint="Только в наушниках — иначе будет обратная связь" />
           {p.monitor && (
             <div className="mt-3">
-              <Select value={p.outputs.length === 0 || p.outputs.some((d) => d.deviceId === p.monitorId) ? p.monitorId : ""} onChange={p.setMonitorId}>
+              <Select value={p.monitorId} onChange={p.setMonitorId}>
                 <option value="">Монитор: по умолчанию</option>
+                {/* выбранного устройства нет: раньше список показывал «по умолчанию», хотя прослушивание туда не идёт */}
+                {p.monitorId && !p.outputs.some((d) => d.deviceId === p.monitorId) && <option value={p.monitorId}>Выбранное устройство не подключено</option>}
                 {p.outputs.map((d, i) => (
                   // сам виртуальный кабель выбрать нельзя: ваш голос в «наушниках» превратился бы в петлю, которую слышит Discord
                   <option key={d.deviceId + i} value={d.deviceId} disabled={monitorHitsVirtualMic(d.deviceId, p.outputId, p.outputs)}>

@@ -138,6 +138,50 @@ pub fn is_running() -> bool {
     lock(&SESSION).as_ref().is_some_and(|s| lock(&s.shared.stats).running)
 }
 
+/// Почему «голос работает» было бы неправдой (пусто — всё так и есть). Порядок тот же, что у подсказки страницы (App.tsx).
+fn note_for(recovering: bool, preview: bool, controls: &Controls) -> &'static str {
+    if recovering {
+        "восстанавливаю устройство"
+    } else if controls.muted {
+        "микрофон выключен"
+    } else if preview {
+        "тест: в программы не идёт"
+    } else if controls.bypass {
+        "эффекты выключены"
+    } else {
+        ""
+    }
+}
+
+/// Пояснение для подсказки значка по фактическому состоянию прямого тракта.
+pub fn tray_note() -> &'static str {
+    let session = lock(&SESSION);
+    let Some(s) = session.as_ref() else { return "" };
+    let recovering = lock(&s.shared.stats).recovering;
+    let controls = lock(&s.shared.controls);
+    note_for(recovering, s.config.preview, &controls)
+}
+
+/// Следит за прямым трактом, когда окна может не быть: устройство пропало или вернулось — подсказка значка меняется.
+/// Обновляет её только при смене состояния, поэтому подсказку веб-движка (её ставит страница) не трогает.
+pub fn watch_tray(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last = "";
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            if !is_running() {
+                last = "";
+                continue;
+            }
+            let note = tray_note();
+            if note != last {
+                last = note;
+                crate::shell::set_running_label(&app, true);
+            }
+        }
+    });
+}
+
 fn stop_locked() {
     let session = lock(&SESSION).take();
     if let Some(mut s) = session {
@@ -692,5 +736,22 @@ mod imp {
                 Err("Windows слишком долго открывает устройства звука.".into())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tray_tests {
+    use super::*;
+
+    #[test]
+    fn tray_note_does_not_claim_a_working_voice() {
+        let mut c = Controls::default();
+        assert_eq!(note_for(false, false, &c), "");
+        c.bypass = true;
+        assert_eq!(note_for(false, false, &c), "эффекты выключены");
+        assert_eq!(note_for(false, true, &c), "тест: в программы не идёт");
+        c.muted = true;
+        assert_eq!(note_for(false, true, &c), "микрофон выключен");
+        assert_eq!(note_for(true, true, &c), "восстанавливаю устройство");
     }
 }
