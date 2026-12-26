@@ -108,8 +108,10 @@ export function RoutePanel(p: Props) {
         <Card title="Микрофон" subtitle="Источник голоса. Приложение захватывает его само, остальные программы слышат виртуальный микрофон">
           <div className="space-y-4">
             <Field label="Устройство записи">
-              <Select value={p.mics.length === 0 || p.mics.some((d) => d.deviceId === p.inputId) ? p.inputId : ""} onChange={p.setInputId}>
+              <Select value={p.inputMissing || p.mics.length === 0 || p.mics.some((d) => d.deviceId === p.inputId) ? p.inputId : ""} onChange={p.setInputId}>
                 <option value="">По умолчанию</option>
+                {/* выбранного микрофона нет: раньше список показывал «По умолчанию», и выбрать этот пункт по-настоящему было нельзя */}
+                {p.inputMissing && <option value={p.inputId}>Выбранный микрофон не подключён</option>}
                 {normal.length > 0 && (
                   <optgroup label="Микрофоны">
                     {normal.map((d, i) => (
@@ -274,6 +276,7 @@ export function RoutePanel(p: Props) {
             <Field label="Куда отдавать голос (воспроизведение кабеля)">
               <Select value={p.outputId} onChange={p.setOutputId}>
                 {!p.virtualOnly && <option value="">Системный выход по умолчанию</option>}
+                {!p.virtualOnly && p.outputMissing && <option value={p.outputId}>Выбранное устройство не подключено</option>}
                 {p.virtualOnly && !selected && <option value="">{found ? "Выберите устройство…" : "Кабель не найден"}</option>}
                 {virtual.length > 0 && (
                   <optgroup label="Виртуальные кабели">
