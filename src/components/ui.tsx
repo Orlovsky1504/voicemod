@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useRef } from "react";
 import { cn } from "@/utils/cn";
+import { ruNumber } from "@/utils/format";
 
 /** Индикаторам хватает 30 кадров/с; цикл не работает, пока окно скрыто (трей / свёрнуто). */
 const FRAME_MS = 1000 / 30;
@@ -88,9 +89,9 @@ export function Slider({
   onChange: (v: number) => void;
 }) {
   const pct = ((value - min) / (max - min)) * 100;
-  const shownText = value.toFixed(digits);
+  const shownText = ruNumber(value, digits);
   // «+» только если после округления значение действительно положительное (иначе «+0.0»)
-  const plus = min < 0 && Number(shownText) > 0;
+  const plus = min < 0 && Number(value.toFixed(digits)) > 0;
   return (
     <label className={cn("block transition-opacity", inactive && "opacity-45")} title={hint}>
       <div className="mb-1.5 flex items-baseline justify-between text-sm">

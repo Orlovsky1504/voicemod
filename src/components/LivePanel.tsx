@@ -97,7 +97,7 @@ export function LivePanel(p: Props) {
       <div className="mt-4 flex flex-wrap gap-1.5">
         {p.running ? (
           <>
-            <Badge>{p.sampleRateKHz} кГц</Badge>
+            <Badge>{String(p.sampleRateKHz).replace(".", ",")} кГц</Badge>
             {/* в тесте выхода в программы нет, а путь до наушников не измеряется — цифре нечего показывать */}
             <LatencyBadge getLatency={p.getLatency} active={p.running && !p.recovering && !p.preview} speakers={p.routeKind === "speakers"} />
           </>
