@@ -1441,7 +1441,7 @@ export default function App() {
         </div>
 
         <footer className="mt-12 text-center text-xs text-zinc-600">
-          Voicemod Studio · открытый проект · звук обрабатывается локально, ничего не отправляется на сервер
+          Voicemod Studio {__APP_VERSION__} · открытый проект · звук обрабатывается локально, ничего не отправляется на сервер
           {appMode.portable && (
             <div className="mt-1 text-zinc-500">
               {portableNote(appMode.dataDir)}

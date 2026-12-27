@@ -45,6 +45,9 @@ pub struct Stats {
     pub sample_rate: u32,
     pub input_device: String,
     pub output_device: String,
+    /// Звук идёт уже не с того устройства, что при запуске («по умолчанию» переехало) — странице надо взять новое название.
+    pub input_followed: bool,
+    pub output_followed: bool,
     pub low_latency: bool,
     /// Части задержки, мс.
     pub capture_ms: f64,
@@ -130,6 +133,14 @@ static LAST: Mutex<Option<(LiveConfig, Controls)>> = Mutex::new(None);
 static SPECTRUM: Mutex<Option<Spectrum>> = Mutex::new(None);
 /// Запуск и остановка выполняются строго по очереди.
 static CONTROL: Mutex<()> = Mutex::new(());
+
+/// Окно выгружено: за сменой устройств «по умолчанию» следить некому, кроме оболочки. Пока окно есть, этим занимается
+/// страница (она перезапускает голос со всеми проверками).
+static PAGE_GONE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_page_gone(gone: bool) {
+    PAGE_GONE.store(gone, Ordering::SeqCst);
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -374,8 +385,8 @@ mod imp {
 mod imp {
     use super::*;
     use crate::dsp::{Chain, Jitter, Pacer};
-    use crate::native_mic::raise_thread_priority;
-    use crate::wasapi_ll::{Capture, Render};
+    use crate::native_mic::{is_virtual_device, raise_thread_priority, unsuitable_default_mic};
+    use crate::wasapi_ll::{default_device, Capture, Render};
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
     use std::thread::JoinHandle;
     use std::time::{Duration, Instant};
@@ -536,7 +547,11 @@ mod imp {
                     Err(e) => return fail(e),
                 };
                 *lock(&q) = Some(Jitter::new(f64::from(capture.sample_rate), f64::from(main_rate), 5.0));
-                lock(&shared.stats).post_active = true;
+                {
+                    let mut st = lock(&shared.stats);
+                    st.post_active = true;
+                    st.post_error.clear();
+                }
                 let r = capture.run(
                     || !s.load(Ordering::SeqCst),
                     |b| {
@@ -565,9 +580,26 @@ mod imp {
 
     type Ready = mpsc::Sender<Result<(), String>>;
 
+    /// «Ошибка», по которой поток сразу открывает устройства заново: это не обрыв.
+    const DEFAULT_MOVED: &str = "устройство по умолчанию сменилось";
+
     /// Один «заход»: открыть устройства и гнать звук, пока не попросят остановиться или что-то не пропадёт.
     fn run_once(config: &LiveConfig, shared: &Arc<Shared>, low: bool, ready: &mut Option<Ready>) -> Result<(), String> {
-        let capture = Capture::open_with(&config.input, low).map_err(|e| format!("Микрофон: {e}"))?;
+        let mut capture = Capture::open_with(&config.input, low).map_err(|e| format!("Микрофон: {e}"))?;
+        // пустое название — «по умолчанию» (страница передаёт именно так; названное устройство не подменяется)
+        let follow_mic = config.input.trim().is_empty();
+        let (previous_input, previous_output) = {
+            let st = lock(&shared.stats);
+            (st.input_device.clone(), st.output_device.clone())
+        };
+        // «по умолчанию» мог стать кабель (выдернули микрофон): читать свой же выход нельзя — берём прежний или ждём
+        let sink_name = if config.output.trim().is_empty() { &previous_output } else { &config.output };
+        if follow_mic && unsuitable_default_mic(&capture.device, sink_name) {
+            if previous_input.is_empty() {
+                return Err(format!("Микрофон: по умолчанию стоит «{}», а это не микрофон", capture.device));
+            }
+            capture = Capture::open_with(&previous_input, low).map_err(|e| format!("Микрофон: {e}"))?;
+        }
         let rate = capture.sample_rate;
         let block_sec = f64::from(capture.period_frames.max(64)) / f64::from(rate);
         let mut output = None;
@@ -597,8 +629,12 @@ mod imp {
         // Повторный заход после обрыва: устройства открылись, но звук ещё не идёт — «восстанавливаю» остаётся до первого
         // блока. Иначе окно и значок на несколько секунд писали «В эфире», пока молчащий микрофон не признавался снова.
         let restarting = ready.is_none();
+        let follow_output = !config.strict && !config.preview && config.output.trim().is_empty();
+        let (capture_id, output_name, current_output_id) = (capture.id.clone(), output_device.clone(), output_id.clone());
         {
             let mut st = lock(&shared.stats);
+            let input_followed = st.input_followed || (follow_mic && !previous_input.is_empty() && previous_input != capture.device);
+            let output_followed = st.output_followed || (follow_output && !previous_output.is_empty() && previous_output != output_device);
             *st = Stats {
                 running: true,
                 recovering: restarting,
@@ -606,6 +642,8 @@ mod imp {
                 sample_rate: rate,
                 input_device: capture.device.clone(),
                 output_device,
+                input_followed,
+                output_followed,
                 low_latency: capture.low_latency,
                 capture_ms: f64::from(capture.period_frames) * 500.0 / f64::from(rate),
                 post_active: st.post_active,
@@ -624,6 +662,7 @@ mod imp {
         let mut post_block: Vec<f32> = Vec::new();
         let mut reported = Instant::now();
         let ready_cell = std::cell::RefCell::new(ready.take());
+        let mut defaults_checked = Instant::now();
 
         let result = capture.run(
             || {
@@ -635,6 +674,19 @@ mod imp {
                 if silent_for > Duration::from_millis(if last_packet.get().is_none() { 1500 } else { 5000 }) {
                     *failure.borrow_mut() = Some("микрофон не присылает звук".into());
                     return false;
+                }
+                if PAGE_GONE.load(Ordering::SeqCst) && defaults_checked.elapsed() > Duration::from_secs(1) {
+                    defaults_checked = Instant::now();
+                    let mic_moved = follow_mic
+                        && default_device(true).is_some_and(|(id, name)| id != capture_id && !unsuitable_default_mic(&name, &output_name));
+                    // переезжаем только между обычными устройствами: с кабелем изменилось бы то, кто вас слышит
+                    let out_moved = follow_output
+                        && !is_virtual_device(&output_name)
+                        && default_device(false).is_some_and(|(id, name)| id != current_output_id && !is_virtual_device(&name));
+                    if mic_moved || out_moved {
+                        *failure.borrow_mut() = Some(DEFAULT_MOVED.into());
+                        return false;
+                    }
                 }
                 true
             },
@@ -790,6 +842,9 @@ mod imp {
                     let since = Instant::now();
                     let result = run_once(&config, &sh, low, &mut ready);
                     let Err(e) = result else { break };
+                    if e == DEFAULT_MOVED && ready.is_none() {
+                        continue;
+                    }
                     eprintln!("live: {e}");
                     if let Some(tx) = ready.take() {
                         // первый запуск: сначала пробуем обычный период, потом сообщаем об ошибке

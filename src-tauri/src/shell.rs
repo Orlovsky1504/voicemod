@@ -81,6 +81,7 @@ pub fn show_main(app: &AppHandle) {
     std::thread::spawn(move || {
         if app.get_webview_window(MAIN).is_none() {
             app.state::<ShellState>().reopened.store(true, Ordering::SeqCst);
+            crate::live::set_page_gone(false);
             if let Err(e) = crate::build_window(&app, true) {
                 eprintln!("не удалось открыть окно: {e}");
                 return;
@@ -105,6 +106,7 @@ fn unload_later(app: &AppHandle) {
                 state.unloaded.store(true, Ordering::SeqCst);
                 state.unloadable.store(false, Ordering::SeqCst);
                 if w.destroy().is_ok() {
+                    crate::live::set_page_gone(true);
                     crate::memory::reset();
                 } else {
                     state.unloaded.store(false, Ordering::SeqCst);
@@ -173,6 +175,7 @@ fn start_via_page(app: &AppHandle) {
     state.start_requested.store(true, Ordering::SeqCst);
     state.reopened.store(true, Ordering::SeqCst);
     state.unloadable.store(false, Ordering::SeqCst);
+    crate::live::set_page_gone(false);
     if let Err(e) = crate::build_window(app, false) {
         eprintln!("не удалось открыть окно: {e}");
         return;

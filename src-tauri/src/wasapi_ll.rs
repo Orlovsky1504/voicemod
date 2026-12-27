@@ -58,6 +58,7 @@ pub struct Capture {
     event: Event,
     kind: Kind,
     channels: usize,
+    pub id: String,
     pub device: String,
     pub sample_rate: u32,
     pub period_frames: u32,
@@ -118,6 +119,18 @@ fn device_id(device: &IMMDevice) -> String {
             Err(_) => String::new(),
         }
     }
+}
+
+/// Что Windows сейчас считает устройством по умолчанию: (id, название). `capture` — микрофон, иначе вывод.
+pub fn default_device(capture: bool) -> Option<(String, String)> {
+    let (_com, enumerator) = com_enumerator().ok()?;
+    let flow = if capture { eCapture } else { eRender };
+    // SAFETY: запрос устройства по умолчанию у действующего перечислителя.
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(flow, eConsole) }.ok()?;
+    let found = (device_id(&device), friendly_name(&device));
+    drop(device);
+    drop(enumerator); // интерфейсы освобождаются раньше, чем сам COM (`_com`)
+    Some(found)
 }
 
 struct Opened {
@@ -234,6 +247,7 @@ impl Capture {
         let err = |e: windows::core::Error| e.to_string();
         let (com, enumerator) = com_enumerator()?;
         let device = pick_device(&enumerator, eCapture, label)?;
+        let id = device_id(&device);
         let name = friendly_name(&device);
         // SAFETY: последовательность WASAPI по документации Microsoft.
         unsafe {
@@ -248,6 +262,7 @@ impl Capture {
                 event,
                 kind: o.kind,
                 channels: o.channels,
+                id,
                 device: name,
                 sample_rate: o.rate,
                 period_frames: o.period,
