@@ -34,6 +34,7 @@ import { MIC_BUSY_MESSAGE, micNotFoundMessage, unsupportedReason } from "@/audio
 import { autostartVoiceNote } from "@/audio/autostartNote";
 import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
 import { LostDevice, stepLost } from "@/audio/lostDevice";
+import { movedDefaultMic } from "@/audio/followDefaultMic";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
 import { cableGuide, hostOs } from "@/utils/platform";
@@ -670,6 +671,20 @@ export default function App() {
       if (seq === restartSeq.current) await startRef.current();
     });
   }, [micReturned, inputId, eng]);
+  // Выбран микрофон «по умолчанию», а система назначила другой (воткнули гарнитуру) — открываем новый. Вывод и
+  // прослушивание так переезжали и раньше, а голос продолжал браться с прежнего микрофона.
+  const micFollowed = useRef("");
+  useEffect(() => {
+    if (!running) { micFollowed.current = ""; return; }
+    if (busy) return; // идёт запуск: список устройств ещё может быть старым
+    const next = movedDefaultMic({ inputId, startedWith: eng.defaultMicLabel, inputs: devices.inputs, live: eng.live });
+    if (!next || micFollowed.current === next) return; // одна попытка на каждую смену — без зацикливания
+    micFollowed.current = next;
+    const seq = ++restartSeq.current;
+    void eng.stop().then(async () => {
+      if (seq === restartSeq.current) await startRef.current();
+    });
+  }, [running, busy, devices.inputs, inputId, eng]);
   useEffect(() => {
     // это значение движок уже получил при запуске (даже если устройства нет и голос ушёл в системный выход)
     if (!running || outputId === eng.requestedOutputId) return;
@@ -1206,7 +1221,8 @@ export default function App() {
           preview={preview}
           bypass={bypass}
           micLabel={micName}
-          backupMic={backupMic && !recovering}
+          // и до запуска: сохранённого микрофона нет — схема называет запасной, а не выдаёт его за выбранный
+          backupMic={running ? backupMic && !recovering : inputMissing}
           appMicLabel={appMicLabel}
           routeKind={chainRoute}
           muted={muted}
