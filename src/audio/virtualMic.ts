@@ -267,7 +267,8 @@ export function virtualMicMessage(problem: VirtualMicProblem): string {
   if (problem === "no-virtual")
     return `Виртуальный микрофон не найден. Установите ${g.name}${g.url ? ` (${g.url.replace(/^https:\/\//, "")})` : ""} и нажмите «Запустить» (если устройство не появилось, перезагрузите компьютер). Либо отключите режим «Только через виртуальный микрофон».`;
   if (problem === "not-selected") return `Не выбрано устройство виртуального микрофона. Выберите «${g.sink}» в карточке «Виртуальный микрофон».`;
-  return VIRTUAL_MIC_MESSAGES[problem];
+  if (problem === "loop") return VIRTUAL_MIC_MESSAGES.loop.replace("CABLE Output", g.mic);
+  return "Выбранный вход записывает звук динамиков (loopback / monitor), а не микрофон, и другого микрофона не найдено. Подключите микрофон или выберите его в разделе «Маршрут» → «Устройство записи».";
 }
 
 /** Ошибка маршрутизации виртуального микрофона — текст можно показывать пользователю как есть. */

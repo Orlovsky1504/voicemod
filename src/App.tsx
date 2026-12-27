@@ -1261,7 +1261,10 @@ export default function App() {
                 portable={appMode.portable}
                 virtualOnly={virtualOnly}
                 onHide={() => void hideToTray()}
-                onQuit={() => void quitApp()}
+                onQuit={() => {
+                  flushSave(); // выход не даёт странице события закрытия: изменения последних долей секунды терялись
+                  void quitApp();
+                }}
               />
             )}
             {tab === "help" && <HelpPanel />}

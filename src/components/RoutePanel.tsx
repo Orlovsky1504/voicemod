@@ -1,4 +1,4 @@
-import { cableGuide, hostOs } from "@/utils/platform";
+import { cableGuide, hostOs, osName } from "@/utils/platform";
 import { useMemo } from "react";
 import { Badge, Card, Field, Notice, Select, Slider, Toggle } from "./ui";
 import { NoiseDecision, ProcessorInfo, detectProcessor, getProcessor } from "@/audio/external";
@@ -167,7 +167,7 @@ export function RoutePanel(p: Props) {
 
             {p.detected && (
               <Notice tone="info">
-                <b>{getProcessor(p.detected.id).name}</b> уже обрабатывает этот микрофон — приложение добавило её в схему
+                <b>{getProcessor(p.detected.id).name}</b> уже обрабатывает этот микрофон — приложение добавило эту обработку в схему
                 {p.detected.caps.includes("noise")
                   ? " и не будет включать своё шумоподавление поверх."
                   : ". Шумоподавление браузера при этом остаётся под вашим переключателем."}{" "}
@@ -233,7 +233,7 @@ export function RoutePanel(p: Props) {
             ) : (
               <Notice tone="warn">
                 Браузеры на Chromium (Chrome, Edge) открывают микрофон в raw-режиме, поэтому Equalizer APO на микрофоне <b>не применяется</b> и голос
-                уходит дальше без обработки эквалайзера. Варианты: Windows-приложение Voicemod Studio (читает микрофон в обычном режиме), Firefox, либо в
+                уходит дальше без обработки эквалайзера. Варианты: Windows-приложение Voicemod Studio (читает микрофон в обычном режиме) либо в
                 Equalizer APO Configurator → «Troubleshooter options» → «Install as LFX/GFX» для микрофона.
               </Notice>
             )}
@@ -262,7 +262,7 @@ export function RoutePanel(p: Props) {
           )}
           {unexpectedFx && (
             <Notice tone="warn" className="mt-2">
-              Браузер применил обработку, которую приложение не просило, — поверх внешних программ получится двойная обработка. Отключите улучшения звука в настройках устройства Windows.
+              Браузер применил обработку, которую приложение не просило, — поверх внешних программ получится двойная обработка. Отключите улучшения звука в настройках устройства {osName(os)}.
             </Notice>
           )}
         </Card>

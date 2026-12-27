@@ -35,3 +35,8 @@ const GUIDES: Record<HostOs, CableGuide> = {
 export function cableGuide(os: HostOs = hostOs()): CableGuide {
   return GUIDES[os];
 }
+
+/** Как назвать систему в тексте («настройки звука Windows»): в macOS и Linux слово «Windows» было бы неправдой. */
+export function osName(os: HostOs = hostOs()): string {
+  return os === "windows" ? "Windows" : os === "mac" ? "macOS" : "Linux";
+}

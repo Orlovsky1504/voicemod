@@ -4,6 +4,7 @@
 // время каждого события (keydown/keyup, mousedown/mouseup). По событиям находится реальный момент звука в записи,
 // из него берётся спектральная «форма» удара и время затухания. Среднее по всем ударам — профиль.
 
+import { hostOs } from "@/utils/platform";
 import { getProcessor, isProcessorId } from "./external";
 import { clampNum, isRecord } from "@/utils/safe";
 
@@ -77,7 +78,8 @@ export function chainSignature(mode: "native" | "browser", pre: readonly string[
 /** Описание подписи тракта для интерфейса. */
 export function describeChain(sig: string): string {
   const [mode, pre = ""] = sig.split("|");
-  const m = mode === "native" ? "чтение через Windows (APO работают)" : "raw-режим браузера (APO обходятся)";
+  // raw-режим и Equalizer APO есть только в Windows
+  const m = mode === "native" ? "чтение через Windows (APO работают)" : hostOs() === "windows" ? "raw-режим браузера (APO обходятся)" : "чтение браузером";
   return pre ? `${m}, до приложения: ${pre.split(",").map((id) => (isProcessorId(id) ? getProcessor(id).name : id)).join(", ")}` : m;
 }
 
