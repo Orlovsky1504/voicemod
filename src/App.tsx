@@ -1272,6 +1272,8 @@ export default function App() {
             <LivePanel
               recovering={recovering}
               running={running}
+              busy={busy}
+              backupMic={backupMic}
               preview={preview}
               previewSilent={previewSilent}
               cableMissing={virtualOnly && devices.outputs.some((d) => d.label) && !findVirtualSink(devices.outputs)}
