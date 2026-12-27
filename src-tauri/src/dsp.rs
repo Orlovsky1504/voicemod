@@ -852,6 +852,10 @@ pub struct Chain {
     rev_mix: Smooth,
     wet: Smooth,
     master: Smooth,
+    /// Доходит ли голос до эффектов (0 — микрофон выключен): сказанное в это время не копится в эхе и реверберации.
+    open: Smooth,
+    /// Доля голоса в обработанной ветке (0 — эффекты выключены).
+    send: Smooth,
 }
 
 impl Chain {
@@ -895,13 +899,15 @@ impl Chain {
             rev_mix: z,
             wet: Smooth::new(1.0),
             master: Smooth::new(1.0),
+            open: Smooth::new(1.0),
+            send: Smooth::new(1.0),
         };
         chain.set(c);
         // при запуске значения выставляются сразу, без «въезда»
         for s in [
             &mut chain.in_gain, &mut chain.ratio, &mut chain.robot, &mut chain.robot_freq, &mut chain.radio_band,
             &mut chain.noise, &mut chain.echo_delay, &mut chain.echo_fb, &mut chain.echo_mix, &mut chain.rev_mix,
-            &mut chain.wet, &mut chain.master,
+            &mut chain.wet, &mut chain.master, &mut chain.open, &mut chain.send,
         ] {
             s.v = s.t;
         }
@@ -924,6 +930,8 @@ impl Chain {
         self.echo_mix.t = p.echo_mix;
         self.rev_mix.t = p.reverb_mix;
         self.wet.t = if c.bypass { 0.0 } else { 1.0 };
+        self.open.t = if c.muted { 0.0 } else { 1.0 };
+        self.send.t = self.wet.t;
         self.master.t = if c.muted { 0.0 } else { 10f64.powf(p.out_gain / 20.0) };
         // тяжёлые эффекты существуют, только пока нужны
         if p.echo_mix > 0.001 && self.echo.is_empty() {
@@ -988,7 +996,14 @@ impl Chain {
         let mut clean = [0.0f32; 256];
         for chunk in io.chunks_mut(256) {
             let n = chunk.len();
+            for s in chunk.iter_mut() {
+                *s = (*s as f64 * self.open.next(self.k)) as f32;
+            }
             clean[..n].copy_from_slice(chunk);
+            // при выключенных эффектах обработанная ветка голоса не получает — иначе после включения эхо повторило бы сказанное
+            for s in chunk.iter_mut() {
+                *s = (*s as f64 * self.send.next(self.k)) as f32;
+            }
             let ratio = {
                 let k = 1.0 - (-(n as f64) / (self.sr * 0.02)).exp();
                 self.ratio.next(k)
@@ -1321,6 +1336,41 @@ mod tests {
             chain.effects(b);
         }
         buf
+    }
+
+    /// Слова, сказанные при выключенном микрофоне или эффектах, не должны всплывать эхом после включения.
+    fn tail_after(off: impl Fn(&mut Controls)) -> f64 {
+        let mut on = Controls::default();
+        on.params.echo_mix = 0.6;
+        on.params.echo_time = 0.4;
+        on.params.echo_feedback = 0.6;
+        on.params.reverb_mix = 0.5;
+        on.params.reverb_size = 3.0;
+        let mut silent = on.clone();
+        off(&mut silent);
+        let mut chain = Chain::new(48000.0, &silent);
+        let mut secret = sine(48000.0, 300.0, 1.0, 0.5);
+        for b in secret.chunks_mut(480) {
+            chain.effects(b);
+        }
+        chain.set(on);
+        let mut after = vec![0.0f32; 48000];
+        for b in after.chunks_mut(480) {
+            chain.effects(b);
+        }
+        rms(&after)
+    }
+
+    #[test]
+    fn muted_speech_never_comes_back_as_echo() {
+        let tail = tail_after(|c| c.muted = true);
+        assert!(tail < 1e-4, "{tail}");
+    }
+
+    #[test]
+    fn bypassed_speech_never_comes_back_as_echo() {
+        let tail = tail_after(|c| c.bypass = true);
+        assert!(tail < 1e-4, "{tail}");
     }
 
     fn impulse_energy(sr: f64, size: f64) -> f64 {

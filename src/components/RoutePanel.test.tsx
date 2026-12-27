@@ -145,7 +145,9 @@ describe("карточка маршрута не обещает кабель, к
     renderToStaticMarkup(<RoutePanel {...base} noise={decideNoiseSuppression(false, [])} noiseSuppression={false} {...patch} />);
 
   it("кабель: обещание на месте", () => {
-    expect(html({})).toContain(promise);
+    // до запуска никуда ничего не «уходит» — обещание в будущем времени
+    expect(html({})).toContain("После запуска весь голос пойдёт в виртуальный кабель");
+    expect(html({})).not.toContain(promise);
     expect(html({ running: true, routeKind: "virtual" })).toContain(promise);
   });
 
@@ -159,5 +161,20 @@ describe("карточка маршрута не обещает кабель, к
     const out = html(patch);
     expect(out).toContain(text);
     expect(out).not.toContain(promise);
+  });
+});
+
+describe("«Маршрут» до доступа к микрофону не выдаёт неизвестное за отсутствие кабеля", () => {
+  const html = (outputs: MediaDeviceInfo[]) =>
+    renderToStaticMarkup(<RoutePanel {...base} outputs={outputs} noise={decideNoiseSuppression(false, [])} noiseSuppression={false} />);
+  const dev = (label: string) => ({ deviceId: "a", label, groupId: "g", kind: "audiooutput" }) as MediaDeviceInfo;
+
+  it.each([[[] as MediaDeviceInfo[]], [[dev("")]]])("устройства не названы — «ещё не проверен»", (outputs) => {
+    expect(html(outputs)).toContain("кабель ещё не проверен");
+    expect(html(outputs).toLowerCase()).not.toContain("кабель не найден");
+  });
+
+  it("названия видны, кабеля нет — тогда «не найден»", () => {
+    expect(html([dev("Speakers")])).toContain("кабель не найден");
   });
 });
