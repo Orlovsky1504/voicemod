@@ -122,7 +122,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
       setResult({
         kind,
         tone: r.otherMic && q.tone === "ok" ? "warn" : q.tone,
-        text: `Профиль сохранён: ${profile.count} из ${events} событий использовано, затухание ≈ ${Math.round(profile.decayMs)} мс. ${
+        text: `Профиль сохранён: ${profile.count} из ${events} ${plural(events, "события", "событий", "событий")} использовано, затухание ≈ ${Math.round(profile.decayMs)} мс. ${
           q.tone === "ok" ? "" : "Лучше перезаписать в тишине, без голоса и других звуков."
         }${micNote}`,
       });
@@ -142,7 +142,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
         tone: "bad",
         text: analysis.offBeat[kind]
           ? `Профиль не построен: звуки в записи не совпадают по времени с нажатиями — похоже, микрофон слышит что-то другое (музыку, писк, чужой стук). Уберите посторонние звуки и запишите ещё раз.${kept}${micNote}`
-          : `Профиль не построен: принято ${analysis.accepted[kind]} из ${events} событий (нажатие и отпускание считаются отдельно; нужно минимум ${MIN_CLICKS}, записано ${Math.round(seconds)} с). ${hint}${kept}${micNote}`,
+          : `Профиль не построен: принято ${analysis.accepted[kind]} из ${events} ${plural(events, "события", "событий", "событий")} (нажатие и отпускание считаются отдельно; нужно минимум ${MIN_CLICKS}, записано ${Math.round(seconds)} с). ${hint}${kept}${micNote}`,
       });
     }
   }, [recKind, setSettings, pre]);

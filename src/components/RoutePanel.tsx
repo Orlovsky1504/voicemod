@@ -140,7 +140,7 @@ export function RoutePanel(p: Props) {
             : p.running
               ? "Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда"
               : "После запуска весь голос пойдёт в виртуальный кабель, а Discord / OBS / игры возьмут его оттуда";
-  const unexpectedFx = p.running && (fx.noiseSuppression === true && !p.noise.effective || fx.autoGainControl === true);
+  const unexpectedFx = p.running && p.captureMode !== "native" && (fx.noiseSuppression === true && !p.noise.effective || fx.autoGainControl === true);
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
@@ -274,7 +274,8 @@ export function RoutePanel(p: Props) {
               Включено в настройках, но <b>не применяется</b>: шумы уже подавляет {p.noise.by.join(", ")}. Двойное шумоподавление искажает голос.
             </Notice>
           )}
-          {p.running && !p.live && (
+          {/* при чтении через Windows флаги браузера относятся к потоку, который не звучит, — не показываем их */}
+          {p.running && !p.live && p.captureMode !== "native" && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-[11px] text-zinc-500">Фактически применено:</span>
               <BrowserFx label="Шумоподавление" value={fx.noiseSuppression} expected={p.noise.effective} />
