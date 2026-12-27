@@ -27,6 +27,10 @@ interface Props {
   noiseSuppression?: boolean;
   /** Программы, стоящие на микрофоне до приложения (id) — входят в подпись профиля. */
   pre: string[];
+  /** Началась новая запись — сообщение о прерванной прошлой больше не нужно. */
+  onRecordStart?: () => void;
+  /** Панель закрылась посреди записи (ушли из раздела, окно выгружено в трей): запись отброшена, об этом надо сказать. */
+  onRecordDropped?: (kind: ClickKind) => void;
 }
 
 /** Сколько мс без звука считаем обрывом записи. */
@@ -76,7 +80,7 @@ function qualityOf(p: ClickProfile): { tone: "ok" | "warn" | "bad"; text: string
   return { tone: "bad", text: "в записи был шум или голос" };
 }
 
-export function ClickPanel({ running, recovering = false, busy, settings, setSettings, engine, inputId, getClicks, native, noiseSuppression = false, pre }: Props) {
+export function ClickPanel({ running, recovering = false, busy, settings, setSettings, engine, inputId, getClicks, native, noiseSuppression = false, pre, onRecordStart, onRecordDropped }: Props) {
   const [recKind, setRecKind] = useState<ClickKind | null>(null);
   const [status, setStatus] = useState<RecorderStatus>({ events: 0, presses: 0, seconds: 0, level: 0 });
   const [starting, setStarting] = useState<ClickKind | null>(null);
@@ -84,6 +88,9 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
   const [result, setResult] = useState<{ kind: ClickKind; tone: "ok" | "warn" | "bad"; text: string } | null>(null);
   const [clicks, setClicks] = useState(0);
   const rec = useRef<ClickRecording | null>(null);
+  const recKindRef = useRef<ClickKind>("key");
+  const droppedRef = useRef(onRecordDropped);
+  droppedRef.current = onRecordDropped;
   /** Раздел ещё открыт: запись, открывшаяся после ухода из него, должна сразу закрыться. */
   const alive = useRef(true);
   const settingsRef = useRef(settings);
@@ -152,6 +159,8 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
       // а клавиши и клики во всём приложении переставали работать до перезапуска
       if (!alive.current) { r.discard(); return; }
       rec.current = r;
+      recKindRef.current = kind;
+      onRecordStart?.();
       setStatus({ events: 0, presses: 0, seconds: 0, level: 0 });
       setRecKind(kind);
     } catch (e) {
@@ -184,7 +193,14 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
   }, [recKind, status.seconds, stop]);
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; rec.current?.discard(); rec.current = null; };
+    return () => {
+      alive.current = false;
+      if (rec.current) {
+        rec.current.discard();
+        rec.current = null;
+        droppedRef.current?.(recKindRef.current);
+      }
+    };
   }, []);
   // Звук перестал поступать (голос остановили или перезапустили во время записи, микрофон отключили): раньше счётчик секунд
   // продолжал идти, а запись молча была пустой, — теперь она отменяется с понятным сообщением
@@ -304,7 +320,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
             />
             {staleKinds.length > 0 && settings.enabled && (
               <Notice tone="warn">
-                {staleKinds.map((k, i) => (i ? KIND_INFO[k].title.toLowerCase() : KIND_INFO[k].title)).join(" и ")}: образец записан в другом тракте микрофона ({describeChain(settings.profiles[staleKinds[0]]!.via!)}),
+                {staleKinds.map((k) => `${KIND_INFO[k].title}: образец записан в другом тракте микрофона (${describeChain(settings.profiles[k]!.via!)})`).join(". ")},
                 а сейчас — {describeChain(nowVia!)}. Эквалайзер и шумодав меняют спектр удара, поэтому подавитель может хуже узнавать щелчки — перезапишите образец.
               </Notice>
             )}

@@ -109,6 +109,8 @@ export function Slider({
         max={max}
         step={step}
         value={value}
+        aria-label={label}
+        aria-valuetext={`${plus ? "+" : ""}${shownText}${unit}`}
         style={{ ["--pct" as string]: `${pct}%` }}
         onChange={(e) => onChange(parseFloat(e.target.value))}
         onDoubleClick={() => onChange(defaultValue ?? (min < 0 && max > 0 ? 0 : min))}
@@ -169,8 +171,11 @@ export function Btn({
   className,
   disabled,
   title,
+  pressed,
 }: {
   children: ReactNode;
+  /** Кнопка-переключатель: нажата ли она (для программ чтения с экрана). */
+  pressed?: boolean;
   onClick?: () => void;
   variant?: "primary" | "ghost" | "danger";
   className?: string;
@@ -182,6 +187,7 @@ export function Btn({
       type="button"
       title={title}
       disabled={disabled}
+      aria-pressed={pressed}
       onClick={onClick}
       className={cn(
         "whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40",
