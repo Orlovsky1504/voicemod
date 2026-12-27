@@ -51,7 +51,8 @@ function LatencyBadge({ getLatency, active, speakers }: { getLatency: () => Late
     const tick = () =>
       document.hidden ? undefined : setInfo((prev) => {
         const next = getLatency();
-        if (prev && next && prev.total === next.total && prev.underruns === next.underruns && prev.outputKnown === next.outputKnown) return prev;
+        // сравнивается вся подсказка: сумма может остаться той же, а слагаемые — поменяться
+        if (prev && next && prev.total === next.total && describeLatency(prev) === describeLatency(next)) return prev;
         return next;
       });
     tick();
@@ -64,6 +65,13 @@ function LatencyBadge({ getLatency, active, speakers }: { getLatency: () => Late
       в программе ≈ {info.total} мс{info.outputKnown ? "" : "+"}
     </Badge>
   );
+}
+
+/** Подпись шкалы выхода: «В кабель» — только когда кабель есть и голос идёт (или пойдёт) в него. */
+export function outputMeterLabel(p: { running: boolean; preview?: boolean; routeKind?: RouteKind; cableMissing?: boolean }): string {
+  if (p.preview) return "Результат";
+  if (p.routeKind === "speakers") return "В динамики";
+  return !p.running && p.cableMissing ? "Выход" : "В кабель";
 }
 
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
@@ -85,7 +93,7 @@ export function LivePanel(p: Props) {
       </div>
       <div className="mt-4 space-y-2.5">
         <Meter label="Микрофон" getValue={p.getIn} active={p.running} />
-        <Meter label={p.preview ? "Результат" : p.routeKind === "speakers" ? "В динамики" : "В кабель"} getValue={p.getOut} active={p.running} />
+        <Meter label={outputMeterLabel(p)} getValue={p.getOut} active={p.running} />
       </div>
       {silent && (
         <Notice tone="warn" className="mt-3">

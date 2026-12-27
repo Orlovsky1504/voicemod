@@ -331,7 +331,8 @@ export function Spectrum({ getData, active, className }: { getData: () => Uint8A
         const b = Math.max(a + 1, Math.floor(Math.pow((i + 1) / bars, 2.2) * (data ? data.length * 0.75 : 1)));
         let m = 0;
         if (data) for (let k = a; k < b; k++) m = Math.max(m, data[k]);
-        const v = data ? m / 255 : 0.04 + 0.03 * Math.sin(i / 3);
+        // остановлено — ровная линия: раньше здесь рисовалась «волна», похожая на сигнал, хотя микрофон закрыт
+        const v = data ? m / 255 : 0;
         const bh = Math.max(2, v * h);
         g.roundRect(i * bw + 1, h - bh, Math.max(1, bw - 2), bh, 2);
       }
