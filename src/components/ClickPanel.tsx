@@ -7,6 +7,7 @@ import { hostOs } from "@/utils/platform";
 import { MIC_BUSY_MESSAGE } from "@/audio/startErrors";
 import { isDesktop } from "@/utils/desktop";
 import { cn } from "@/utils/cn";
+import { plural } from "@/utils/plural";
 
 interface Props {
   running: boolean;
@@ -31,13 +32,12 @@ interface Props {
 /** Сколько мс без звука считаем обрывом записи. */
 const STALL_MS = 2500;
 
-const KIND_INFO: Record<ClickKind, { title: string; icon: string; what: string; how: string; unit: string; counter: string }> = {
+const KIND_INFO: Record<ClickKind, { title: string; icon: string; what: string; how: string; counter: string }> = {
   key: {
     title: "Клавиатура",
     icon: "⌨️",
     what: "нажатия и отпускания клавиш",
     how: "Нажимайте клавиши по одной — разные, в том числе пробел и Enter, — с паузой около полсекунды. Не говорите.",
-    unit: "звуков",
     counter: "Отмечено нажатий",
   },
   mouse: {
@@ -45,7 +45,6 @@ const KIND_INFO: Record<ClickKind, { title: string; icon: string; what: string; 
     icon: "🖱️",
     what: "клики кнопок мыши",
     how: "Кликайте мышью по одному разу в любом месте окна (левой и правой кнопкой), с паузой около полсекунды. Во время записи клики ничего не нажимают. Не говорите.",
-    unit: "звуков",
     counter: "Отмечено кликов",
   },
 };
@@ -229,7 +228,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
             <>
               <ProfileBars profile={profile} />
               <p className="text-xs text-zinc-500">
-                Записано: {profile.count} {info.unit} · затухание ≈ {Math.round(profile.decayMs)} мс · однородность {Math.round(profile.consistency * 100)}%
+                Записано: {profile.count} {plural(profile.count, "звук", "звука", "звуков")} · затухание ≈ {Math.round(profile.decayMs)} мс · однородность {Math.round(profile.consistency * 100)}%
               </p>
             </>
           )}
