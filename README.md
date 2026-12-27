@@ -109,7 +109,7 @@ npm run dist:win   # сборка .exe (Tauri) — запускать на Windo
 src/audio/worklet.ts    питч-шифтер (AudioWorklet)
 src-tauri/src/live.rs   прямой тракт Windows: потоки захвата и вывода
 src-tauri/src/dsp.rs    эффекты прямого тракта (повторяют веб-движок)
-src/audio/engine.ts     граф: mic → pitch → ring-mod → distortion → echo → reverb → limiter → out
+src/audio/engine.ts     граф: mic → подавитель щелчков → pitch → ring-mod → distortion → рация → echo → reverb (+ шум эфира) → limiter → out
 src/audio/external.ts   сторонняя обработка: каталог программ, автоопределение, решения о шумодаве, проверка результата
 src/audio/virtualMic.ts виртуальный микрофон: распознавание кабелей, защита от петли
 src/audio/presets.ts    пресеты голоса

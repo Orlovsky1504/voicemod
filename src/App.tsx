@@ -1040,7 +1040,7 @@ export default function App() {
                   tab === t.id ? "bg-white/[0.1] text-white" : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
                 )}
               >
-                <span className="text-base leading-none xl:hidden">{t.icon}</span>
+                <span className="text-base leading-none md:hidden">{t.icon}</span>
                 {t.label}
                 {t.id === "external" && merged.length > 0 && (
                   <span className="absolute right-0 top-0 rounded-full bg-accent/25 px-1.5 text-[10px] font-semibold text-indigo-200 sm:static">{merged.length}</span>

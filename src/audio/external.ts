@@ -1,6 +1,7 @@
 import { isAliasLike } from "./deviceAlias";
 import { cleanLabel, isVirtualLabel, pairedMicName } from "./virtualMic";
 import { cableGuide, hostOs, osName } from "@/utils/platform";
+import { ruNumber } from "@/utils/format";
 
 /**
  * Сторонняя обработка микрофона.
@@ -239,7 +240,7 @@ export function processingWarnings(entries: readonly ExternalEntry[], opts: { mi
   }
   const agc = names("agc");
   if (agc.length > 0 && opts.micGainDb > 6) {
-    w.push(`Автоусиление может быть включено во внешней обработке (${agc.join(", ")}), а усиление микрофона в приложении +${opts.micGainDb.toFixed(0)} дБ — тогда уровень будет «качаться» и клиппировать.`);
+    w.push(`Автоусиление может быть включено во внешней обработке (${agc.join(", ")}), а усиление микрофона в приложении +${ruNumber(opts.micGainDb, 1)} дБ — тогда уровень будет «качаться» и клиппировать.`);
   }
   const eq = names("eq");
   if (eq.length > 1) {
