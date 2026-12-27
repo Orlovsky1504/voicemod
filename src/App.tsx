@@ -23,11 +23,11 @@ import { ClickPanel } from "@/components/ClickPanel";
 import { ClickGateSettings } from "@/audio/clickProfile";
 import {
   AppMode, ShellInfo, VbCableInfo, errorText, getAppMode, getShellInfo, getVbCableInfo, hideToTray, installVbCable, isDesktop,
-  onTrayAction, quitApp, takeStartRequest, setAutostart, setCloseToTray, setTrayRunning, setUnloadable, showWindow,
+  onTrayAction, portableNote, quitApp, takeStartRequest, setAutostart, setCloseToTray, setTrayRunning, setUnloadable, showWindow,
 } from "@/utils/desktop";
 import { nativeMicAvailable } from "@/utils/nativeMic";
 import { liveForget } from "@/audio/liveEngine";
-import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
+import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup, virtualMicMessage, wouldLoop } from "@/audio/virtualMic";
 import { RouteKind, routeKindOf } from "@/audio/routeKind";
 import { MIC_BUSY_MESSAGE, micNotFoundMessage, unsupportedReason } from "@/audio/startErrors";
 import { autostartVoiceNote } from "@/audio/autostartNote";
@@ -248,6 +248,12 @@ export default function App() {
   virtualOnlyRef.current = virtualOnly;
 
   useEffect(() => {
+    // системный выход или замена пропавшему устройству вернули бы голос в ту же программу, откуда он берётся
+    const stopLoop = async () => {
+      await eng.stop();
+      setRunning(false);
+      setError(`${virtualMicMessage("loop")} Голос остановлен.`);
+    };
     const onChange = async () => {
       try {
         const list = await listDevices();
@@ -270,7 +276,12 @@ export default function App() {
           const wanted = eng.requestedOutputId;
           const target = list.outputs.some((d) => d.deviceId === wanted) ? wanted : "";
           if (target !== id) {
-            await eng.setOutputDevice(target, false);
+            try {
+              await eng.setOutputDevice(target, false);
+            } catch (e) {
+              if ((e as Error)?.name === "VirtualMicError") return void (await stopLoop());
+              throw e;
+            }
             setRouteTick((n) => n + 1);
           }
         }
@@ -283,7 +294,10 @@ export default function App() {
           return;
         }
         // системный выход по умолчанию сменился — схема и статусы называют новое устройство
-        if (eng.refreshDefaultSink(list.outputs)) setRouteTick((n) => n + 1);
+        if (eng.refreshDefaultSink(list.outputs)) {
+          if (wouldLoop(eng.micLabel, eng.virtualMicLabel)) return void (await stopLoop());
+          setRouteTick((n) => n + 1);
+        }
         // прослушивание: пропавшее устройство блокируется с объяснением, вернувшееся подключается снова
         if (eng.running && !eng.live) {
           await eng.setMonitorDevice(monitorIdRef.current);
@@ -675,7 +689,7 @@ export default function App() {
       .then(() => { if (!cancelled) setRouteTick((n) => n + 1); })
       .catch(async (e) => {
         if (cancelled) return;
-        const reason = e?.message || e;
+        const reason = String(e?.message || e).replace(/\.$/, "");
         if (virtualOnlyRef.current) {
           // в строгом режиме нельзя продолжать «вслепую» — голос ушёл бы не туда
           await eng.stop();
@@ -1348,7 +1362,7 @@ export default function App() {
           Voicemod Studio · открытый проект · звук обрабатывается локально, ничего не отправляется на сервер
           {appMode.portable && (
             <div className="mt-1 text-zinc-500">
-              Портативный режим · настройки хранятся рядом с программой{appMode.dataDir ? `: ${appMode.dataDir}` : ""}
+              {portableNote(appMode.dataDir)}
             </div>
           )}
         </footer>
