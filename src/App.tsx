@@ -21,7 +21,7 @@ import { SignalChain } from "@/components/SignalChain";
 import { CableInstallStatus, VirtualMicWizard } from "@/components/VirtualMicWizard";
 import { AppPanel } from "@/components/AppPanel";
 import { ClickPanel } from "@/components/ClickPanel";
-import { ClickGateSettings } from "@/audio/clickProfile";
+import { ClickGateSettings, ClickKind } from "@/audio/clickProfile";
 import {
   AppMode, ShellInfo, VbCableInfo, errorText, getAppMode, getShellInfo, getVbCableInfo, hideToTray, installVbCable, isDesktop,
   onTrayAction, portableNote, quitApp, takeStartRequest, setAutostart, setCloseToTray, setTrayRunning, setUnloadable, showWindow,
@@ -81,6 +81,9 @@ export default function App() {
     shownTab.current = tab;
     if (window.scrollY > 0) window.scrollTo(0, 0);
   }, [tab]);
+  /** Запись образца щелчков, прерванная закрытием раздела «Клики». */
+  const [droppedRec, setDroppedRec] = useState<ClickKind | null>(null);
+  const forgetDroppedRec = useCallback(() => setDroppedRec(null), []);
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1087,11 +1090,11 @@ export default function App() {
             {/* выключенные микрофон и эффекты переживают остановку — кнопки остаются, чтобы это было видно и исправимо */}
             {(running || muted || bypass) && (
               <>
-                <Btn onClick={() => setBypass(!bypass)} className={cn(bypass && "!border-amber-400/60 !bg-amber-400/15 !text-amber-200")} title="Пропустить сигнал без эффектов">
+                <Btn pressed={bypass} onClick={() => setBypass(!bypass)} className={cn(bypass && "!border-amber-400/60 !bg-amber-400/15 !text-amber-200")} title="Пропустить сигнал без эффектов">
                   <span className="sm:hidden xl:inline">{bypass ? "FX выкл." : "FX вкл."}</span>
                   <span className="hidden sm:inline xl:hidden">{bypass ? "Эффекты выкл." : "Эффекты вкл."}</span>
                 </Btn>
-                <Btn onClick={() => setMuted(!muted)} title={muted ? "Микрофон выключен" : "Микрофон включён"} className={cn(muted && "!border-red-400/60 !bg-red-500/20 !text-red-200")}>
+                <Btn pressed={muted} onClick={() => setMuted(!muted)} title={muted ? "Микрофон выключен" : "Микрофон включён"} className={cn(muted && "!border-red-400/60 !bg-red-500/20 !text-red-200")}>
                   <span aria-hidden>{muted ? "🔇" : "🎙"}</span>
                   <span className="sr-only sm:not-sr-only xl:sr-only"> {muted ? "Микрофон выкл." : "Микрофон вкл."}</span>
                 </Btn>
@@ -1163,6 +1166,15 @@ export default function App() {
               )}
             </div>
             <button onClick={() => { setError(""); setNoCable(false); }} className="shrink-0 text-red-300 hover:text-white" aria-label="Закрыть">✕</button>
+          </div>
+        )}
+        {droppedRec && (
+          <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-100">
+            <span className="min-w-0">
+              Запись образца {droppedRec === "key" ? "клавиатуры" : "мыши"} отменена: раздел «Клики» закрылся до кнопки «Готово». Прежние образцы не изменены.{" "}
+              <button onClick={() => { setTab("clicks"); setDroppedRec(null); }} className="font-semibold underline hover:text-white">Записать заново</button>
+            </span>
+            <button onClick={forgetDroppedRec} className="shrink-0 text-amber-300 hover:text-white" aria-label="Закрыть">✕</button>
           </div>
         )}
         {saveFailed && (
@@ -1277,7 +1289,7 @@ export default function App() {
           <main className="min-w-0">
             {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} bypass={bypass} running={running} muted={muted} onEnableEffects={() => setBypass(false)} />}
             {tab === "clicks" && (
-              <ClickPanel running={running} recovering={recovering} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputIdEff} getClicks={getGateClicks} native={nativeCapture && !nsEff} noiseSuppression={nsEff} pre={preIds} />
+              <ClickPanel running={running} recovering={recovering} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputIdEff} getClicks={getGateClicks} native={nativeCapture && !nsEff} noiseSuppression={nsEff} pre={preIds} onRecordStart={forgetDroppedRec} onRecordDropped={setDroppedRec} />
             )}
             {tab === "route" && (
               <RoutePanel

@@ -86,7 +86,7 @@ export function chainSignature(mode: "native" | "browser", pre: readonly string[
 export function describeChain(sig: string): string {
   const [mode, pre = ""] = sig.split("|");
   // raw-режим и Equalizer APO есть только в Windows
-  const m = mode === "native" ? "чтение через Windows (APO работают)" : hostOs() === "windows" ? "raw-режим браузера (APO обходятся)" : "чтение браузером";
+  const m = mode === "native" ? "чтение через Windows (APO не обходятся)" : hostOs() === "windows" ? "raw-режим браузера (APO обходятся)" : "чтение браузером";
   return pre ? `${m}, до приложения: ${pre.split(",").map((id) => (isProcessorId(id) ? getProcessor(id).name : id)).join(", ")}` : m;
 }
 
