@@ -118,7 +118,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
         {!preview && routeKind !== "speakers" && (
           <>
             <Arrow on={flow} />
-            <Node icon="💬" title="Discord · OBS · игра" sub={recovering ? "восстанавливаю устройство" : !running ? "после запуска" : muted ? "получают тишину" : quiet ? (airNoise ? "слышат только шум эфира" : "получают тишину") : "если выбран этот микрофон"} tone="idle" />
+            <Node icon="💬" title="Discord · OBS · игра" sub={recovering ? "восстанавливаю устройство" : !running ? (cableMissing ? "когда появится кабель" : "после запуска") : muted ? "получают тишину" : quiet ? (airNoise ? "слышат только шум эфира" : "получают тишину") : "если выбран этот микрофон"} tone="idle" />
           </>
         )}
       </div>
