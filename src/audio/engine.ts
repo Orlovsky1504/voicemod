@@ -16,6 +16,7 @@ import { LatencyInfo, computeLatency } from "./latency";
 import { CLICK_GATE_SOURCE, GATE_LATENCY_SAMPLES, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
 import { sanitizeParams } from "./sanitize";
+import { defaultMicOf } from "./followDefaultMic";
 import { LiveControls, LiveState, liveForget, liveSetMeta, liveStart, liveState, liveStop, liveTap, liveUpdate } from "./liveEngine";
 import { createSerialQueue } from "@/utils/serial";
 import { cableGuide } from "@/utils/platform";
@@ -277,6 +278,8 @@ export class VoiceEngine {
   live = false;
   /** Почему прямой тракт не используется, хотя включён. */
   engineNote = "";
+  /** Что было микрофоном по умолчанию при запуске (см. followDefaultMic.ts). */
+  defaultMicLabel = "";
   private liveStats: LiveState | null = null;
   private livePoll: ReturnType<typeof setTimeout> | null = null;
   private livePushQueued = false;
@@ -494,6 +497,7 @@ export class VoiceEngine {
     const stream = await this.openPhysicalMic(opts);
     this.stream = stream; // сразу запоминаем — stop() освободит микрофон, даже если проверка маршрута упадёт
     this.micDeviceId = stream.getAudioTracks()[0]?.getSettings?.().deviceId ?? "";
+    this.defaultMicLabel = defaultMicOf((await listDevices().catch(() => null))?.inputs ?? []);
     this.virtualMicId = preview ? "" : await this.resolveVirtualMic(opts);
     // обработанный микрофон программы (VoiceMeeter Output и т. п.) + выход в ту же программу = петля
     if (wouldLoop(this.micLabel, this.virtualMicLabel)) throw new VirtualMicError("loop");
@@ -1103,6 +1107,7 @@ export class VoiceEngine {
       requestedOutputId: this.requestedOutputId,
       missingMicId: this.missingMicId,
       micLabel: this.micLabel,
+      defaultMic: this.defaultMicLabel,
       strict: this.strictRoute,
       preview: this.preview,
       monitor: this.monitorOn,
@@ -1178,6 +1183,7 @@ export class VoiceEngine {
       this.virtualMicLabel = String(m.virtualMicLabel ?? "");
       this.requestedOutputId = String(m.requestedOutputId ?? this.virtualMicId);
       this.micLabel = String(m.micLabel ?? "");
+      this.defaultMicLabel = String(m.defaultMic ?? "");
       this.missingMicId = String(m.missingMicId ?? "");
       this.strictRoute = m.strict === true;
       this.preview = m.preview === true;
@@ -1248,6 +1254,7 @@ export class VoiceEngine {
     this.virtualMicId = "";
     this.virtualMicLabel = "";
     this.micLabel = "";
+    this.defaultMicLabel = "";
     this.missingMicId = "";
     this.micProcessing = {};
     this.captureMode = "browser";

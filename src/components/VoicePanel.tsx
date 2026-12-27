@@ -83,7 +83,9 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, byp
           <Card
             title="Рация"
             subtitle={
-              airNoiseOn(params, bypass)
+              airNoiseOn(params, bypass) && muted
+                ? "«Микрофон выкл.» сейчас глушит и шум эфира. С включённым микрофоном он идёт постоянно, даже когда вы молчите"
+                : airNoiseOn(params, bypass)
                 ? "Шум эфира идёт постоянно — его слышно, даже когда вы молчите. Убрать: ползунок «Шум эфира» на ноль"
                 : "Узкая полоса, сжатие и шум эфира — как «415 база, ответьте»"
             }
