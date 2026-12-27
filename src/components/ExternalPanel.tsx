@@ -15,6 +15,7 @@ import {
 } from "@/audio/external";
 import { Badge, Card, Meter, Notice, Segmented, Select, Toggle } from "./ui";
 import { cleanLabel, isAliasDevice } from "@/audio/virtualMic";
+import { SAVED_UNCHECKED_LABEL, devicesUnchecked } from "@/audio/startErrors";
 import { cableGuide, hostOs } from "@/utils/platform";
 import { cn } from "@/utils/cn";
 
@@ -126,6 +127,7 @@ function PostCheck(p: Props) {
           <Select value={p.postId} onChange={p.setPostId}>
             <option value="">Устройство «после обработки»…</option>
             {missing && <option value={p.postId}>Выбранное устройство не подключено</option>}
+            {!!p.postId && devicesUnchecked(p.inputs) && <option value={p.postId}>{SAVED_UNCHECKED_LABEL}</option>}
             {p.inputs.filter((d) => !isAliasDevice(d) || d.deviceId === p.postId).map((d, i) => (
               <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Вход ${i + 1}`}</option>
             ))}
