@@ -17,6 +17,8 @@ interface Props {
   previewSilent?: boolean;
   /** Строгий режим, а виртуального кабеля нет: запуск не получится. */
   cableMissing?: boolean;
+  /** В системе нет ни одного микрофона — «готово к запуску» было бы неправдой. */
+  noMicrophone?: boolean;
   /** Страница не может получить микрофон или звуковой движок — запуск невозможен. */
   unsupported?: boolean;
   /** Куда реально уходит голос (кабель / динамики / тест). */
@@ -110,7 +112,7 @@ export function LivePanel(p: Props) {
             <LatencyBadge getLatency={p.getLatency} active={p.running && !p.recovering && !p.preview} speakers={p.routeKind === "speakers"} />
           </>
         ) : (
-          <Badge tone={p.unsupported || p.cableMissing ? "warn" : "neutral"}>{p.unsupported ? "запуск недоступен" : p.busy ? "запускаю…" : p.cableMissing ? "кабель не найден" : "готово к запуску"}</Badge>
+          <Badge tone={p.unsupported || p.noMicrophone || p.cableMissing ? "warn" : "neutral"}>{p.unsupported ? "запуск недоступен" : p.busy ? "запускаю…" : p.noMicrophone ? "микрофон не найден" : p.cableMissing ? "кабель не найден" : "готово к запуску"}</Badge>
         )}
         <Badge tone={p.externalCount ? "info" : "neutral"}>внешняя обработка: {p.externalCount || "нет"}</Badge>
         <Badge tone={p.noiseOn ? "warn" : "neutral"}>шумодав браузера: {p.noiseOn ? "вкл" : "выкл"}</Badge>

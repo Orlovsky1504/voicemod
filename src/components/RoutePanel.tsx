@@ -30,6 +30,8 @@ interface Props {
   monitorId: string;
   setMonitorId: (v: string) => void;
   monitorWarn: string;
+  /** В системе нет ни одного микрофона. */
+  noMicrophone?: boolean;
   /** Сохранённый микрофон сейчас не подключён. */
   inputMissing?: boolean;
   /** Сохранённое устройство вывода сейчас не подключено. */
@@ -171,7 +173,11 @@ export function RoutePanel(p: Props) {
               </p>
             </Field>
 
-            {p.inputMissing && (
+            {p.noMicrophone && (
+              <Notice tone="warn">Система не видит ни одного микрофона. Подключите его — он появится в списке сам.</Notice>
+            )}
+
+            {p.inputMissing && !p.noMicrophone && (
               <Notice tone="warn">
                 {p.recovering
                   ? "Выбранный микрофон отключён — голос сейчас молчит, на другой приложение само не переключается. Подключите его или выберите другой в списке."

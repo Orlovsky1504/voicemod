@@ -30,7 +30,7 @@ import { nativeMicAvailable } from "@/utils/nativeMic";
 import { liveForget } from "@/audio/liveEngine";
 import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup, virtualMicMessage, wouldLoop } from "@/audio/virtualMic";
 import { RouteKind, routeKindOf } from "@/audio/routeKind";
-import { MIC_BUSY_MESSAGE, micNotFoundMessage, unsupportedReason } from "@/audio/startErrors";
+import { MIC_BUSY_MESSAGE, micNotFoundMessage, newMicAppeared, unsupportedReason } from "@/audio/startErrors";
 import { autostartVoiceNote } from "@/audio/autostartNote";
 import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
 import { LostDevice, stepLost } from "@/audio/lostDevice";
@@ -87,6 +87,8 @@ export default function App() {
   /** Устройство, из-за пропажи которого остановился голос, и сообщение о его возвращении. */
   const [lost, setLost] = useState<LostDevice | null>(null);
   const [returned, setReturned] = useState("");
+  /** Запуск не удался, потому что микрофон не найден: его сообщение и микрофоны, которые тогда были. */
+  const [notFound, setNotFound] = useState<{ message: string; had: string[] } | null>(null);
   /** Микрофон работающего голоса: после остановки движок его название уже не помнит. */
   const lastMicLabel = useRef("");
   if (running && eng.micLabel) lastMicLabel.current = eng.micLabel;
@@ -160,7 +162,7 @@ export default function App() {
     st.timer = window.setTimeout(() => autoAttempt.current(), 3000);
   }, [desktop]);
   const [monitorWarn, setMonitorWarn] = useState("");
-  const [wizard, setWizard] = useState({ open: false, scanning: false, error: "" });
+  const [wizard, setWizard] = useState<{ open: boolean; scanning: boolean; error: string; noMic?: string[] }>({ open: false, scanning: false, error: "" });
   const [autoStart, setAutoStart] = useState(false);
   const wizardApplied = useRef(false);
   /** Номер проверки устройств: окно закрыли, пока она шла, — её итог уже никому не нужен. */
@@ -438,6 +440,7 @@ export default function App() {
     setError("");
     setNoCable(false);
     setLost(null);
+    setNotFound(null);
     setReturned("");
     const wantPreview = previewRef.current;
     try {
@@ -466,6 +469,15 @@ export default function App() {
       setPreview(false);
       endPreview(); // запуск не удался (микрофон пропал при перезапуске теста)
       setNoCable(e?.name === "VirtualMicError" && e?.problem === "no-virtual" && !wantPreview);
+      const noMic = e?.name === "NotFoundError" || e?.name === "OverconstrainedError";
+      const list = noMic ? await listDevices().catch(() => null) : null;
+      // «CABLE Output» и «Стерео микшер» микрофонами не считаются: с одним кабелем писалось «выберите другое устройство»
+      const found = list ? physicalInputs(list.inputs) : null;
+      const notFoundMessage = noMic ? micNotFoundMessage(found?.length ?? 1) : "";
+      if (found) {
+        setDevices(list!);
+        setNotFound({ message: notFoundMessage, had: found.map((d) => d.deviceId) });
+      }
       setError(
         e?.name === "VirtualMicError"
           ? e.message
@@ -475,8 +487,8 @@ export default function App() {
             : "Доступ к микрофону запрещён. Разрешите его в настройках браузера."
           : e?.name === "NotReadableError"
           ? MIC_BUSY_MESSAGE
-          : e?.name === "NotFoundError" || e?.name === "OverconstrainedError"
-          ? micNotFoundMessage((await listDevices().catch(() => null))?.inputs.length ?? 1)
+          : noMic
+          ? notFoundMessage
           : `Не удалось запустить: ${e?.message || e}`
       );
       return false;
@@ -542,6 +554,18 @@ export default function App() {
     }
   }, [lost, running, error, devices]);
 
+  // Микрофон подключили после «Микрофон не найден» — баннер уже неправда
+  useEffect(() => {
+    if (!notFound) return;
+    if (running || error !== notFound.message) { setNotFound(null); return; }
+    const found = physicalInputs(devices.inputs);
+    if (!newMicAppeared(notFound.had, found)) return;
+    const name = cleanLabel(found.find((d) => !notFound.had.includes(d.deviceId) && !isAliasDevice(d))?.label ?? "");
+    setNotFound(null);
+    setError("");
+    setReturned(name ? `Микрофон «${name}» подключён.` : "Микрофон подключён.");
+  }, [notFound, running, error, devices.inputs]);
+
   // Кабель подключили или установили после неудачного запуска — «Виртуальный микрофон не найден» уже неправда
   useEffect(() => {
     // то же, когда строгий режим выключили: кабель для запуска больше не требуется
@@ -568,9 +592,12 @@ export default function App() {
       setWizard({ open: true, scanning: false, error: "" });
     } catch (e: any) {
       if (seq !== wizardSeq.current) return;
+      const had = e?.name === "NotFoundError" ? physicalInputs((await listDevices().catch(() => null))?.inputs ?? []).map((d) => d.deviceId) : undefined;
+      if (seq !== wizardSeq.current) return;
       setWizard({
         open: true,
         scanning: false,
+        noMic: had,
         error:
           e?.name === "NotAllowedError"
             ? "Доступ к микрофону запрещён. Разрешите его — без этого видны не все устройства."
@@ -582,6 +609,11 @@ export default function App() {
       });
     }
   }, []);
+
+  // мастер остановился на «Микрофон не найден», а микрофон подключили — проверяем устройства заново сами
+  useEffect(() => {
+    if (wizard.open && !wizard.scanning && wizard.noMic && newMicAppeared(wizard.noMic, physicalInputs(devices.inputs))) void openWizard();
+  }, [wizard, devices.inputs, openWizard]);
 
   useEffect(() => {
     void getVbCableInfo().then(setCableInfo);
@@ -984,6 +1016,8 @@ export default function App() {
   const airNoise = airNoiseOn(params, bypass);
   // сохранённое устройство, которого сейчас нет в системе (только когда список устройств уже получен с названиями)
   const gone = (list: MediaDeviceInfo[], id: string) => !!id && id !== "default" && id !== "communications" && list.some((d) => d.label) && !list.some((d) => d.deviceId === id);
+  // названия получены (значит, списку можно верить), а микрофона среди устройств записи нет
+  const noMicrophone = !running && [...devices.inputs, ...devices.outputs].some((d) => d.label) && physicalInputs(devices.inputs).length === 0;
   const inputMissing = gone(devices.inputs, inputId);
   const outputMissing = gone(devices.outputs, outputId);
 
@@ -1261,6 +1295,7 @@ export default function App() {
                 setMonitor={setMonitor}
                 monitorId={monitorId}
                 setMonitorId={setMonitorId}
+                noMicrophone={noMicrophone}
                 inputMissing={inputMissing}
                 outputMissing={outputMissing}
                 monitorWarn={monitorWarn}
@@ -1361,6 +1396,7 @@ export default function App() {
               preview={preview}
               previewSilent={previewSilent}
               unsupported={!supported}
+              noMicrophone={noMicrophone}
               cableMissing={virtualOnly && devices.outputs.some((d) => d.label) && !findVirtualSink(devices.outputs)}
               // до запуска — куда голос пойдёт, чтобы индикатор не был подписан «В кабель» при выводе в динамики
               routeKind={running ? routeKind : chainRoute}
