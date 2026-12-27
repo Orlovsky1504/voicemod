@@ -28,6 +28,7 @@ import { nativeMicAvailable } from "@/utils/nativeMic";
 import { liveForget } from "@/audio/liveEngine";
 import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
 import { RouteKind, routeKindOf } from "@/audio/routeKind";
+import { micNotFoundMessage, unsupportedReason } from "@/audio/startErrors";
 import { autostartVoiceNote } from "@/audio/autostartNote";
 import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
 import { LostDevice, stepLost } from "@/audio/lostDevice";
@@ -165,7 +166,12 @@ export default function App() {
   const headerRef = useRef<HTMLElement>(null);
   const [, setRouteTick] = useState(0); // принудительная перерисовка после смены устройства на лету
 
-  const supported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== "undefined";
+  const unsupported = unsupportedReason({
+    secure: typeof window === "undefined" || window.isSecureContext !== false,
+    hasMedia: typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia,
+    hasWorklet: typeof AudioWorkletNode !== "undefined",
+  });
+  const supported = !unsupported;
 
   const refreshDevices = useCallback(async () => {
     try {
@@ -445,7 +451,7 @@ export default function App() {
           : e?.name === "NotReadableError"
           ? "Микрофон не открывается: возможно, его занял другой процесс в монопольном режиме или отключил драйвер. Закройте такую программу или выберите другой микрофон."
           : e?.name === "NotFoundError" || e?.name === "OverconstrainedError"
-          ? "Выбранный микрофон не найден. Выберите другое устройство."
+          ? micNotFoundMessage((await listDevices().catch(() => null))?.inputs.length ?? 1)
           : `Не удалось запустить: ${e?.message || e}`
       );
       return false;
@@ -522,9 +528,11 @@ export default function App() {
   // --- Мастер «Создать виртуальный микрофон» ------------------------------------------------------------------
   const plan = useMemo(() => planVirtualMicSetup(devices.outputs, devices.inputs, outputId), [devices, outputId]);
 
+  /** Голос уже идёт в кабель: мастер тогда только показывает настройки, не меняя маршрут и режим. */
+  const onCableRef = useRef(false);
   const openWizard = useCallback(async () => {
     const seq = ++wizardSeq.current;
-    wizardApplied.current = false;
+    wizardApplied.current = onCableRef.current;
     setError("");
     setWizard({ open: true, scanning: true, error: "" });
     try {
@@ -541,6 +549,8 @@ export default function App() {
         error:
           e?.name === "NotAllowedError"
             ? "Доступ к микрофону запрещён. Разрешите его — без этого видны не все устройства."
+            : e?.name === "NotFoundError"
+            ? "Микрофон не найден: без него нельзя ни проверить устройства, ни запустить голос. Подключите микрофон и нажмите «Проверить ещё раз»."
             : `Не удалось получить список устройств: ${e?.message || e}`,
       });
     }
@@ -913,6 +923,7 @@ export default function App() {
   const plannedSink = !virtualOnly && !sinkSelected ? devices.outputs.find((d) => d.deviceId === "default") : sinkSelected ?? findVirtualSink(devices.outputs);
   const sinkName = running && eng.virtualMicLabel ? eng.virtualMicLabel : cleanLabel(plannedSink?.label ?? "");
   const routeKind: RouteKind = routeKindOf({ running, preview, virtualOnly, sinkId: eng.virtualMicId, sinkLabel: eng.virtualMicLabel });
+  onCableRef.current = routeKind === "virtual";
   // схема до запуска показывает, куда голос пойдёт, а не всегда «CABLE Output»
   const chainRoute: RouteKind = running ? routeKind : !virtualOnly && !isVirtualLabel(plannedSink?.label ?? "") ? "speakers" : null;
   // Парное устройство записи («CABLE Output») существует только у виртуального кабеля. Для обычного выхода (динамики)
@@ -1036,7 +1047,7 @@ export default function App() {
       <div className="relative z-10 mx-auto max-w-[1400px] px-4 pb-14 pt-5">
         {!supported && (
           <div className="mb-4 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">
-            Ваш браузер не поддерживает необходимые API (getUserMedia / AudioWorklet). Откройте приложение в Chrome или Edge.
+            {unsupported}
           </div>
         )}
         {error && (
@@ -1279,6 +1290,7 @@ export default function App() {
               backupMic={backupMic}
               preview={preview}
               previewSilent={previewSilent}
+              unsupported={!supported}
               cableMissing={virtualOnly && devices.outputs.some((d) => d.label) && !findVirtualSink(devices.outputs)}
               // до запуска — куда голос пойдёт, чтобы индикатор не был подписан «В кабель» при выводе в динамики
               routeKind={running ? routeKind : chainRoute}
@@ -1321,6 +1333,7 @@ export default function App() {
           backupMic={backupMic ? eng.micLabel : undefined}
           busy={busy}
           startError={error}
+          strict={virtualOnly}
           hidesToTray={hidesToTray}
           startsWithWindows={autostartOn && autoStartVoice && !shell?.autostartOther}
           cable={

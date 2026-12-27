@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { Badge, Card, Field, Notice, Select, Slider, Toggle } from "./ui";
 import { NoiseDecision, ProcessorInfo, detectProcessor, getProcessor } from "@/audio/external";
 import type { RouteKind } from "@/audio/routeKind";
+import { SAVED_UNCHECKED_LABEL, devicesUnchecked } from "@/audio/startErrors";
 import { cleanLabel, findVirtualSink, isAliasDevice, isVirtualLabel, monitorHitsVirtualMic, pairedMicName, sinkRef } from "@/audio/virtualMic";
 
 interface MicProcessing {
@@ -106,6 +107,12 @@ export function RoutePanel(p: Props) {
   const sink = toDefault ? sinkRef("", defaultLabel) : p.outputId;
   const monitorLoop = monitorHitsVirtualMic(p.monitorId, sink, p.outputs);
 
+  // до доступа к микрофону у устройств нет ни названий, ни id: сохранённое в списках не найти, но это не «отключено»
+  const micUnchecked = !!p.inputId && p.inputId !== "default" && p.inputId !== "communications" && devicesUnchecked(p.mics);
+  const sinkUnchecked = !p.virtualOnly && !!p.outputId && unchecked;
+  // «показать настройки» — только когда голос уже идёт в кабель: с динамиков и из теста кнопка меняет маршрут
+  const onCable = p.running && p.routeKind === "virtual";
+
   const fx = p.micProcessing;
   // подзаголовок карточки маршрута — по тому, куда голос идёт (или пойдёт) на самом деле, а не общее обещание про кабель
   const routeSubtitle = p.recovering
@@ -131,10 +138,11 @@ export function RoutePanel(p: Props) {
         <Card title="Микрофон" subtitle="Источник голоса. Приложение захватывает его само; в Discord / OBS / играх выбирайте не этот микрофон, а виртуальный">
           <div className="space-y-4">
             <Field label="Устройство записи">
-              <Select value={p.inputMissing || p.mics.length === 0 || p.mics.some((d) => d.deviceId === p.inputId) ? p.inputId : ""} onChange={p.setInputId}>
+              <Select value={p.inputMissing || micUnchecked || p.mics.length === 0 || p.mics.some((d) => d.deviceId === p.inputId) ? p.inputId : ""} onChange={p.setInputId}>
                 <option value="">{p.defaultMicName ? `По умолчанию — ${p.defaultMicName}` : "По умолчанию"}</option>
                 {/* выбранного микрофона нет: раньше список показывал «По умолчанию», и выбрать этот пункт по-настоящему было нельзя */}
                 {p.inputMissing && <option value={p.inputId}>Выбранный микрофон не подключён</option>}
+                {micUnchecked && !p.inputMissing && <option value={p.inputId}>{SAVED_UNCHECKED_LABEL}</option>}
                 {normal.length > 0 && (
                   <optgroup label="Микрофоны">
                     {normal.map((d, i) => (
@@ -298,14 +306,15 @@ export function RoutePanel(p: Props) {
               onClick={p.onCreateVirtualMic}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-accent to-accent-2 px-4 py-3 text-sm font-semibold text-ink-950 shadow-lg shadow-accent/20 transition hover:brightness-110"
             >
-              <span aria-hidden>{p.running && found ? "⚙️" : "➕"}</span>
-              {p.running && found ? "Виртуальный микрофон: показать настройки" : "Создать виртуальный микрофон"}
+              <span aria-hidden>{onCable ? "⚙️" : "➕"}</span>
+              {onCable ? "Виртуальный микрофон: показать настройки" : "Создать виртуальный микрофон"}
             </button>
 
             <Field label="Куда отдавать голос (воспроизведение кабеля)">
               <Select value={p.outputId} onChange={p.setOutputId}>
                 {!p.virtualOnly && <option value="">Системный выход по умолчанию</option>}
                 {!p.virtualOnly && p.outputMissing && <option value={p.outputId}>Выбранное устройство не подключено</option>}
+                {sinkUnchecked && <option value={p.outputId}>{SAVED_UNCHECKED_LABEL}</option>}
                 {p.virtualOnly && !selected && <option value="">{found ? "Выберите устройство…" : unchecked ? "Устройства ещё не проверены" : "Кабель не найден"}</option>}
                 {virtual.length > 0 && (
                   <optgroup label="Виртуальные кабели">
@@ -393,7 +402,7 @@ export function RoutePanel(p: Props) {
               <Select value={p.monitorId} onChange={p.setMonitorId}>
                 <option value="">{defaultLabel ? `Монитор: по умолчанию — ${defaultLabel}` : "Монитор: по умолчанию"}</option>
                 {/* выбранного устройства нет: раньше список показывал «по умолчанию», хотя прослушивание туда не идёт */}
-                {p.monitorId && !p.outputs.some((d) => d.deviceId === p.monitorId) && <option value={p.monitorId}>Выбранное устройство не подключено</option>}
+                {p.monitorId && !p.outputs.some((d) => d.deviceId === p.monitorId) && <option value={p.monitorId}>{unchecked ? SAVED_UNCHECKED_LABEL : "Выбранное устройство не подключено"}</option>}
                 {/* «Default - …» и «Communications - …» после очистки названия выглядят как те же наушники ещё раз — оставляем только сохранённый */}
                 {p.outputs.filter((d) => !isAliasDevice(d) || d.deviceId === p.monitorId).map((d, i) => (
                   // сам виртуальный кабель выбрать нельзя: ваш голос в «наушниках» превратился бы в петлю, которую слышит Discord
