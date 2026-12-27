@@ -4,6 +4,7 @@ import { ClickRecording, MAX_RECORD_SECONDS, RecorderStatus } from "@/audio/clic
 import { ClickGateSettings, ClickKind, ClickProfile, MIN_CLICKS, chainSignature, describeChain } from "@/audio/clickProfile";
 import { Badge, Btn, Card, Notice, Slider, Toggle } from "./ui";
 import { hostOs } from "@/utils/platform";
+import { isDesktop } from "@/utils/desktop";
 import { cn } from "@/utils/cn";
 
 interface Props {
@@ -319,7 +320,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
           <ol className={cn("list-decimal space-y-2 pl-5 text-sm leading-relaxed text-zinc-400")}>
             <li>Нажмите «Записать», помолчите и сделайте 10–15 нажатий клавиш (или кликов). Приложение слушает микрофон и фиксирует момент каждого нажатия.</li>
             <li>По моментам нажатий оно находит в записи настоящий звук удара и запоминает его спектр и время затухания — это «отпечаток» вашей клавиатуры и мыши.</li>
-            <li>Дальше подавитель следит за микрофоном: резкий всплеск с таким спектром вычитается из сигнала, а голос вокруг остаётся. Окно приложения для этого не нужно — работает и в трее.</li>
+            <li>Дальше подавитель следит за микрофоном: резкий всплеск с таким спектром вычитается из сигнала, а голос вокруг остаётся. {isDesktop() ? "Окно приложения для этого не нужно — работает и в трее." : "Вкладку можно свернуть, но не закрывать: вместе с ней голос остановится."}</li>
           </ol>
         </Card>
         <Card title="Советы" subtitle="Чтобы получилось чисто">

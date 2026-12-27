@@ -1,5 +1,6 @@
 import { isAliasLike } from "./deviceAlias";
 import { cleanLabel, isVirtualLabel, pairedMicName } from "./virtualMic";
+import { cableGuide, hostOs, osName } from "@/utils/platform";
 
 /**
  * Сторонняя обработка микрофона.
@@ -111,9 +112,16 @@ export const PROCESSORS: ProcessorInfo[] = [
   },
   {
     id: "driver",
-    name: "Эффекты драйвера / Windows",
+    // читается при показе: в macOS и Linux «Windows» в названии и описании была бы неправдой
+    get name() {
+      return `Эффекты драйвера / ${osName()}`;
+    },
     emoji: "🔧",
-    hint: "Realtek / Waves MaxxAudio, «Улучшения» и «Улучшение речи» Windows — часто включают своё шумоподавление и АРУ.",
+    get hint() {
+      return hostOs() === "windows"
+        ? "Realtek / Waves MaxxAudio, «Улучшения» и «Улучшение речи» Windows — часто включают своё шумоподавление и АРУ."
+        : "Обработка микрофона драйвером или самой системой — часто включает своё шумоподавление и АРУ.";
+    },
     caps: ["noise", "agc", "echo"],
     stages: ["pre"],
     defaultStage: "pre",
@@ -245,7 +253,7 @@ export function processingWarnings(entries: readonly ExternalEntry[], opts: { mi
     }
     const agcPre = pre.filter((e) => getProcessor(e.id).caps.includes("agc")).map((e) => getProcessor(e.id).name);
     if (agcPre.length > 0) {
-      w.push(`Автоусиление (${agcPre.join(", ")}), если оно включено, подтягивает тишину после каждого щелчка и меняет его форму — подавитель щелчков хуже узнаёт удары. Отключите АРУ в драйвере или Windows.`);
+      w.push(`Автоусиление (${agcPre.join(", ")}), если оно включено, подтягивает тишину после каждого щелчка и меняет его форму — подавитель щелчков хуже узнаёт удары. Отключите АРУ в драйвере или в ${osName()}.`);
     }
   }
   return w;
@@ -303,7 +311,9 @@ export function processingVerdict(outDb: number, postDb: number): ProcessingVerd
     return { state: "silent", text: "Говорите в микрофон — нужен сигнал для измерения" };
   }
   if (!Number.isFinite(postDb) || postDb < -80) {
-    return { state: "nosignal", text: "В кабеле тишина: выберите устройство «после» — пару к виртуальному микрофону (CABLE Input ⇒ CABLE Output)" };
+    const g = cableGuide();
+    const pair = g.sink === g.mic ? `«${g.mic}»` : `${g.sink} ⇒ ${g.mic}`;
+    return { state: "nosignal", text: `В кабеле тишина: выберите устройство «после» — пару к виртуальному микрофону (${pair})` };
   }
   const delta = postDb - outDb;
   if (Math.abs(delta) < 0.7) {
@@ -312,7 +322,7 @@ export function processingVerdict(outDb: number, postDb: number): ProcessingVerd
   return {
     // по одному уровню обработку от регулятора громкости не отличить — не утверждаем того, чего не измеряли
     state: "level",
-    text: `Уровень после кабеля отличается на ${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)} дБ. Это может быть внешняя обработка или обычная громкость устройства в Windows.`,
+    text: `Уровень после кабеля отличается на ${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)} дБ. Это может быть внешняя обработка или обычная громкость устройства в ${osName()}.`,
     deltaDb: delta,
   };
 }

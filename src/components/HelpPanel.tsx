@@ -1,6 +1,7 @@
 import { ReactNode } from "react";
 import { Card } from "./ui";
 import { cableGuide, hostOs } from "@/utils/platform";
+import { isDesktop } from "@/utils/desktop";
 
 const Step = ({ n, children }: { n: number; children: ReactNode }) => (
   <li className="flex gap-3">
@@ -13,6 +14,7 @@ export function HelpPanel() {
   const os = hostOs();
   const win = os === "windows";
   const guide = cableGuide(os);
+  const desktop = isDesktop();
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
       {!win && (
@@ -43,7 +45,7 @@ export function HelpPanel() {
       )}
 
       {win && (
-        <Card title="Прямой звуковой тракт (Windows)" subtitle="Маршрут → «Захват микрофона и Equalizer APO»">
+        <Card title="Прямой звуковой тракт (Windows)" subtitle={desktop ? "Маршрут → «Захват микрофона и Equalizer APO»" : "Только в Windows-приложении — в этой браузерной версии его нет"}>
           <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-zinc-400">
             <li>Голос обрабатывается внутри программы и идёт <b className="text-zinc-200">напрямую в кабель</b>, минуя браузерный движок, — меньше задержка и нагрузка на процессор. Буферы самого VB-CABLE и Windows остаются и в цифру «в программе ≈ N мс» не входят.</li>
             <li>Пока окно в трее, интерфейс (WebView2) <b className="text-zinc-200">выгружается из памяти целиком</b>; при открытии он подхватывает идущий голос.</li>
@@ -56,7 +58,7 @@ export function HelpPanel() {
       <Card title="Подавление звуков клавиатуры и мыши" subtitle="Раздел «Клики»">
         <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-zinc-400">
           <li>Нажмите <b className="text-zinc-200">«Записать»</b> у клавиатуры (и у мыши), помолчите и сделайте 10–15 нажатий (кликов). Приложение запишет микрофон и отметит момент каждого нажатия — по ним оно найдёт в записи настоящий звук удара и запомнит его «отпечаток».</li>
-          <li>Включите <b className="text-zinc-200">«Подавлять щелчки»</b> — резкие всплески с таким спектром вычитаются из голоса, а речь вокруг остаётся. Окно приложения при этом может быть свёрнуто в трей.</li>
+          <li>Включите <b className="text-zinc-200">«Подавлять щелчки»</b> — резкие всплески с таким спектром вычитаются из голоса, а речь вокруг остаётся. {desktop ? "Окно приложения при этом может быть свёрнуто в трей." : "Вкладку можно свернуть, но не закрывать."}</li>
           <li>Без записи работают универсальные профили клавиатуры и мыши — они грубее; если записан один вид, второй ловится универсальным. Подавление добавляет ≈ 11 мс задержки, пока включено.</li>
           <li>Пропадают резкие согласные — снизьте чувствительность; щелчки пролезают — повысьте чувствительность или силу, либо перезапишите профиль.</li>
         </ul>
@@ -79,10 +81,10 @@ export function HelpPanel() {
             (<code>AUDCLNT_STREAMOPTIONS_RAW</code>), а такой поток эффекты обходит — эквалайзер не действовал, и в VB-CABLE шёл «сырой» голос.
           </p>
           <ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-relaxed text-zinc-400">
-            <li><b className="text-zinc-200">Windows-приложение читает микрофон само</b>, в обычном режиме (как Firefox или Audacity), поэтому Equalizer APO на микрофоне применяется до приложения и до VB-CABLE. Включено по умолчанию: «Маршрут» → «Захват микрофона и Equalizer APO». Значок «обычный захват · APO не обходится» подтверждает режим захвата; установлен ли Equalizer APO на этом микрофоне и действует ли он, приложение не проверяет.</li>
+            <li><b className="text-zinc-200">Windows-приложение читает микрофон само</b>, в обычном режиме (как Audacity), поэтому Equalizer APO на микрофоне применяется до приложения и до VB-CABLE. Включено по умолчанию: «Маршрут» → «Захват микрофона и Equalizer APO». Значок «обычный захват · APO не обходится» подтверждает режим захвата; установлен ли Equalizer APO на этом микрофоне и действует ли он, приложение не проверяет.</li>
             <li>Equalizer APO должен быть установлен <b className="text-zinc-200">на этот микрофон</b>: Configurator → Capture devices → ваш микрофон. Если эквалайзер всё равно не слышен, попробуйте режим установки <code>LFX/GFX</code> (Troubleshooter options) и отключите «Монопольный режим» у микрофона.</li>
             <li>Не работает совместно с «Шумоподавлением браузера»: ему нужен браузерный захват. Если оно включено, приложение читает микрофон по-старому и честно предупреждает об этом.</li>
-            <li>В браузере (не в Windows-приложении) выбора нет: Chromium всегда использует raw. Обходы: Firefox, режим <code>LFX/GFX</code> в Equalizer APO либо «Прослушивать с данного устройства» → второй кабель (<code>CABLE-A Input</code>), а микрофоном выбрать <code>CABLE-A Output</code>.</li>
+            <li>В браузере (не в Windows-приложении) выбора нет: Chromium всегда использует raw. Обходы: режим <code>LFX/GFX</code> в Equalizer APO либо «Прослушивать с данного устройства» → второй кабель (<code>CABLE-A Input</code>), а микрофоном выбрать <code>CABLE-A Output</code>.</li>
             <li>Обработка в виде <b className="text-zinc-200">отдельного виртуального микрофона</b> (NVIDIA Broadcast, Krisp, VoiceMeeter) работает при любом режиме захвата.</li>
           </ul>
         </Card>
