@@ -4,6 +4,7 @@ import { ClickRecording, MAX_RECORD_SECONDS, RecorderStatus } from "@/audio/clic
 import { ClickGateSettings, ClickKind, ClickProfile, MIN_CLICKS, chainSignature, describeChain } from "@/audio/clickProfile";
 import { Badge, Btn, Card, Notice, Slider, Toggle } from "./ui";
 import { hostOs } from "@/utils/platform";
+import { MIC_BUSY_MESSAGE } from "@/audio/startErrors";
 import { isDesktop } from "@/utils/desktop";
 import { cn } from "@/utils/cn";
 
@@ -21,6 +22,8 @@ interface Props {
   getClicks: () => number;
   /** Читать микрофон средствами Windows при записи без запущенного голоса (как это делает голос), чтобы образец был после Equalizer APO. */
   native: boolean;
+  /** Шумоподавление браузера, с которым читается голос: образец без него пишется с другим звуком удара. */
+  noiseSuppression?: boolean;
   /** Программы, стоящие на микрофоне до приложения (id) — входят в подпись профиля. */
   pre: string[];
 }
@@ -74,7 +77,7 @@ function qualityOf(p: ClickProfile): { tone: "ok" | "warn" | "bad"; text: string
   return { tone: "bad", text: "в записи был шум или голос" };
 }
 
-export function ClickPanel({ running, recovering = false, busy, settings, setSettings, engine, inputId, getClicks, native, pre }: Props) {
+export function ClickPanel({ running, recovering = false, busy, settings, setSettings, engine, inputId, getClicks, native, noiseSuppression = false, pre }: Props) {
   const [recKind, setRecKind] = useState<ClickKind | null>(null);
   const [status, setStatus] = useState<RecorderStatus>({ events: 0, presses: 0, seconds: 0, level: 0 });
   const [starting, setStarting] = useState<ClickKind | null>(null);
@@ -140,7 +143,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
     setStarting(kind);
     (document.activeElement as HTMLElement | null)?.blur?.();
     try {
-      const r = await ClickRecording.start({ kind, engine, inputId, native, onStatus: setStatus });
+      const r = await ClickRecording.start({ kind, engine, inputId, native, noiseSuppression, onStatus: setStatus });
       // пока открывался микрофон, из раздела ушли: без этого запись шла бы без интерфейса — микрофон оставался открытым,
       // а клавиши и клики во всём приложении переставали работать до перезапуска
       if (!alive.current) { r.discard(); return; }
@@ -154,6 +157,8 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
           ? "Доступ к микрофону запрещён — без него записать звук нельзя."
           : name === "NotFoundError"
           ? "Микрофон не найден."
+          : name === "NotReadableError"
+          ? MIC_BUSY_MESSAGE
           : `Не удалось начать запись: ${(e as Error)?.message ?? e}`
       );
     } finally {

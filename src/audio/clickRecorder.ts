@@ -43,6 +43,8 @@ export interface RecorderOptions {
    * Иначе образец снимется «сырым» (raw), а подавитель потом будет работать со звуком после эквалайзера — формы не совпадут.
    */
   native?: boolean;
+  /** Шумоподавление браузера, с которым читается голос. */
+  noiseSuppression?: boolean;
   onStatus: (s: RecorderStatus) => void;
 }
 
@@ -122,8 +124,8 @@ async function openNativeTap(label: string, onChunk: (c: Float32Array) => void):
 }
 
 /** Отдельный захват микрофона (голос не запущен): через Windows, если можно, иначе сырой сигнал браузера (без обработки). */
-export async function openStandaloneTap(inputId: string, onChunk: (c: Float32Array) => void, preferNative = false): Promise<TapSource> {
-  const base: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+export async function openStandaloneTap(inputId: string, onChunk: (c: Float32Array) => void, preferNative = false, noiseSuppression = false): Promise<TapSource> {
+  const base: MediaTrackConstraints = { echoCancellation: false, noiseSuppression, autoGainControl: false, channelCount: 1 };
   let stream: MediaStream;
   let fallback = false;
   try {
@@ -209,7 +211,7 @@ export class ClickRecording {
     const rec = new ClickRecording(opts);
     const onChunk = (c: Float32Array) => rec.push(c);
     const viaEngine = await opts.engine.openTap(onChunk);
-    rec.tap = viaEngine ?? (await openStandaloneTap(opts.inputId, onChunk, opts.native === true));
+    rec.tap = viaEngine ?? (await openStandaloneTap(opts.inputId, onChunk, opts.native === true, opts.noiseSuppression === true));
     rec.captureVia = viaEngine ? opts.engine.captureMode : rec.tap.via ?? "browser";
     rec.otherMic = viaEngine ? !!opts.engine.missingMicId : rec.tap.fallback === true;
     rec.started = rec.lastChunkAt = performance.now();
