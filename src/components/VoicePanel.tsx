@@ -45,7 +45,7 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, byp
                 onClick={() => onPreset(p.id)}
                 aria-pressed={on}
                 className={cn(
-                  "group relative rounded-xl border p-3.5 text-left transition",
+                  "group relative flex flex-col items-start rounded-xl border p-3.5 text-left transition",
                   on ? "border-accent/70 bg-accent/[0.12] shadow-lg shadow-accent/10" : "border-white/[0.08] bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.06]"
                 )}
               >

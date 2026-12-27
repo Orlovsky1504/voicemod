@@ -24,6 +24,8 @@ interface Props {
   speakers?: boolean;
   /** Выбранный микрофон не подключён, голос берётся с другого. */
   backupMic?: boolean;
+  /** С микрофона приходит полная тишина. */
+  silent?: boolean;
   portable: boolean;
   /** Включён строгий режим «Только через виртуальный микрофон». */
   virtualOnly?: boolean;
@@ -34,7 +36,7 @@ interface Props {
 /** Раздел «Программа» (только Windows-приложение): трей, автозапуск, выход. */
 export function AppPanel({
   info, autostart, onAutostart, autostartBusy, error, autoStartVoice, setAutoStartVoice,
-  closeToTray, setCloseToTray, running, preview = false, muted = false, recovering = false, bypass = false, speakers = false, backupMic = false, portable, virtualOnly = true, onHide, onQuit,
+  closeToTray, setCloseToTray, running, preview = false, muted = false, recovering = false, bypass = false, speakers = false, backupMic = false, silent = false, portable, virtualOnly = true, onHide, onQuit,
 }: Props) {
   const trayOk = info?.trayAvailable !== false;
   return (
@@ -43,8 +45,8 @@ export function AppPanel({
         title="Работа в фоне"
         subtitle="Голос идёт в Discord / OBS / игры, пока запущена эта программа"
         right={
-          <Badge tone={!running ? "neutral" : recovering || muted || preview || speakers || bypass || backupMic ? "warn" : "ok"}>
-            {!running ? "голос выключен" : recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : preview ? "тест: в программы не идёт" : speakers ? "в динамики, не в кабель" : bypass ? "эффекты выключены" : backupMic ? "запасной микрофон" : "голос работает"}
+          <Badge tone={!running ? "neutral" : recovering || muted || silent || preview || speakers || bypass || backupMic ? "warn" : "ok"}>
+            {!running ? "голос выключен" : recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : silent ? "тишина с микрофона" : preview ? "тест: в программы не идёт" : speakers ? "в динамики, не в кабель" : bypass ? "эффекты выключены" : backupMic ? "запасной микрофон" : "голос работает"}
           </Badge>
         }
         className="lg:col-span-2"

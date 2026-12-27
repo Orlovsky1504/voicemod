@@ -28,7 +28,7 @@ import { nativeMicAvailable } from "@/utils/nativeMic";
 import { liveForget } from "@/audio/liveEngine";
 import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup } from "@/audio/virtualMic";
 import { RouteKind, routeKindOf } from "@/audio/routeKind";
-import { micNotFoundMessage, unsupportedReason } from "@/audio/startErrors";
+import { MIC_BUSY_MESSAGE, micNotFoundMessage, unsupportedReason } from "@/audio/startErrors";
 import { autostartVoiceNote } from "@/audio/autostartNote";
 import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
 import { LostDevice, stepLost } from "@/audio/lostDevice";
@@ -72,6 +72,12 @@ export default function App() {
   const eng = engine.current;
 
   const [tab, setTab] = useState<Tab>("voice");
+  const shownTab = useRef(tab);
+  useEffect(() => {
+    if (shownTab.current === tab) return;
+    shownTab.current = tab;
+    if (window.scrollY > 0) window.scrollTo(0, 0);
+  }, [tab]);
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -151,6 +157,8 @@ export default function App() {
     st.timer = window.setTimeout(() => autoAttempt.current(), 3000);
   }, [desktop]);
   const [monitorWarn, setMonitorWarn] = useState("");
+  /** С микрофона давно приходит полная тишина (замечает панель «Студия»). */
+  const [silentMic, setSilentMic] = useState(false);
   const [wizard, setWizard] = useState({ open: false, scanning: false, error: "" });
   const [autoStart, setAutoStart] = useState(false);
   const wizardApplied = useRef(false);
@@ -449,7 +457,7 @@ export default function App() {
             ? "Доступ к микрофону запрещён. Откройте «Параметры Windows → Конфиденциальность → Микрофон» и разрешите доступ приложениям, затем нажмите «Запустить»."
             : "Доступ к микрофону запрещён. Разрешите его в настройках браузера."
           : e?.name === "NotReadableError"
-          ? "Микрофон не открывается: возможно, его занял другой процесс в монопольном режиме или отключил драйвер. Закройте такую программу или выберите другой микрофон."
+          ? MIC_BUSY_MESSAGE
           : e?.name === "NotFoundError" || e?.name === "OverconstrainedError"
           ? micNotFoundMessage((await listDevices().catch(() => null))?.inputs.length ?? 1)
           : `Не удалось запустить: ${e?.message || e}`
@@ -549,6 +557,8 @@ export default function App() {
         error:
           e?.name === "NotAllowedError"
             ? "Доступ к микрофону запрещён. Разрешите его — без этого видны не все устройства."
+            : e?.name === "NotReadableError"
+            ? MIC_BUSY_MESSAGE
             : e?.name === "NotFoundError"
             ? "Микрофон не найден: без него нельзя ни проверить устройства, ни запустить голос. Подключите микрофон и нажмите «Проверить ещё раз»."
             : `Не удалось получить список устройств: ${e?.message || e}`,
@@ -942,7 +952,7 @@ export default function App() {
 
   // подсказка и пункт меню значка в трее показывают, работает ли голос
   // «голос работает» — только когда он действительно идёт в программы с выбранным эффектом
-  const trayNote = !running ? "" : eng.recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : preview ? "тест: в программы не идёт" : routeKind === "speakers" ? "в динамики, не в кабель" : bypass ? "эффекты выключены" : eng.missingMicId ? "запасной микрофон" : "";
+  const trayNote = !running ? "" : eng.recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : silentMic ? "тишина с микрофона" : preview ? "тест: в программы не идёт" : routeKind === "speakers" ? "в динамики, не в кабель" : bypass ? "эффекты выключены" : eng.missingMicId ? "запасной микрофон" : "";
   useEffect(() => { if (attached) void setTrayRunning(running, trayNote); }, [running, attached, trayNote]);
 
   // тест без кабеля слышен только в прослушивании: выключено или не открылось — голос не слышен нигде
@@ -1138,9 +1148,18 @@ export default function App() {
         {running && preview && (
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/30 bg-cyan-500/10 p-3 text-sm text-cyan-100">
             <span>
-              🎧 Тестовый режим: голос обрабатывается и слышен только в прослушивании — <b>используйте наушники</b>. В Discord / OBS / игры он не попадает.
+              {previewSilent ? (
+                <>🔇 Тестовый режим: <b>сейчас голос не слышен нигде</b> — {monitor ? "прослушивание не открылось (причина — в панели «Студия»)" : "прослушивание выключено"}. В Discord / OBS / игры он не попадает.</>
+              ) : (
+                <>🎧 Тестовый режим: голос обрабатывается и слышен только в прослушивании — <b>используйте наушники</b>. В Discord / OBS / игры он не попадает.</>
+              )}
               {findVirtualSink(devices.outputs) ? " Виртуальный кабель уже найден — можно перейти на виртуальный микрофон." : ` Чтобы отдать голос в другие программы, установите ${cableGuide().name}.`}
             </span>
+            {previewSilent && !monitor && (
+              <button onClick={() => setMonitor(true)} className="shrink-0 rounded-lg border border-cyan-300/40 bg-cyan-400/15 px-3 py-1.5 text-xs font-semibold transition hover:bg-cyan-400/25">
+                Включить прослушивание
+              </button>
+            )}
             {/* без кабеля «запустить через него» нельзя: такая кнопка только обрывала тест ошибкой */}
             <button
               onClick={findVirtualSink(devices.outputs) ? leavePreview : openWizard}
@@ -1177,7 +1196,7 @@ export default function App() {
           <main className="min-w-0">
             {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} bypass={bypass} running={running} onEnableEffects={() => setBypass(false)} />}
             {tab === "clicks" && (
-              <ClickPanel running={running} recovering={recovering} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputIdEff} getClicks={getGateClicks} native={nativeCapture && !nsEff} pre={preIds} />
+              <ClickPanel running={running} recovering={recovering} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputIdEff} getClicks={getGateClicks} native={nativeCapture && !nsEff} noiseSuppression={nsEff} pre={preIds} />
             )}
             {tab === "route" && (
               <RoutePanel
@@ -1269,6 +1288,7 @@ export default function App() {
                 bypass={bypass}
                 speakers={routeKind === "speakers"}
                 backupMic={backupMic}
+                silent={silentMic}
                 portable={appMode.portable}
                 virtualOnly={virtualOnly}
                 onHide={() => void hideToTray()}
@@ -1304,6 +1324,7 @@ export default function App() {
               externalCount={merged.length}
               noiseOn={nsEff}
               monitorWarn={monitor ? monitorWarn : ""}
+              onSilentChange={setSilentMic}
             />
             {monitor && !running && <p className="mt-3 px-1 text-[11px] text-zinc-500">Прослушивание включено — звук появится после запуска.</p>}
           </aside>
@@ -1330,6 +1351,7 @@ export default function App() {
           muted={muted}
           bypass={bypass}
           recovering={recovering}
+          silent={silentMic}
           backupMic={backupMic ? eng.micLabel : undefined}
           busy={busy}
           startError={error}

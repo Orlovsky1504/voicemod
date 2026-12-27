@@ -25,3 +25,7 @@ export function unsupportedReason(env: { secure: boolean; hasMedia: boolean; has
   if (!env.secure) return "Страница открыта по незащищённому адресу (http://), поэтому браузер не даёт доступ к микрофону. Откройте приложение по https://, с http://localhost или скачанным файлом.";
   return "Ваш браузер не поддерживает необходимые API (getUserMedia / AudioWorklet). Откройте приложение в Chrome или Edge.";
 }
+
+/** «NotReadableError»: устройство есть, но не открывается. Браузер объясняет это по-английски («Could not start audio source»). */
+export const MIC_BUSY_MESSAGE =
+  "Микрофон не открывается: возможно, его занял другой процесс в монопольном режиме или отключил драйвер. Закройте такую программу или выберите другой микрофон.";
