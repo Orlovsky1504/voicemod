@@ -15,9 +15,11 @@ interface Props {
   onEnableEffects?: () => void;
   /** Голос запущен: иначе сейчас не слышно ничего. */
   running?: boolean;
+  /** Микрофон выключен кнопкой: сейчас не слышно ничего, даже обычного голоса. */
+  muted?: boolean;
 }
 
-export function VoicePanel({ params, setParams, presetId, onPreset, onReset, bypass = false, onEnableEffects, running = false }: Props) {
+export function VoicePanel({ params, setParams, presetId, onPreset, onReset, bypass = false, onEnableEffects, running = false, muted = false }: Props) {
   const [cat, setCat] = useState<PresetCategory | "all">("all");
   const set = (patch: Partial<VoiceParams>) => setParams({ ...params, ...patch });
   const list = PRESETS.filter((p) => cat === "all" || p.category === cat);
@@ -27,7 +29,11 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, byp
     <div className="space-y-5">
       {bypass && (
         <Notice tone="warn" className="flex flex-wrap items-center justify-between gap-2">
-          <span>Эффекты выключены: {running ? "сейчас слышен" : "после запуска будет слышен"} ваш обычный голос, а не выбранный.</span>
+          <span>
+            {muted
+              ? "Эффекты выключены, и микрофон тоже: сейчас идёт тишина. Когда включите микрофон, пойдёт ваш обычный голос, а не выбранный."
+              : `Эффекты выключены: ${running ? "сейчас идёт" : "после запуска пойдёт"} ваш обычный голос, а не выбранный.`}
+          </span>
           <Btn className="!px-2.5 !py-1 !text-xs" onClick={onEnableEffects}>Включить эффекты</Btn>
         </Notice>
       )}
