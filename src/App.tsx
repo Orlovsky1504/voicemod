@@ -15,6 +15,7 @@ import { RoutePanel } from "@/components/RoutePanel";
 import { ExternalPanel } from "@/components/ExternalPanel";
 import { HelpPanel } from "@/components/HelpPanel";
 import { LivePanel } from "@/components/LivePanel";
+import { useSilentMic } from "@/audio/useSilentMic";
 import { SignalChain } from "@/components/SignalChain";
 import { CableInstallStatus, VirtualMicWizard } from "@/components/VirtualMicWizard";
 import { AppPanel } from "@/components/AppPanel";
@@ -157,8 +158,6 @@ export default function App() {
     st.timer = window.setTimeout(() => autoAttempt.current(), 3000);
   }, [desktop]);
   const [monitorWarn, setMonitorWarn] = useState("");
-  /** С микрофона давно приходит полная тишина (замечает панель «Студия»). */
-  const [silentMic, setSilentMic] = useState(false);
   const [wizard, setWizard] = useState({ open: false, scanning: false, error: "" });
   const [autoStart, setAutoStart] = useState(false);
   const wizardApplied = useRef(false);
@@ -345,9 +344,11 @@ export default function App() {
   // Запись откладывается: ползунок даёт десятки изменений в секунду, а каждая запись — это сериализация всех настроек
   // (с профилями щелчков) и синхронная запись в localStorage. Последнее значение гарантированно сохраняется при сворачивании/закрытии.
   const pendingSave = useRef<SavedState | null>(null);
+  /** Хранилище не приняло настройки (квота, запрет сайта): иначе «настройки сохраняются» и «профиль сохранён» — неправда. */
+  const [saveFailed, setSaveFailed] = useState(false);
   const flushSave = useCallback(() => {
     if (pendingSave.current) {
-      writeJson(STORE_KEY, pendingSave.current);
+      setSaveFailed(!writeJson(STORE_KEY, pendingSave.current));
       pendingSave.current = null;
     }
   }, []);
@@ -923,6 +924,8 @@ export default function App() {
   const getOut = useCallback(() => eng.getLevels().output, [eng]);
   const getLevels = useCallback(() => eng.getLevels(), [eng]);
   const getGateClicks = useCallback(() => eng.gateClicks, [eng]);
+  // здесь, а не в панели «Студия»: в трее панели нет, а значок не должен писать «голос работает», пока микрофон молчит
+  const silentMic = useSilentMic(getIn, running && !muted && !eng.recovering);
   const isPostActive = useCallback(() => eng.postActive, [eng]);
   const getPostError = useCallback(() => eng.postError, [eng]);
 
@@ -1091,6 +1094,12 @@ export default function App() {
             <button onClick={() => { setError(""); setNoCable(false); }} className="shrink-0 text-red-300 hover:text-white" aria-label="Закрыть">✕</button>
           </div>
         )}
+        {saveFailed && (
+          <div role="alert" className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-100">
+            Настройки и записанные образцы щелчков не сохраняются: хранилище {desktop ? "программы" : "браузера"} их не принимает.
+            Всё работает, пока {desktop ? "программа запущена" : "вкладка открыта"}, но после перезапуска вернутся прежние значения.
+          </div>
+        )}
         {returned && !running && (
           <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-sm text-emerald-100">
             <span className="min-w-0">{returned}</span>
@@ -1181,6 +1190,7 @@ export default function App() {
           appMicLabel={appMicLabel}
           routeKind={chainRoute}
           muted={muted}
+          silent={silentMic}
           sinkName={sinkName}
           pre={pre}
           post={post}
@@ -1237,6 +1247,7 @@ export default function App() {
                 routeKind={routeKind}
                 recovering={recovering}
                 muted={muted}
+                silent={silentMic}
                 onOpenExternal={() => setTab("external")}
                 onCreateVirtualMic={openWizard}
               />
@@ -1324,7 +1335,7 @@ export default function App() {
               externalCount={merged.length}
               noiseOn={nsEff}
               monitorWarn={monitor ? monitorWarn : ""}
-              onSilentChange={setSilentMic}
+              silent={silentMic}
             />
             {monitor && !running && <p className="mt-3 px-1 text-[11px] text-zinc-500">Прослушивание включено — звук появится после запуска.</p>}
           </aside>

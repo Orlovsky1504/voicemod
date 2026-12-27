@@ -13,6 +13,8 @@ interface Props {
   bypass: boolean;
   /** Микрофон выключен кнопкой: по тракту идёт тишина. */
   muted?: boolean;
+  /** С микрофона приходит полная тишина: тракт собран, но звука по нему нет. */
+  silent?: boolean;
   /** Название захваченного (или выбранного) микрофона. */
   micLabel: string;
   /** Это не выбранный микрофон, а запасной (выбранный не подключён). */
@@ -66,9 +68,10 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false, backupMic = false }: Props) {
+export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false, backupMic = false, silent = false }: Props) {
   // зелёные стрелки — только пока голос действительно проходит
-  const flow = running && !muted;
+  const quiet = running && !muted && silent;
+  const flow = running && !muted && !quiet;
   const ext = (e: MergedEntry) => {
     const p = getProcessor(e.id);
     const bypassed = rawCapture && isDeviceLevelPre(e);
@@ -77,7 +80,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
   return (
     <div className="mb-5 rounded-2xl border border-white/[0.08] bg-ink-800/60 p-3">
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        <Node icon="🎙" title={micLabel || "Микрофон"} sub={backupMic ? "запасной микрофон" : "источник"} tone={backupMic ? "warn" : running ? "on" : "idle"} wide />
+        <Node icon="🎙" title={micLabel || "Микрофон"} sub={quiet ? "тишина с микрофона" : backupMic ? "запасной микрофон" : "источник"} tone={quiet || backupMic ? "warn" : running ? "on" : "idle"} wide />
         {pre.map((e) => (
           <div key={e.id} className="flex items-center gap-2">
             <Arrow on={flow} />
@@ -113,7 +116,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
         {!preview && routeKind !== "speakers" && (
           <>
             <Arrow on={flow} />
-            <Node icon="💬" title="Discord · OBS · игра" sub={recovering ? "восстанавливаю устройство" : !running ? "после запуска" : muted ? "получают тишину" : "если выбран этот микрофон"} tone="idle" />
+            <Node icon="💬" title="Discord · OBS · игра" sub={recovering ? "восстанавливаю устройство" : !running ? "после запуска" : muted || quiet ? "получают тишину" : "если выбран этот микрофон"} tone="idle" />
           </>
         )}
       </div>

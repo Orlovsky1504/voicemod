@@ -64,6 +64,8 @@ interface Props {
   recovering?: boolean;
   /** Микрофон выключен кнопкой: в кабель идёт тишина. */
   muted?: boolean;
+  /** С микрофона приходит полная тишина: в кабель идёт она же. */
+  silent?: boolean;
   onOpenExternal: () => void;
   /** Мастер «Создать виртуальный микрофон». */
   onCreateVirtualMic: () => void;
@@ -127,6 +129,8 @@ export function RoutePanel(p: Props) {
             ? "Кабель не найден — запуск не начнётся, пока он не появится"
             : p.running && p.muted
             ? "Микрофон выключен кнопкой — в кабель сейчас идёт тишина"
+            : p.running && p.silent
+              ? "С микрофона приходит полная тишина — она же сейчас идёт в кабель"
             : p.running
               ? "Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда"
               : "После запуска весь голос пойдёт в виртуальный кабель, а Discord / OBS / игры возьмут его оттуда";
@@ -281,11 +285,13 @@ export function RoutePanel(p: Props) {
           title="Виртуальный микрофон"
           subtitle={routeSubtitle}
           right={
-            <Badge tone={p.recovering || (p.muted && p.running) ? "warn" : p.routeKind === "virtual" ? "ok" : p.running ? "warn" : found || unchecked ? "neutral" : "warn"}>
+            <Badge tone={p.recovering || ((p.muted || p.silent) && p.running) ? "warn" : p.routeKind === "virtual" ? "ok" : p.running ? "warn" : found || unchecked ? "neutral" : "warn"}>
               {p.recovering
                 ? "восстанавливаю устройство"
                 : p.muted && p.running
                 ? "микрофон выключен"
+                : p.silent && p.running
+                ? "тишина с микрофона"
                 : p.routeKind === "virtual"
                 ? "голос идёт в кабель"
                 : p.routeKind === "preview"
