@@ -109,6 +109,36 @@ pub fn match_device(names: &[String], wanted: &str) -> Option<usize> {
     }
 }
 
+/// Виртуальное устройство: уход на него или с него меняет, кто слышит голос.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_virtual_device(name: &str) -> bool {
+    let n = name.to_lowercase();
+    ["cable output", "cable input", "cable in ", "vb-audio", "vb-cable", "voicemeeter", "virtual"].iter().any(|m| n.contains(m))
+}
+
+/// Нельзя брать микрофоном: кабель, «Стерео микшер» или выход той же программы, в которую уходит голос.
+///
+/// Нужно там, где прямой тракт берёт «по умолчанию» без страницы: выдернули USB-микрофон — и Windows нередко
+/// назначает «по умолчанию» `CABLE Output`, то есть наш же выход. Правила — часть правил страницы
+/// (`isUnsuitableMicLabel` и `wouldLoop` в `src/audio/virtualMic.ts`), не строже их: страница уже проверила
+/// устройство при запуске, и отвергать одобренное ею здесь нельзя.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn unsuitable_default_mic(mic: &str, output: &str) -> bool {
+    let (m, o) = (mic.to_lowercase(), output.to_lowercase());
+    // микрофоны, обработанные другой программой, разрешены — кроме случая, когда голос уходит в неё же
+    const PROGRAMS: [&[&str]; 4] = [&["voicemeeter"], &["wave link", "wavelink", "elgato"], &["sonar", "steelseries"], &["goxlr"]];
+    for family in PROGRAMS {
+        let has = |s: &str| family.iter().any(|w| s.contains(w));
+        if has(&m) {
+            return has(&o);
+        }
+    }
+    let cable = ["cable output", "vb-audio virtual cable", "vb-cable", "hi-fi cable", "virtual audio cable"];
+    let speakers = ["stereo mix", "стерео микшер", "what u hear", "what you hear", "wave out", "loopback"];
+    let cable_letter = ['a', 'b', 'c', 'd'].iter().any(|c| m.contains(&format!("cable-{c} output")));
+    cable_letter || cable.iter().chain(&speakers).any(|w| m.contains(w))
+}
+
 /// Моно из чередующихся каналов: среднее значение.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn downmix<T: Copy>(data: &[T], channels: usize, conv: impl Fn(T) -> f32) -> Vec<f32> {
@@ -488,6 +518,37 @@ mod tests {
         assert!(is_alias("Default - Microphone (X)"));
         assert!(is_alias("  Communications - Microphone (X)"));
         assert!(!is_alias("Microphone (X)"));
+    }
+
+    #[test]
+    fn default_mic_never_becomes_our_own_output() {
+        let cable = "CABLE Input (VB-Audio Virtual Cable)";
+        for bad in [
+            "CABLE Output (VB-Audio Virtual Cable)",
+            "CABLE-A Output (VB-Audio Cable A)",
+            "Stereo Mix (Realtek(R) Audio)",
+            "Стерео микшер (Realtek High Definition Audio)",
+            "Line 1 (Virtual Audio Cable)",
+        ] {
+            assert!(unsuitable_default_mic(bad, cable), "{bad}");
+        }
+        let vm_out = "VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)";
+        assert!(unsuitable_default_mic(vm_out, "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)"));
+        for good in [
+            vm_out,
+            "Микрофон (USB Audio Device)",
+            "Microphone (NVIDIA Broadcast)",
+            "Krisp Microphone",
+            "Headset Microphone (Oculus Virtual Audio Device)",
+        ] {
+            assert!(!unsuitable_default_mic(good, cable), "{good}");
+        }
+    }
+
+    #[test]
+    fn virtual_devices_are_told_apart_from_speakers() {
+        assert!(is_virtual_device("CABLE Input (VB-Audio Virtual Cable)"));
+        assert!(!is_virtual_device("Динамики (Realtek(R) Audio)"));
     }
 
     #[test]

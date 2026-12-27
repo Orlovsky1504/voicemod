@@ -1157,6 +1157,7 @@ export class VoiceEngine {
           this.gateClicks = s.gateClicks;
           this.postActive = s.postActive;
           if (s.postError) this.postError = s.postError;
+          else if (s.postActive) this.postError = ""; // чтение после кабеля снова идёт — прежняя причина устарела
           if (!this.monitorBlocked) this.monitorError = s.monitorError;
           if (wasRecovering !== this.recovering || before !== `${this.monitorError}|${this.postError}|${this.captureNote}|${this.postActive}`) this.onStatus?.();
         }
@@ -1187,6 +1188,9 @@ export class VoiceEngine {
       this.micLabel = String(m.micLabel ?? "");
       this.defaultMicLabel = String(m.defaultMic ?? "");
       this.missingMicId = String(m.missingMicId ?? "");
+      // пока окно было выгружено, «по умолчанию» переехало и оболочка перешла сама — прежние названия уже неправда
+      if (s.inputFollowed && s.inputDevice) this.micLabel = this.defaultMicLabel = cleanLabel(s.inputDevice);
+      if (s.outputFollowed && s.outputDevice) this.virtualMicLabel = cleanLabel(s.outputDevice);
       this.strictRoute = m.strict === true;
       this.preview = m.preview === true;
       this.monitorOn = m.monitor === true;

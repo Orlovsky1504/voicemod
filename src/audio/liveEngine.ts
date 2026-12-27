@@ -36,6 +36,9 @@ export interface LiveStats {
   sampleRate: number;
   inputDevice: string;
   outputDevice: string;
+  /** Пока окно было выгружено, оболочка перешла на новое устройство «по умолчанию». */
+  inputFollowed?: boolean;
+  outputFollowed?: boolean;
   lowLatency: boolean;
   captureMs: number;
   renderMs: number;
