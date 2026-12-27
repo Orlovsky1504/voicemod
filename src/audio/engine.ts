@@ -16,6 +16,7 @@ import { LatencyInfo, computeLatency } from "./latency";
 import { CLICK_GATE_SOURCE, GATE_LATENCY_SAMPLES, GATE_NAME, TAP_NAME } from "./clickGateWorklet";
 import { ClickGateSettings, DEFAULT_CLICK_GATE, gateMessage } from "./clickProfile";
 import { sanitizeParams } from "./sanitize";
+import { distortionMakeup, ringMakeup } from "./loudness";
 import { defaultMicOf } from "./followDefaultMic";
 import { LiveControls, LiveState, liveForget, liveSetMeta, liveStart, liveState, liveStop, liveTap, liveUpdate } from "./liveEngine";
 import { createSerialQueue } from "@/utils/serial";
@@ -130,14 +131,15 @@ export function makeLimiterCurve(threshold = 0.8, size = 4097, range = 1): Float
   return c;
 }
 
-function makeDistortionCurve(amount: number) {
+export function makeDistortionCurve(amount: number) {
   const n = 2048;
   const curve = new Float32Array(n);
   const k = 1 + amount * 40;
   const norm = Math.tanh(k);
+  const makeup = distortionMakeup(amount);
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1;
-    curve[i] = (1 - amount) * x + amount * (Math.tanh(k * x) / norm);
+    curve[i] = ((1 - amount) * x + amount * (Math.tanh(k * x) / norm)) * makeup;
   }
   return curve;
 }
@@ -1455,6 +1457,7 @@ export class VoiceEngine {
     sm(this.ringOsc.frequency, p.robotFreq);
     sm(this.ringWet.gain, p.robot);
     sm(this.ringDry.gain, 1 - p.robot);
+    sm(this.ringSum.gain, ringMakeup(p.robot));
 
     if (Math.abs(p.distortion - this.lastDistortion) > 0.001) {
       this.lastDistortion = p.distortion;

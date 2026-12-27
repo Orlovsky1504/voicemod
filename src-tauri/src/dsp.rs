@@ -808,6 +808,31 @@ impl Smooth {
     }
 }
 
+/// Типичный пик голоса на входе эффектов — как `LOUDNESS_REF` в `src/audio/loudness.ts`.
+pub const LOUDNESS_REF: f64 = 0.15;
+
+#[inline]
+fn distort(x: f64, amount: f64, drive: f64) -> f64 {
+    (1.0 - amount) * x + amount * ((drive * x).tanh() / drive.tanh())
+}
+
+/// Множитель после искажения: на уровне голоса громкость не меняется (раньше тихий сигнал рос на десятки дБ).
+#[inline]
+pub fn distortion_makeup(amount: f64) -> f64 {
+    if amount < 0.001 {
+        1.0
+    } else {
+        LOUDNESS_REF / distort(LOUDNESS_REF, amount, 1.0 + amount * 40.0)
+    }
+}
+
+/// Множитель после кольцевой модуляции: средняя мощность остаётся прежней («Робот» не тише остальных).
+#[inline]
+pub fn ring_makeup(robot: f64) -> f64 {
+    let r = robot.clamp(0.0, 1.0);
+    1.0 / ((1.0 - r) * (1.0 - r) + r * r / 2.0).sqrt()
+}
+
 #[inline]
 pub fn limit(x: f64) -> f64 {
     const T: f64 = 0.8;
@@ -1029,13 +1054,13 @@ impl Chain {
             if self.osc >= 1.0 {
                 self.osc -= 1.0;
             }
-            x = x * (1.0 - robot) + x * (2.0 * PI * self.osc).sin() * robot;
+            x = (x * (1.0 - robot) + x * (2.0 * PI * self.osc).sin() * robot) * ring_makeup(robot);
         }
         if p.distortion >= 0.001 {
             let d = p.distortion;
             let drive = 1.0 + d * 40.0;
             let c = x.clamp(-1.0, 1.0);
-            x = (1.0 - d) * c + d * ((drive * c).tanh() / drive.tanh());
+            x = distort(c, d, drive) * distortion_makeup(d);
         }
         let band = self.radio_band.next(k);
         if band > 0.0 {
@@ -1359,6 +1384,20 @@ mod tests {
             chain.effects(b);
         }
         rms(&after)
+    }
+
+    #[test]
+    fn distortion_and_ring_keep_loudness() {
+        for a in [0.12, 0.45, 1.0] {
+            let drive = 1.0 + a * 40.0;
+            let y = distort(LOUDNESS_REF, a, drive) * distortion_makeup(a);
+            assert!((y - LOUDNESS_REF).abs() < 1e-9);
+            // тихий фон: не больше 16,5 дБ даже на максимуме (было 32)
+            assert!(distort(0.01, a, drive) * distortion_makeup(a) / 0.01 < 6.7);
+        }
+        assert_eq!(distortion_makeup(0.0), 1.0);
+        assert_eq!(ring_makeup(0.0), 1.0);
+        assert!((ring_makeup(1.0) - 2f64.sqrt()).abs() < 1e-9);
     }
 
     #[test]
