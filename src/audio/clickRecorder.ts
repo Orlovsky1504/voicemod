@@ -11,7 +11,7 @@ import { analyzeClicks, ClickAnalysis, ClickEvent, ClickKind } from "./clickProf
 import { CLICK_GATE_SOURCE, TAP_NAME } from "./clickGateWorklet";
 import { NATIVE_FEED_NAME, WORKLET_SOURCE } from "./worklet";
 import { nativeMicAvailable, startNativeMic, stopNativeMic } from "@/utils/nativeMic";
-import type { VoiceEngine } from "./engine";
+import { resumeOrFail, type VoiceEngine } from "./engine";
 
 export interface TapSource {
   sampleRate: number;
@@ -106,7 +106,7 @@ async function openNativeTap(label: string, onChunk: (c: Float32Array) => void):
     await Promise.race([first, new Promise<void>((res) => setTimeout(res, 2500))]);
     if (!got) throw new Error("Windows не отдаёт звук с микрофона");
     const detach = attachTap(ctx, node, onChunk);
-    if (ctx.state === "suspended") await ctx.resume();
+    if (ctx.state === "suspended") await resumeOrFail(ctx);
     return {
       sampleRate: ctx.sampleRate,
       via: "native",
@@ -153,7 +153,7 @@ export async function openStandaloneTap(inputId: string, onChunk: (c: Float32Arr
     await loadModule(ctx);
     const src = ctx.createMediaStreamSource(stream);
     const detach = attachTap(ctx, src, onChunk);
-    if (ctx.state === "suspended") await ctx.resume();
+    if (ctx.state === "suspended") await resumeOrFail(ctx);
     return {
       sampleRate: ctx.sampleRate,
       via: "browser",

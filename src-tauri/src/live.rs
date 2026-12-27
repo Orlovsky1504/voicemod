@@ -9,7 +9,7 @@
 //!
 //! Безопасность: в строгом режиме голос уходит только в явно названное устройство — никогда в «по умолчанию».
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
@@ -141,11 +141,13 @@ pub fn is_running() -> bool {
 }
 
 /// Почему «голос работает» было бы неправдой (пусто — всё так и есть). Порядок тот же, что у подсказки страницы (App.tsx).
-fn note_for(recovering: bool, preview: bool, speakers: bool, backup_mic: bool, controls: &Controls) -> &'static str {
+fn note_for(recovering: bool, silent: bool, preview: bool, speakers: bool, backup_mic: bool, controls: &Controls) -> &'static str {
     if recovering {
         "восстанавливаю устройство"
     } else if controls.muted {
         "микрофон выключен"
+    } else if silent {
+        "тишина с микрофона"
     } else if preview {
         "тест: в программы не идёт"
     } else if speakers {
@@ -165,13 +167,29 @@ fn uses_backup_mic(meta: &str) -> bool {
     meta.split_once("\"missingMicId\":\"").is_some_and(|(_, rest)| !rest.starts_with('"'))
 }
 
+/// Тот же порог и срок, что у страницы (`silentMic.ts`): цифровой ноль 8 секунд подряд.
+const SILENCE_RMS: f64 = 1e-6;
+const SILENCE_SECONDS: u32 = 8;
+/// Сколько секунд подряд микрофон отдаёт тишину (считает `watch_tray`).
+static SILENT_FOR: AtomicU32 = AtomicU32::new(0);
+
+/// Новое значение счётчика тишины после очередной секундной проверки.
+fn silence_step(seconds: u32, rms: f64, recovering: bool) -> u32 {
+    if recovering || rms > SILENCE_RMS {
+        0
+    } else {
+        seconds.saturating_add(1)
+    }
+}
+
 /// Пояснение для подсказки значка по фактическому состоянию прямого тракта.
 pub fn tray_note() -> &'static str {
     let session = lock(&SESSION);
     let Some(s) = session.as_ref() else { return "" };
     let recovering = lock(&s.shared.stats).recovering;
     let controls = lock(&s.shared.controls);
-    note_for(recovering, s.config.preview, s.config.speakers, uses_backup_mic(&s.config.meta), &controls)
+    let silent = SILENT_FOR.load(Ordering::SeqCst) >= SILENCE_SECONDS;
+    note_for(recovering, silent, s.config.preview, s.config.speakers, uses_backup_mic(&s.config.meta), &controls)
 }
 
 /// Следит за прямым трактом, когда окна может не быть: устройство пропало или вернулось — подсказка значка меняется.
@@ -183,7 +201,14 @@ pub fn watch_tray(app: AppHandle) {
             std::thread::sleep(std::time::Duration::from_secs(1));
             if !is_running() {
                 last = "";
+                SILENT_FOR.store(0, Ordering::SeqCst);
                 continue;
+            }
+            // окна может не быть — тишину с микрофона тогда замечать некому, кроме оболочки
+            if let Some(s) = lock(&SESSION).as_ref() {
+                let recovering = lock(&s.shared.stats).recovering;
+                let rms = lock(&s.shared.scope).input.rms();
+                SILENT_FOR.store(silence_step(SILENT_FOR.load(Ordering::SeqCst), rms, recovering), Ordering::SeqCst);
             }
             let note = tray_note();
             if note != last {
@@ -195,6 +220,8 @@ pub fn watch_tray(app: AppHandle) {
 }
 
 fn stop_locked() {
+    // новый запуск (другой микрофон) не наследует прежнюю тишину
+    SILENT_FOR.store(0, Ordering::SeqCst);
     let session = lock(&SESSION).take();
     if let Some(mut s) = session {
         s.shared.stop.store(true, Ordering::SeqCst);
@@ -338,7 +365,6 @@ mod imp {
     use crate::dsp::{Chain, Jitter, Pacer};
     use crate::native_mic::raise_thread_priority;
     use crate::wasapi_ll::{Capture, Render};
-    use std::sync::atomic::AtomicU32;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
     use std::thread::JoinHandle;
     use std::time::{Duration, Instant};
@@ -809,14 +835,14 @@ mod tray_tests {
     #[test]
     fn tray_note_does_not_claim_a_working_voice() {
         let mut c = Controls::default();
-        assert_eq!(note_for(false, false, false, false, &c), "");
+        assert_eq!(note_for(false, false, false, false, false, &c), "");
         c.bypass = true;
-        assert_eq!(note_for(false, false, false, false, &c), "эффекты выключены");
-        assert_eq!(note_for(false, true, false, false, &c), "тест: в программы не идёт");
-        assert_eq!(note_for(false, false, true, false, &c), "в динамики, не в кабель");
+        assert_eq!(note_for(false, false, false, false, false, &c), "эффекты выключены");
+        assert_eq!(note_for(false, false, true, false, false, &c), "тест: в программы не идёт");
+        assert_eq!(note_for(false, false, false, true, false, &c), "в динамики, не в кабель");
         c.muted = true;
-        assert_eq!(note_for(false, true, false, false, &c), "микрофон выключен");
-        assert_eq!(note_for(true, true, false, false, &c), "восстанавливаю устройство");
+        assert_eq!(note_for(false, false, true, false, false, &c), "микрофон выключен");
+        assert_eq!(note_for(true, false, true, false, false, &c), "восстанавливаю устройство");
     }
 
     #[test]
@@ -824,6 +850,18 @@ mod tray_tests {
         assert!(uses_backup_mic(r#"{"missingMicId":"abc","micLabel":"x"}"#));
         assert!(!uses_backup_mic(r#"{"missingMicId":"","micLabel":"x"}"#));
         assert!(!uses_backup_mic(""));
-        assert_eq!(note_for(false, false, false, true, &Controls::default()), "запасной микрофон");
+        assert_eq!(note_for(false, false, false, false, true, &Controls::default()), "запасной микрофон");
+    }
+
+    #[test]
+    fn silent_microphone_is_not_a_working_voice() {
+        let mut c = Controls::default();
+        assert_eq!(note_for(false, true, false, false, false, &c), "тишина с микрофона");
+        c.muted = true;
+        assert_eq!(note_for(false, true, false, false, false, &c), "микрофон выключен");
+        let silent = (0..SILENCE_SECONDS).fold(0, |n, _| silence_step(n, 0.0, false));
+        assert_eq!(silent, SILENCE_SECONDS);
+        assert_eq!(silence_step(silent, 0.001, false), 0);
+        assert_eq!(silence_step(silent, 0.0, true), 0);
     }
 }

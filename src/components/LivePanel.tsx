@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { LatencyInfo, describeLatency } from "@/audio/latency";
-import { createSilenceWatch } from "@/audio/silentMic";
 import type { RouteKind } from "@/audio/routeKind";
 import { hostOs } from "@/utils/platform";
 import { Badge, Card, Meter, Notice, Spectrum, StatusDot } from "./ui";
@@ -34,8 +33,8 @@ interface Props {
   noiseOn: boolean;
   /** Почему прослушивание не работает (пусто — всё в порядке или оно выключено). */
   monitorWarn?: string;
-  /** Тишину замечает эта панель; остальным местам, пишущим «всё работает», о ней тоже нужно знать. */
-  onSilentChange?: (silent: boolean) => void;
+  /** С микрофона приходит полная тишина (замечает App — см. useSilentMic). */
+  silent?: boolean;
 }
 
 /** Значок «задержка ≈ N мс»: значения живые (очередь приёмника, вывод), поэтому читаются по таймеру, а не при каждой перерисовке. */
@@ -65,35 +64,9 @@ function LatencyBadge({ getLatency, active, speakers }: { getLatency: () => Late
   );
 }
 
-/** `true` — с микрофона давно приходит полная тишина. */
-function useSilentMic(getIn: () => number, active: boolean): boolean {
-  const [silent, setSilent] = useState(false);
-  useEffect(() => {
-    setSilent(false);
-    if (!active) return;
-    const watch = createSilenceWatch();
-    const id = setInterval(() => {
-      // в свёрнутом окне уровни не обновляются — не считаем это тишиной
-      if (document.hidden) {
-        watch.reset();
-        return setSilent(false);
-      }
-      setSilent(watch.push(getIn(), performance.now()));
-    }, 500);
-    return () => clearInterval(id);
-  }, [getIn, active]);
-  return silent;
-}
-
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
 export function LivePanel(p: Props) {
-  const silent = useSilentMic(p.getIn, p.running && !p.muted && !p.recovering);
-  const { onSilentChange } = p;
-  useEffect(() => {
-    onSilentChange?.(silent);
-    // панель убрали (окно выгружено в трее) — о тишине больше ничего не известно
-    return () => onSilentChange?.(false);
-  }, [silent, onSilentChange]);
+  const silent = !!p.silent;
   const state = !p.running ? (p.busy ? "Запуск…" : "Остановлено") : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : silent ? "Тишина с микрофона" : p.preview ? (p.previewSilent ? "Тест: прослушивание выключено" : "Тест (наушники)") : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : p.backupMic ? "Эфир с запасного микрофона" : "В эфире";
   return (
     <Card

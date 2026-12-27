@@ -110,6 +110,7 @@ const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 function CopyLink() {
   const url = cableGuide().url;
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const t = setTimeout(() => setCopied(false), 1800);
@@ -119,14 +120,15 @@ function CopyLink() {
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
+      setFailed(false);
     } catch {
-      /* буфер обмена недоступен — ссылка выделяется вручную */
+      setFailed(true); // раньше кнопка молчала, и было непонятно, скопировано ли
     }
   };
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
       <code className="select-all break-all text-[12px]">{url}</code>
-      <Btn onClick={copy} className="!px-2.5 !py-1 !text-xs">{copied ? "Скопировано ✓" : "Скопировать ссылку"}</Btn>
+      <Btn onClick={copy} className="!px-2.5 !py-1 !text-xs">{copied ? "Скопировано ✓" : failed ? "Не скопировалось — выделите вручную" : "Скопировать ссылку"}</Btn>
       {!isTauri && (
         <a href={url} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-white/[0.09]">
           Открыть сайт ↗
