@@ -16,6 +16,7 @@ import { ExternalPanel } from "@/components/ExternalPanel";
 import { HelpPanel } from "@/components/HelpPanel";
 import { LivePanel } from "@/components/LivePanel";
 import { useSilentMic } from "@/audio/useSilentMic";
+import { previewNote } from "@/audio/previewNote";
 import { SignalChain } from "@/components/SignalChain";
 import { CableInstallStatus, VirtualMicWizard } from "@/components/VirtualMicWizard";
 import { AppPanel } from "@/components/AppPanel";
@@ -962,6 +963,8 @@ export default function App() {
   const backupMic = running && !!eng.missingMicId;
   // по факту, а не по переключателю: и без строгого режима голос может идти в кабель
   const virtualMicActive = running && !recovering && routeKind === "virtual";
+  // голос «идёт в кабель», но это тишина: зелёная галочка на кнопке в шапке была бы неправдой
+  const cableSilent = virtualMicActive && (muted || silentMic);
   // сохранённое устройство, которого сейчас нет в системе (только когда список устройств уже получен с названиями)
   const gone = (list: MediaDeviceInfo[], id: string) => !!id && id !== "default" && id !== "communications" && list.some((d) => d.label) && !list.some((d) => d.deviceId === id);
   const inputMissing = gone(devices.inputs, inputId);
@@ -974,6 +977,7 @@ export default function App() {
 
   // тест без кабеля слышен только в прослушивании: выключено или не открылось — голос не слышен нигде
   const previewSilent = running && preview && (!monitor || !!monitorWarn);
+  const banner = previewNote({ monitor, monitorFailed: !!monitorWarn, recovering, muted, silentMic, bypass });
   // Equalizer APO и эффекты драйвера действуют только на обычный захват; Chromium (и WebView2) читает микрофон в raw-режиме
   // raw-режим и Equalizer APO — особенности Windows: в macOS и Linux пугать нечем
   const rawCapture = desktop
@@ -1008,21 +1012,21 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="order-3 -mb-1 flex w-full gap-1 overflow-x-auto md:order-none md:mb-0 md:w-auto xl:gap-0.5" aria-label="Разделы">
+          <nav className="order-3 -mb-1 flex w-full gap-0.5 overflow-x-auto sm:gap-1 md:order-none md:mb-0 md:w-auto xl:gap-0.5" aria-label="Разделы">
             {tabs.map((t) => (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
                 aria-current={tab === t.id ? "page" : undefined}
                 className={cn(
-                  "flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition xl:gap-1.5 xl:px-2",
+                  "relative flex flex-1 flex-col items-center gap-1 rounded-xl px-0.5 py-1.5 text-[10px] font-medium transition sm:flex-none sm:shrink-0 sm:flex-row sm:gap-2 sm:px-3.5 sm:py-2 sm:text-sm xl:gap-1.5 xl:px-2",
                   tab === t.id ? "bg-white/[0.1] text-white" : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
                 )}
               >
                 <span className="text-base leading-none xl:hidden">{t.icon}</span>
                 {t.label}
                 {t.id === "external" && merged.length > 0 && (
-                  <span className="rounded-full bg-accent/25 px-1.5 text-[10px] font-semibold text-indigo-200">{merged.length}</span>
+                  <span className="absolute right-0 top-0 rounded-full bg-accent/25 px-1.5 text-[10px] font-semibold text-indigo-200 sm:static">{merged.length}</span>
                 )}
               </button>
             ))}
@@ -1045,15 +1049,17 @@ export default function App() {
             <button
               disabled={!supported}
               onClick={openWizard}
-              title={virtualMicActive ? "Показать настройки виртуального микрофона" : "Найти виртуальный кабель, настроить маршрут и запустить голос"}
+              title={cableSilent ? `${muted ? "Микрофон выключен" : "Тишина с микрофона"} — в виртуальный микрофон идёт тишина. Показать настройки` : virtualMicActive ? "Показать настройки виртуального микрофона" : "Найти виртуальный кабель, настроить маршрут и запустить голос"}
               className={cn(
                 "flex items-center gap-2 whitespace-nowrap rounded-xl border px-2.5 py-2.5 sm:px-4 text-sm font-semibold transition disabled:opacity-50 xl:px-3",
-                virtualMicActive
+                cableSilent
+                  ? "border-amber-400/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                  : virtualMicActive
                   ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
                   : "border-cyan-400/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
               )}
             >
-              <span aria-hidden>{virtualMicActive ? "✓" : "➕"}</span>
+              <span aria-hidden>{cableSilent ? "⚠" : virtualMicActive ? "✓" : "➕"}</span>
               <span className="sr-only sm:not-sr-only">{virtualMicActive ? "Виртуальный микрофон" : "Создать виртуальный микрофон"}</span>
             </button>
             <button
@@ -1081,7 +1087,7 @@ export default function App() {
           <div role="alert" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">
             <div className="min-w-0">
               <span>{error}</span>
-              {autoPending && !running && (
+              {autoPending && autoStartVoice && !running && (
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-100/80">
                   <span>Автозапуск голоса повторит попытку через несколько секунд.</span>
                   <button onClick={cancelAutoRun} className="font-semibold underline hover:text-white">Не повторять</button>
@@ -1117,7 +1123,7 @@ export default function App() {
         {returned && !running && (
           <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-sm text-emerald-100">
             <span className="min-w-0">
-              {returned} {autoPending ? "Автозапуск сейчас поднимет голос сам." : "Голос остановлен — нажмите «Запустить»."}
+              {returned} {autoPending && autoStartVoice ? "Автозапуск сейчас поднимет голос сам." : "Голос остановлен — нажмите «Запустить»."}
             </span>
             <button onClick={() => setReturned("")} className="shrink-0 text-emerald-300 hover:text-white" aria-label="Закрыть">✕</button>
           </div>
@@ -1173,14 +1179,10 @@ export default function App() {
         {running && preview && (
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/30 bg-cyan-500/10 p-3 text-sm text-cyan-100">
             <span>
-              {previewSilent ? (
-                <>🔇 Тестовый режим: <b>сейчас голос не слышен нигде</b> — {monitor ? "прослушивание не открылось (причина — в панели «Студия»)" : "прослушивание выключено"}. В Discord / OBS / игры он не попадает.</>
-              ) : (
-                <>🎧 Тестовый режим: голос обрабатывается и слышен только в прослушивании — <b>используйте наушники</b>. В Discord / OBS / игры он не попадает.</>
-              )}
+              {banner.silent ? "🔇" : "🎧"} Тестовый режим: {banner.lead}<b>{banner.strong}</b>{banner.tail} В Discord / OBS / игры он не попадает.
               {findVirtualSink(devices.outputs) ? " Виртуальный кабель уже найден — можно перейти на виртуальный микрофон." : ` Чтобы отдать голос в другие программы, установите ${cableGuide().name}.`}
             </span>
-            {previewSilent && !monitor && (
+            {running && !monitor && (
               <button onClick={() => setMonitor(true)} className="shrink-0 rounded-lg border border-cyan-300/40 bg-cyan-400/15 px-3 py-1.5 text-xs font-semibold transition hover:bg-cyan-400/25">
                 Включить прослушивание
               </button>

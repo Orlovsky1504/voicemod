@@ -616,7 +616,7 @@ impl ClickGate {
 
     fn pass_through(&mut self, start: usize) {
         for i in 0..N {
-            let idx = (start + i) & (N - 1);
+            let idx = start.wrapping_add(i) & (N - 1);
             self.acc[idx] += self.in_ring[idx] as f64 * self.win[i] * self.win[i] * self.ola;
         }
     }

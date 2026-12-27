@@ -257,6 +257,17 @@ fn start(config: LiveConfig, controls: Controls) -> Result<Stats, String> {
     Ok(stats)
 }
 
+/// Прошлый запуск шёл не с теми устройствами, что выбраны: запасной микрофон или системный выход вместо пропавшего.
+/// Повторять его «вслепую» нельзя — выбранное могли уже подключить, а проверить это и перейти на него умеет только страница.
+fn used_fallback(config: &LiveConfig) -> bool {
+    let value = |key: &str| {
+        let mark = format!("\"{key}\":\"");
+        config.meta.split_once(&mark).and_then(|(_, rest)| rest.split('"').next()).unwrap_or("")
+    };
+    let output_replaced = !config.strict && !value("requestedOutputId").is_empty() && value("virtualMicId").is_empty();
+    uses_backup_mic(&config.meta) || output_replaced
+}
+
 /// «Запустить / остановить голос» из меню значка, когда окна нет. `false` — нужно показать окно.
 pub fn toggle_headless() -> bool {
     if is_running() {
@@ -266,7 +277,7 @@ pub fn toggle_headless() -> bool {
     let last = lock(&LAST).clone();
     match last {
         // тестовый режим из трея не поднимаем: «Запустить голос» — это голос в кабель, а не прослушивание себя
-        Some((config, controls)) if !config.preview => start(config, controls).is_ok(),
+        Some((config, controls)) if !config.preview && !used_fallback(&config) => start(config, controls).is_ok(),
         _ => false,
     }
 }
@@ -851,6 +862,16 @@ mod tray_tests {
         assert!(!uses_backup_mic(r#"{"missingMicId":"","micLabel":"x"}"#));
         assert!(!uses_backup_mic(""));
         assert_eq!(note_for(false, false, false, false, true, &Controls::default()), "запасной микрофон");
+    }
+
+    #[test]
+    fn tray_restart_does_not_reuse_fallback_devices() {
+        let c = |strict, meta: &str| LiveConfig { strict, meta: meta.into(), ..LiveConfig::default() };
+        assert!(used_fallback(&c(true, r#"{"missingMicId":"abc"}"#)));
+        assert!(used_fallback(&c(false, r#"{"virtualMicId":"","requestedOutputId":"hp","missingMicId":""}"#)));
+        assert!(!used_fallback(&c(false, r#"{"virtualMicId":"hp","requestedOutputId":"hp","missingMicId":""}"#)));
+        assert!(!used_fallback(&c(false, r#"{"virtualMicId":"","requestedOutputId":"","missingMicId":""}"#)));
+        assert!(!used_fallback(&c(true, r#"{"virtualMicId":"cab","requestedOutputId":"","missingMicId":""}"#)));
     }
 
     #[test]
