@@ -86,6 +86,8 @@ export function RoutePanel(p: Props) {
   const virtual = useMemo(() => sinks.filter((d) => isVirtualLabel(d.label)), [sinks]);
   const others = useMemo(() => sinks.filter((d) => !isVirtualLabel(d.label)), [sinks]);
   const found = findVirtualSink(p.outputs);
+  // пока нет доступа к микрофону, браузер не называет устройства (или не отдаёт их вовсе): есть ли кабель — неизвестно
+  const unchecked = !p.outputs.some((d) => d.label);
   const selected = p.outputs.find((d) => d.deviceId === p.outputId);
   // без строгого режима пустой выбор — это системный выход: раньше здесь подставлялось название кабеля и совет выбрать «CABLE Output»
   const toDefault = !p.virtualOnly && (!p.outputId || !!p.outputMissing);
@@ -115,7 +117,9 @@ export function RoutePanel(p: Props) {
             ? "Кабель не найден — запуск не начнётся, пока он не появится"
             : p.running && p.muted
             ? "Микрофон выключен кнопкой — в кабель сейчас идёт тишина"
-            : "Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда";
+            : p.running
+              ? "Весь голос уходит в виртуальный кабель, а Discord / OBS / игры берут его оттуда"
+              : "После запуска весь голос пойдёт в виртуальный кабель, а Discord / OBS / игры возьмут его оттуда";
   const unexpectedFx = p.running && (fx.noiseSuppression === true && !p.noise.effective || fx.autoGainControl === true);
 
   return (
@@ -264,7 +268,7 @@ export function RoutePanel(p: Props) {
           title="Виртуальный микрофон"
           subtitle={routeSubtitle}
           right={
-            <Badge tone={p.recovering || (p.muted && p.running) ? "warn" : p.routeKind === "virtual" ? "ok" : p.running ? "warn" : found ? "neutral" : "warn"}>
+            <Badge tone={p.recovering || (p.muted && p.running) ? "warn" : p.routeKind === "virtual" ? "ok" : p.running ? "warn" : found || unchecked ? "neutral" : "warn"}>
               {p.recovering
                 ? "восстанавливаю устройство"
                 : p.muted && p.running
@@ -277,6 +281,8 @@ export function RoutePanel(p: Props) {
                 ? "голос идёт НЕ в кабель"
                 : found
                 ? "кабель найден"
+                : unchecked
+                ? "кабель ещё не проверен"
                 : "кабель не найден"}
             </Badge>
           }
@@ -295,7 +301,7 @@ export function RoutePanel(p: Props) {
               <Select value={p.outputId} onChange={p.setOutputId}>
                 {!p.virtualOnly && <option value="">Системный выход по умолчанию</option>}
                 {!p.virtualOnly && p.outputMissing && <option value={p.outputId}>Выбранное устройство не подключено</option>}
-                {p.virtualOnly && !selected && <option value="">{found ? "Выберите устройство…" : "Кабель не найден"}</option>}
+                {p.virtualOnly && !selected && <option value="">{found ? "Выберите устройство…" : unchecked ? "Устройства ещё не проверены" : "Кабель не найден"}</option>}
                 {virtual.length > 0 && (
                   <optgroup label="Виртуальные кабели">
                     {virtual.map((d, i) => (
@@ -345,7 +351,7 @@ export function RoutePanel(p: Props) {
               </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-black/20 px-3.5 py-3">
-                <div className="text-[11px] uppercase tracking-wider text-zinc-500">{found || p.running ? "В Discord / OBS / игре выберите микрофон" : "После установки кабеля в Discord / OBS / игре выберите микрофон"}</div>
+                <div className="text-[11px] uppercase tracking-wider text-zinc-500">{found || p.running ? "В Discord / OBS / игре выберите микрофон" : unchecked ? "С VB-CABLE в Discord / OBS / игре выбирают микрофон" : "После установки кабеля в Discord / OBS / игре выберите микрофон"}</div>
                 <div className="mt-0.5 truncate text-sm font-semibold text-cyan-300">{micForApps || "CABLE Output"}</div>
               </div>
             )}
@@ -357,7 +363,13 @@ export function RoutePanel(p: Props) {
               hint="Голос уходит только в виртуальный кабель, а не в динамики или наушники; без кабеля запуск не начнётся"
             />
 
-            {!found && (
+            {!found && unchecked && (
+              <Notice tone="neutral">
+                Список устройств станет виден после доступа к микрофону — тогда будет ясно, установлен ли виртуальный кабель. Нажмите «Создать виртуальный микрофон», чтобы проверить.
+              </Notice>
+            )}
+
+            {!found && !unchecked && (
               <Notice tone="warn">
                 Виртуальное устройство не найдено. Приложение не может создать его само (нужен драйвер) — установите бесплатный <b>VB-CABLE</b> (в Windows-приложении — кнопкой «Создать виртуальный микрофон» → «Установить VB-CABLE», в браузере — vb-audio.com/Cable) и, если Windows попросит, перезагрузите компьютер.
               </Notice>

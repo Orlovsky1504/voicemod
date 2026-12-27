@@ -301,6 +301,10 @@ export class VoiceEngine {
   private gateSend!: GainNode;
   private gateDirect!: GainNode;
   private cleanBus!: GainNode;
+  /** Перекрывает голос перед всеми эффектами, пока микрофон выключен. */
+  private voiceGate!: GainNode;
+  /** Голос в обработанную ветку (закрыт, пока эффекты выключены). */
+  private fxSend!: GainNode;
   private clickGate: ClickGateSettings = { ...DEFAULT_CLICK_GATE };
   private inAnalyser!: AnalyserNode;
   private pitch!: AudioWorkletNode;
@@ -550,6 +554,12 @@ export class VoiceEngine {
     this.gateSend = ctx.createGain();
     this.gateDirect = ctx.createGain();
     this.cleanBus = ctx.createGain();
+    // Что сказано при выключенном микрофоне или эффектах, не должно копиться в эхе и реверберации: раньше глушился только
+    // выход, и после включения «хвост» доносил эти слова до собеседников. Значения выставляются сразу, без «въезда».
+    this.voiceGate = ctx.createGain();
+    this.voiceGate.gain.value = this.muted ? 0 : 1;
+    this.fxSend = ctx.createGain();
+    this.fxSend.gain.value = this.bypass ? 0 : 1;
 
     // кольцевая модуляция (робот)
     this.ringOsc = ctx.createOscillator();
@@ -648,7 +658,9 @@ export class VoiceEngine {
     this.gateNode.connect(this.cleanBus);
     this.inputGain.connect(this.gateDirect);
     this.gateDirect.connect(this.cleanBus);
-    this.cleanBus.connect(this.pitch);
+    this.cleanBus.connect(this.voiceGate);
+    this.voiceGate.connect(this.fxSend);
+    this.fxSend.connect(this.pitch);
     // ring
     this.pitch.connect(this.ringMul);
     this.pitch.connect(this.ringDry);
@@ -691,7 +703,7 @@ export class VoiceEngine {
     this.revSum.connect(this.wetGain);
     this.wetGain.connect(this.master);
     // чистый сигнал (bypass)
-    this.cleanBus.connect(this.dryGain);
+    this.voiceGate.connect(this.dryGain);
     this.dryGain.connect(this.master);
     this.master.connect(this.limiterPre);
     this.limiterPre.connect(this.limiter);
@@ -1307,6 +1319,8 @@ export class VoiceEngine {
     g.gateSend = undefined;
     g.gateDirect = undefined;
     g.cleanBus = undefined;
+    g.voiceGate = undefined;
+    g.fxSend = undefined;
     g.inAnalyser = undefined;
     g.pitch = undefined;
     g.ringOsc = undefined;
@@ -1498,6 +1512,7 @@ export class VoiceEngine {
     sm(this.revWet.gain, p.reverbMix * 1.4);
     sm(this.revDry.gain, 1 - p.reverbMix * 0.35);
 
+    sm(this.voiceGate.gain, this.muted ? 0 : 1);
     sm(this.master.gain, this.muted ? 0 : Math.pow(10, p.outGain / 20));
   }
 
@@ -1581,6 +1596,7 @@ export class VoiceEngine {
   private applyBypass() {
     if (!this.ctx || this.live) return;
     const t = this.ctx.currentTime;
+    this.fxSend.gain.setTargetAtTime(this.bypass ? 0 : 1, t, 0.015);
     this.wetGain.gain.setTargetAtTime(this.bypass ? 0 : 1, t, 0.015);
     this.dryGain.gain.setTargetAtTime(this.bypass ? 1 : 0, t, 0.015);
   }
