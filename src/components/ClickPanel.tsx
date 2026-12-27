@@ -121,16 +121,21 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
       });
     } else {
       const { quiet, overlap } = analysis.rejected;
-      const hint =
-        events === 0
+      const hint = analysis.offBeat[kind]
+        ? ""
+        : events === 0
           ? `Не поймано ни одного события — ${kind === "key" ? "нажимайте клавиши" : "кликайте мышью"} в этом окне во время записи.`
           : analysis.accepted[kind] < MIN_CLICKS && quiet > overlap
           ? "Звук ударов не слышен на фоне шума: приблизьте микрофон к клавиатуре или мыши, уберите посторонний шум или нажимайте сильнее."
           : "Перед ударами не было тишины или они накладывались друг на друга: уберите голос, музыку и другие звуки, делайте паузу около полсекунды.";
+      // прежний образец не трогаем: сообщаем, что он остался
+      const kept = settingsRef.current.profiles[kind] ? " Прежний образец остался без изменений." : "";
       setResult({
         kind,
         tone: "bad",
-        text: `Профиль не построен: принято ${analysis.accepted[kind]} из ${events} событий (нажатие и отпускание считаются отдельно; нужно минимум ${MIN_CLICKS}, записано ${Math.round(seconds)} с). ${hint}${micNote}`,
+        text: analysis.offBeat[kind]
+          ? `Профиль не построен: звуки в записи не совпадают по времени с нажатиями — похоже, микрофон слышит что-то другое (музыку, писк, чужой стук). Уберите посторонние звуки и запишите ещё раз.${kept}${micNote}`
+          : `Профиль не построен: принято ${analysis.accepted[kind]} из ${events} событий (нажатие и отпускание считаются отдельно; нужно минимум ${MIN_CLICKS}, записано ${Math.round(seconds)} с). ${hint}${kept}${micNote}`,
       });
     }
   }, [recKind, setSettings, pre]);

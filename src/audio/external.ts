@@ -322,7 +322,7 @@ export function processingVerdict(outDb: number, postDb: number): ProcessingVerd
   return {
     // по одному уровню обработку от регулятора громкости не отличить — не утверждаем того, чего не измеряли
     state: "level",
-    text: `Уровень после кабеля отличается на ${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)} дБ. Это может быть внешняя обработка или обычная громкость устройства в ${osName()}.`,
+    text: `Уровень после кабеля отличается на ${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1).replace(".", ",")} дБ. Это может быть внешняя обработка или обычная громкость устройства в ${osName()}.`,
     deltaDb: delta,
   };
 }

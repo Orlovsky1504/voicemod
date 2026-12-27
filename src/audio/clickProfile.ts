@@ -17,6 +17,13 @@ export const BANDS = 64;
 export const BAND_HZ = 250;
 /** Минимум принятых ударов для построения профиля. */
 export const MIN_CLICKS = 5;
+/**
+ * Задержка микрофона постоянна, поэтому настоящие удары идут за нажатиями почти с одним и тем же сдвигом: у не менее чем
+ * `TIMING_SHARE` звуков он совпадает с общим с точностью ±`TIMING_TOLERANCE_MS`. Посторонние звуки (писк, музыка, капли)
+ * попадают в окно поиска где придётся — и раньше такая запись объявлялась «чётким образцом», потому что сами звуки похожи.
+ */
+export const TIMING_TOLERANCE_MS = 20;
+export const TIMING_SHARE = 0.75;
 
 export interface ClickProfile {
   /** Спектральная форма: доля средней мощности в каждой из 64 полос по 250 Гц (сумма = 1). */
@@ -194,6 +201,8 @@ export interface ClickAnalysis {
   accepted: Record<ClickKind, number>;
   /** Отброшенные события и причина. */
   rejected: { quiet: number; overlap: number };
+  /** Звуки найдены, но не привязаны ко времени нажатий — это не они; профиль такого вида не строится. */
+  offBeat: Record<ClickKind, boolean>;
   /** Уровень шума в комнате, дБFS (RMS за 1 мс, 30-й процентиль). */
   noiseDb: number;
 }
@@ -241,6 +250,7 @@ export function analyzeClicks(samples: Float32Array, sampleRate: number, events:
 
   const accepted: Record<ClickKind, number> = { key: 0, mouse: 0 };
   const rejected = { quiet: 0, overlap: 0 };
+  const offBeat: Record<ClickKind, boolean> = { key: false, mouse: false };
   const hits: Hit[] = [];
   const mean = (from: number, to: number) => {
     from = Math.max(0, from);
@@ -315,6 +325,16 @@ export function analyzeClicks(samples: Float32Array, sampleRate: number, events:
     const list = keep.filter((h) => h.kind === kind && h.shape.some((v) => v > 0));
     accepted[kind] = list.length;
     if (list.length < MIN_CLICKS) return null;
+    const tol = (TIMING_TOLERANCE_MS / 1000) * sampleRate;
+    // чей это звук, заранее неизвестно (при задержке его «находит» и соседнее событие) — берём сдвиги ко всем событиям рядом
+    const lags = list.map((h) =>
+      events.filter((ev) => ev.kind === kind).map((ev) => h.onset - ev.index).filter((l) => l >= -0.04 * sampleRate && l <= 0.26 * sampleRate),
+    );
+    const fitting = (lag: number) => lags.filter((own) => own.some((l) => Math.abs(l - lag) <= tol)).length;
+    if (Math.max(...lags.flat().map(fitting)) < TIMING_SHARE * list.length) {
+      offBeat[kind] = true;
+      return null;
+    }
     const avg = new Float64Array(BANDS);
     for (const h of list) {
       let s = 0;
@@ -336,5 +356,5 @@ export function analyzeClicks(samples: Float32Array, sampleRate: number, events:
 
   const key = build("key");
   const mouse = build("mouse");
-  return { profiles: { key, mouse }, accepted, rejected, noiseDb };
+  return { profiles: { key, mouse }, accepted, rejected, offBeat, noiseDb };
 }

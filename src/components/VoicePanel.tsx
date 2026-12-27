@@ -70,7 +70,7 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, byp
           <Card
             title="Тон"
             subtitle="Высота и характер голоса. Двойной клик по ползунку — сброс"
-            right={<Btn className="!px-2.5 !py-1 text-xs" onClick={onReset}>Сбросить всё</Btn>}
+            right={<Btn className="!px-2.5 !py-1 text-xs" onClick={onReset} title="Высота, эффекты, рация, эхо, реверб и выходная громкость. Усиление микрофона и подавитель щелчков не меняются">Сбросить голос</Btn>}
           >
             <div className="space-y-5">
               <Slider label="Высота голоса" value={params.pitch} min={-12} max={12} step={0.1} digits={1} unit=" п/т" defaultValue={DEFAULT_PARAMS.pitch} onChange={(v) => set({ pitch: v })} hint="Полутоны" />
