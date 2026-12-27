@@ -35,6 +35,7 @@ import { autostartVoiceNote } from "@/audio/autostartNote";
 import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
 import { LostDevice, stepLost } from "@/audio/lostDevice";
 import { movedDefaultMic } from "@/audio/followDefaultMic";
+import { restartForDevice } from "@/audio/deviceRestart";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
 import { cableGuide, hostOs } from "@/utils/platform";
@@ -295,9 +296,7 @@ export default function App() {
         if (eng.running && eng.live) eng.refreshLiveMonitor(list.outputs);
         // прямой тракт меняет устройство вывода только перезапуском: выбранное вернулось или сменился системный выход
         if (!virtualOnlyRef.current && eng.liveOutputOutdated(list.outputs)) {
-          const seq = ++restartSeq.current;
-          await eng.stop();
-          if (seq === restartSeq.current) await startRef.current();
+          await restartOnDeviceRef.current();
           return;
         }
         // системный выход по умолчанию сменился — схема и статусы называют новое устройство
@@ -508,6 +507,23 @@ export default function App() {
   const runningRef = useRef(running);
   runningRef.current = running;
 
+  /** Перезапуск из-за смены устройства: не удался — это обрыв, его подхватывает автозапуск голоса. */
+  const restartOnDevice = () => {
+    const seq = ++restartSeq.current;
+    return restartForDevice({
+      stop: () => eng.stop(),
+      start: () => startRef.current(),
+      isCurrent: () => seq === restartSeq.current,
+      preview: () => previewRef.current,
+      onFailed: () => {
+        setRunning(false);
+        rearmAutoRun();
+      },
+    });
+  };
+  const restartOnDeviceRef = useRef(restartOnDevice);
+  restartOnDeviceRef.current = restartOnDevice;
+
   const cancelAutoRun = useCallback(() => {
     autoRun.current.left = 0;
     window.clearTimeout(autoRun.current.timer);
@@ -701,10 +717,7 @@ export default function App() {
   useEffect(() => {
     if (!micReturned || micRetried.current === inputId) return;
     micRetried.current = inputId;
-    const seq = ++restartSeq.current;
-    void eng.stop().then(async () => {
-      if (seq === restartSeq.current) await startRef.current();
-    });
+    void restartOnDeviceRef.current();
   }, [micReturned, inputId, eng]);
   // Выбран микрофон «по умолчанию», а система назначила другой (воткнули гарнитуру) — открываем новый. Вывод и
   // прослушивание так переезжали и раньше, а голос продолжал браться с прежнего микрофона.
@@ -715,10 +728,7 @@ export default function App() {
     const next = movedDefaultMic({ inputId, startedWith: eng.defaultMicLabel, inputs: devices.inputs, live: eng.live });
     if (!next || micFollowed.current === next) return; // одна попытка на каждую смену — без зацикливания
     micFollowed.current = next;
-    const seq = ++restartSeq.current;
-    void eng.stop().then(async () => {
-      if (seq === restartSeq.current) await startRef.current();
-    });
+    void restartOnDeviceRef.current();
   }, [running, busy, devices.inputs, inputId, eng]);
   useEffect(() => {
     // это значение движок уже получил при запуске (даже если устройства нет и голос ушёл в системный выход)
@@ -1420,7 +1430,8 @@ export default function App() {
               sampleRateKHz={Math.round(eng.actualSampleRate / 100) / 10}
               getLatency={getLatency}
               externalCount={merged.length}
-              noiseOn={nsEff}
+              // при чтении браузером — то, что он реально применил, а не то, что просили
+              noiseOn={running && eng.captureMode === "browser" ? eng.micProcessing.noiseSuppression ?? nsEff : nsEff}
               monitorWarn={monitor ? monitorWarn : ""}
               silent={silentMic}
               airNoise={airNoise}
