@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { LatencyInfo, describeLatency } from "@/audio/latency";
+import { createSilenceWatch } from "@/audio/silentMic";
 import type { RouteKind } from "@/audio/routeKind";
 import { Badge, Card, Meter, Notice, Spectrum, StatusDot } from "./ui";
 
@@ -55,15 +56,33 @@ function LatencyBadge({ getLatency, active, speakers }: { getLatency: () => Late
   );
 }
 
+/** `true` — с микрофона давно приходит полная тишина. */
+function useSilentMic(getIn: () => number, active: boolean): boolean {
+  const [silent, setSilent] = useState(false);
+  useEffect(() => {
+    setSilent(false);
+    if (!active) return;
+    const watch = createSilenceWatch();
+    const id = setInterval(() => {
+      // в свёрнутом окне уровни не обновляются — не считаем это тишиной
+      if (document.hidden) return watch.reset();
+      setSilent(watch.push(getIn(), performance.now()));
+    }, 500);
+    return () => clearInterval(id);
+  }, [getIn, active]);
+  return silent;
+}
+
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
 export function LivePanel(p: Props) {
-  const state = !p.running ? "Остановлено" : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : p.preview ? (p.previewSilent ? "Тест: прослушивание выключено" : "Тест (наушники)") : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : "В эфире";
+  const silent = useSilentMic(p.getIn, p.running && !p.muted && !p.recovering);
+  const state = !p.running ? "Остановлено" : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : silent ? "Тишина с микрофона" : p.preview ? (p.previewSilent ? "Тест: прослушивание выключено" : "Тест (наушники)") : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : "В эфире";
   return (
     <Card
       title="Студия"
       right={
         <span className="flex items-center gap-2 whitespace-nowrap text-xs text-zinc-300">
-          <StatusDot on={p.running && !p.muted && !p.recovering && !p.previewSilent} pulse />
+          <StatusDot on={p.running && !p.muted && !p.recovering && !p.previewSilent && !silent} pulse />
           {state}
         </span>
       }
@@ -75,6 +94,11 @@ export function LivePanel(p: Props) {
         <Meter label="Микрофон" getValue={p.getIn} active={p.running} />
         <Meter label={p.preview ? "Результат" : p.routeKind === "speakers" ? "В динамики" : "В кабель"} getValue={p.getOut} active={p.running} />
       </div>
+      {silent && (
+        <Notice tone="warn" className="mt-3">
+          С микрофона приходит полная тишина. Проверьте, не выключен ли он в Windows или кнопкой на гарнитуре, и тот ли микрофон выбран. Если работает шумодав и вы сейчас молчите — это нормально.
+        </Notice>
+      )}
       {p.running && p.monitorWarn && <Notice tone="warn" className="mt-3">{p.monitorWarn}</Notice>}
       <div className="mt-4 flex flex-wrap gap-1.5">
         {p.running ? (

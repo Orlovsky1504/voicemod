@@ -50,9 +50,22 @@ export function isAliasDevice(d: DeviceLike): boolean {
   return isAliasLike(d);
 }
 
+/**
+ * «Virtual Audio» в названии есть и у устройств, которые кабелем не являются: всё, что в них уходит, ни одна программа
+ * не получит микрофоном. NVIDIA Virtual Audio (ставится с драйвером видеокарты), Oculus / Meta Quest (там это ещё и
+ * настоящий микрофон шлема), игровые и чат-каналы SteelSeries Sonar. Без VB-CABLE они принимались за кабель, и
+ * приложение писало «голос идёт в Discord», хотя туда не доходило ничего.
+ */
+const NOT_A_CABLE_RE = /nvidia\s+virtual\s+audio|oculus\s+virtual\s+audio|steelseries\s+sonar/i;
+/** Официальный Voicemod: его выход — не кабель, а его «микрофон» брать источником по-прежнему нельзя (двойная обработка). */
+const VOICEMOD_RE = /voicemod\s+virtual/i;
+
 /** Похоже ли устройство на виртуальный кабель (по названию). */
 export function isVirtualLabel(label: string): boolean {
-  return VIRTUAL_RE.test(String(label ?? ""));
+  const l = String(label ?? "");
+  if (NOT_A_CABLE_RE.test(l)) return false;
+  if (VOICEMOD_RE.test(l) && !/микрофон|microphone|\bmic\b/i.test(l)) return false;
+  return VIRTUAL_RE.test(l);
 }
 
 /**
