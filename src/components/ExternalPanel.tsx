@@ -15,6 +15,7 @@ import {
 } from "@/audio/external";
 import { Badge, Card, Meter, Notice, Segmented, Select, Toggle } from "./ui";
 import { cleanLabel, isAliasDevice } from "@/audio/virtualMic";
+import { cableGuide, hostOs } from "@/utils/platform";
 import { cn } from "@/utils/cn";
 
 interface Props {
@@ -119,7 +120,7 @@ function PostCheck(p: Props) {
       title="Проверка результата"
       subtitle="Приложение слушает виртуальный микрофон «после кабеля» и показывает, что в итоге получают Discord и OBS"
     >
-      <Toggle checked={p.postOn} onChange={toggle} label="Читать сигнал после кабеля" hint="Открывает CABLE Output вторым входом — видно действие программ, стоящих «после»" />
+      <Toggle checked={p.postOn} onChange={toggle} label="Читать сигнал после кабеля" hint={`Открывает ${cableGuide().mic} вторым входом — видно действие программ, стоящих «после»`} />
       {p.postOn && (
         <div className="mt-3 space-y-3">
           <Select value={p.postId} onChange={p.setPostId}>
@@ -187,7 +188,8 @@ export function ExternalPanel(p: Props) {
           </Notice>
         )}
         <div className="grid gap-3 md:grid-cols-2">
-          {PROCESSORS.map((info) => {
+          {/* Equalizer APO существует только в Windows; уже отмеченный остаётся виден, чтобы его можно было выключить */}
+          {PROCESSORS.filter((info) => info.id !== "apo" || hostOs() === "windows" || isOn(info.id)).map((info) => {
             const e = entry(info.id);
             const on = isOn(info.id);
             const auto = !!e?.auto;
@@ -280,7 +282,7 @@ export function ExternalPanel(p: Props) {
               ))}
             </div>
           )}
-          {deviceLevel.length > 0 && (
+          {deviceLevel.length > 0 && hostOs() === "windows" && (
             <Notice tone="neutral" className="mt-4">
               {deviceLevel.map((e) => getProcessor(e.id).name).join(", ")} — обработка прямо на устройстве.{" "}
               {p.nativeCapture

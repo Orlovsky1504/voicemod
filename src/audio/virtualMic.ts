@@ -12,6 +12,7 @@
 // чтобы их можно было покрыть тестами.
 
 import { isProcessedSourceLabel } from "./external";
+import { cableGuide, hostOs } from "@/utils/platform";
 import { ALIAS_PREFIX_RE, isAliasLike } from "./deviceAlias";
 
 export interface DeviceLike {
@@ -259,11 +260,21 @@ export const VIRTUAL_MIC_MESSAGES: Record<VirtualMicProblem, string> = {
     "Выбранный вход записывает звук динамиков («Стерео микшер» / loopback), а не микрофон, и другого микрофона не найдено. Подключите микрофон или выберите его в разделе «Маршрут» → «Устройство записи».",
 };
 
+/** Текст ошибки для системы пользователя: в macOS и Linux нет ни VB-CABLE, ни «CABLE Input». */
+export function virtualMicMessage(problem: VirtualMicProblem): string {
+  if (hostOs() === "windows") return VIRTUAL_MIC_MESSAGES[problem];
+  const g = cableGuide();
+  if (problem === "no-virtual")
+    return `Виртуальный микрофон не найден. Установите ${g.name}${g.url ? ` (${g.url.replace(/^https:\/\//, "")})` : ""} и нажмите «Запустить» (если устройство не появилось, перезагрузите компьютер). Либо отключите режим «Только через виртуальный микрофон».`;
+  if (problem === "not-selected") return `Не выбрано устройство виртуального микрофона. Выберите «${g.sink}» в карточке «Виртуальный микрофон».`;
+  return VIRTUAL_MIC_MESSAGES[problem];
+}
+
 /** Ошибка маршрутизации виртуального микрофона — текст можно показывать пользователю как есть. */
 export class VirtualMicError extends Error {
   readonly problem: VirtualMicProblem;
   constructor(problem: VirtualMicProblem) {
-    super(VIRTUAL_MIC_MESSAGES[problem]);
+    super(virtualMicMessage(problem));
     this.name = "VirtualMicError";
     this.problem = problem;
   }

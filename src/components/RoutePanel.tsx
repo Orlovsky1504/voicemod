@@ -1,3 +1,4 @@
+import { cableGuide, hostOs } from "@/utils/platform";
 import { useMemo } from "react";
 import { Badge, Card, Field, Notice, Select, Slider, Toggle } from "./ui";
 import { NoiseDecision, ProcessorInfo, detectProcessor, getProcessor } from "@/audio/external";
@@ -78,6 +79,8 @@ function BrowserFx({ label, value, expected }: { label: string; value: boolean |
 }
 
 export function RoutePanel(p: Props) {
+  const os = hostOs();
+  const guide = cableGuide(os);
   const normal = useMemo(() => p.mics.filter((d) => !detectProcessor(d.label)), [p.mics]);
   const processed = useMemo(() => p.mics.filter((d) => !!detectProcessor(d.label)), [p.mics]);
   const suggestion = p.detected ? undefined : processed.find((d) => d.deviceId !== p.inputId && !isAliasDevice(d));
@@ -183,57 +186,59 @@ export function RoutePanel(p: Props) {
           </div>
         </Card>
 
-        <Card
-          title="Захват микрофона и Equalizer APO"
-          subtitle="Equalizer APO, «Улучшения» драйвера и другие системные обработчики действуют только на обычный (не raw) захват"
-          right={
-            p.captureMode === "native" ? (
-              <Badge tone="info">обычный захват · APO не обходится</Badge>
-            ) : p.captureMode === "browser" && p.nativeAvail ? (
-              <Badge tone="warn">raw · APO обходится</Badge>
-            ) : undefined
-          }
-        >
-          {p.nativeAvail ? (
-            <div className="space-y-3">
-              <Toggle
-                checked={p.nativeCapture}
-                onChange={p.setNativeCapture}
-                label="Читать микрофон через Windows (учитывать Equalizer APO)"
-                hint="WebView2 открывает микрофон в raw-режиме, и эквалайзер на нём не работает — голос уходил в VB-CABLE без обработки. Включите, чтобы приложение читало микрофон как обычная программа."
-              />
-              {p.setDirectEngine && (
+        {os === "windows" && (
+          <Card
+            title="Захват микрофона и Equalizer APO"
+            subtitle="Equalizer APO, «Улучшения» драйвера и другие системные обработчики действуют только на обычный (не raw) захват"
+            right={
+              p.captureMode === "native" ? (
+                <Badge tone="info">обычный захват · APO не обходится</Badge>
+              ) : p.captureMode === "browser" && p.nativeAvail ? (
+                <Badge tone="warn">raw · APO обходится</Badge>
+              ) : undefined
+            }
+          >
+            {p.nativeAvail ? (
+              <div className="space-y-3">
                 <Toggle
-                  checked={!!p.directEngine && p.nativeCapture}
-                  onChange={p.setDirectEngine}
-                  disabled={!p.nativeCapture}
-                  label="Прямой звуковой тракт (минимальная задержка)"
-                  hint="Голос обрабатывается внутри программы, минуя браузерный движок: задержка и память меньше, а окно в трее выгружается целиком. Выключите, если с ним что-то звучит не так."
+                  checked={p.nativeCapture}
+                  onChange={p.setNativeCapture}
+                  label="Читать микрофон через Windows (учитывать Equalizer APO)"
+                  hint="WebView2 открывает микрофон в raw-режиме, и эквалайзер на нём не работает — голос уходил в VB-CABLE без обработки. Включите, чтобы приложение читало микрофон как обычная программа."
                 />
-              )}
-              {p.live && !p.recovering && <Badge tone="ok">прямой тракт работает</Badge>}
-              {p.captureMode === "native" && (
-                <Notice tone="info">
-                  Микрофон «{p.nativeDevice || "по умолчанию"}» читается средствами Windows: Equalizer APO и другие обработчики, установленные на этом
-                  устройстве, применяются до приложения — и до VB-CABLE.
-                </Notice>
-              )}
-              {p.captureNote && <Notice tone="warn">{p.captureNote}</Notice>}
-              {p.nativeCapture && p.noise.effective && (!p.running || p.directEngine) && (
-                <Notice tone="warn">
-                  Шумоподавление браузера включено — при нём микрофон читается напрямую (raw), Equalizer APO обходится
-                  {p.directEngine ? ", а прямой тракт не используется" : ""}. Выключите его.
-                </Notice>
-              )}
-            </div>
-          ) : (
-            <Notice tone="warn">
-              Браузеры на Chromium (Chrome, Edge) открывают микрофон в raw-режиме, поэтому Equalizer APO на микрофоне <b>не применяется</b> и голос
-              уходит дальше без обработки эквалайзера. Варианты: Windows-приложение Voicemod Studio (читает микрофон в обычном режиме), Firefox, либо в
-              Equalizer APO Configurator → «Troubleshooter options» → «Install as LFX/GFX» для микрофона.
-            </Notice>
-          )}
-        </Card>
+                {p.setDirectEngine && (
+                  <Toggle
+                    checked={!!p.directEngine && p.nativeCapture}
+                    onChange={p.setDirectEngine}
+                    disabled={!p.nativeCapture}
+                    label="Прямой звуковой тракт (минимальная задержка)"
+                    hint="Голос обрабатывается внутри программы, минуя браузерный движок: задержка и память меньше, а окно в трее выгружается целиком. Выключите, если с ним что-то звучит не так."
+                  />
+                )}
+                {p.live && !p.recovering && <Badge tone="ok">прямой тракт работает</Badge>}
+                {p.captureMode === "native" && (
+                  <Notice tone="info">
+                    Микрофон «{p.nativeDevice || "по умолчанию"}» читается средствами Windows: Equalizer APO и другие обработчики, установленные на этом
+                    устройстве, применяются до приложения — и до VB-CABLE.
+                  </Notice>
+                )}
+                {p.captureNote && <Notice tone="warn">{p.captureNote}</Notice>}
+                {p.nativeCapture && p.noise.effective && (!p.running || p.directEngine) && (
+                  <Notice tone="warn">
+                    Шумоподавление браузера включено — при нём микрофон читается напрямую (raw), Equalizer APO обходится
+                    {p.directEngine ? ", а прямой тракт не используется" : ""}. Выключите его.
+                  </Notice>
+                )}
+              </div>
+            ) : (
+              <Notice tone="warn">
+                Браузеры на Chromium (Chrome, Edge) открывают микрофон в raw-режиме, поэтому Equalizer APO на микрофоне <b>не применяется</b> и голос
+                уходит дальше без обработки эквалайзера. Варианты: Windows-приложение Voicemod Studio (читает микрофон в обычном режиме), Firefox, либо в
+                Equalizer APO Configurator → «Troubleshooter options» → «Install as LFX/GFX» для микрофона.
+              </Notice>
+            )}
+          </Card>
+        )}
 
         <Card title="Обработка браузера" subtitle="Встроенные фильтры браузера. Эхоподавление и автоусиление всегда выключены, чтобы не конфликтовать с внешними программами">
           <Toggle
@@ -343,16 +348,16 @@ export function RoutePanel(p: Props) {
             ) : p.routeKind === "speakers" ? (
               <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3.5 py-3 text-xs leading-relaxed text-amber-200">
                 Голос сейчас идёт в «{shown || "системный выход по умолчанию"}», а не в виртуальный кабель: Discord / OBS / игры его не услышат, а вы можете услышать себя в колонках.
-                Включите «Только через виртуальный микрофон» и выберите «CABLE Input» — тогда микрофоном в других программах будет «{(found && pairedMicName(cleanLabel(found.label))) || "CABLE Output"}».
+                Включите «Только через виртуальный микрофон» и выберите «{guide.sink}» — тогда микрофоном в других программах будет «{(found && pairedMicName(cleanLabel(found.label))) || guide.mic}».
               </div>
             ) : shown && !isVirtualLabel(shown) ? (
               <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3.5 py-3 text-xs leading-relaxed text-amber-200">
-                «{shown}» — не виртуальный кабель, у него нет парного микрофона: Discord / OBS / игры этот голос не услышат. Выберите «CABLE Input» в списке выше.
+                «{shown}» — не виртуальный кабель, у него нет парного микрофона: Discord / OBS / игры этот голос не услышат. Выберите «{guide.sink}» в списке выше.
               </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-black/20 px-3.5 py-3">
-                <div className="text-[11px] uppercase tracking-wider text-zinc-500">{found || p.running ? "В Discord / OBS / игре выберите микрофон" : unchecked ? "С VB-CABLE в Discord / OBS / игре выбирают микрофон" : "После установки кабеля в Discord / OBS / игре выберите микрофон"}</div>
-                <div className="mt-0.5 truncate text-sm font-semibold text-cyan-300">{micForApps || "CABLE Output"}</div>
+                <div className="text-[11px] uppercase tracking-wider text-zinc-500">{found || p.running ? "В Discord / OBS / игре выберите микрофон" : unchecked ? `С ${guide.name} в Discord / OBS / игре выбирают микрофон` : "После установки кабеля в Discord / OBS / игре выберите микрофон"}</div>
+                <div className="mt-0.5 truncate text-sm font-semibold text-cyan-300">{micForApps || guide.mic}</div>
               </div>
             )}
 
@@ -371,7 +376,11 @@ export function RoutePanel(p: Props) {
 
             {!found && !unchecked && (
               <Notice tone="warn">
-                Виртуальное устройство не найдено. Приложение не может создать его само (нужен драйвер) — установите бесплатный <b>VB-CABLE</b> (в Windows-приложении — кнопкой «Создать виртуальный микрофон» → «Установить VB-CABLE», в браузере — vb-audio.com/Cable) и, если Windows попросит, перезагрузите компьютер.
+                {os === "windows" ? (
+                  <>Виртуальное устройство не найдено. Приложение не может создать его само (нужен драйвер) — установите бесплатный <b>VB-CABLE</b> (в Windows-приложении — кнопкой «Создать виртуальный микрофон» → «Установить VB-CABLE», в браузере — vb-audio.com/Cable) и, если Windows попросит, перезагрузите компьютер.</>
+                ) : (
+                  <>Виртуальное устройство не найдено. Приложение не может создать его само — нужен <b>{guide.name}</b>. Нажмите «Создать виртуальный микрофон», там есть инструкция.</>
+                )}
               </Notice>
             )}
           </div>
