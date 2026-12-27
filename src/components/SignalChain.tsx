@@ -25,6 +25,8 @@ interface Props {
   routeKind?: RouteKind;
   /** Название выбранного устройства вывода (для показа, когда это не кабель). */
   sinkName?: string;
+  /** Включён «Шум эфира»: при молчащем микрофоне на выходе не тишина, а он. */
+  airNoise?: boolean;
   pre: MergedEntry[];
   post: MergedEntry[];
   /** Подавитель щелчков клавиатуры и мыши включён. */
@@ -68,7 +70,7 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false, backupMic = false, silent = false }: Props) {
+export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false, backupMic = false, silent = false, airNoise = false }: Props) {
   // зелёные стрелки — только пока голос действительно проходит
   const quiet = running && !muted && silent;
   const flow = running && !muted && !quiet;
@@ -116,7 +118,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
         {!preview && routeKind !== "speakers" && (
           <>
             <Arrow on={flow} />
-            <Node icon="💬" title="Discord · OBS · игра" sub={recovering ? "восстанавливаю устройство" : !running ? "после запуска" : muted || quiet ? "получают тишину" : "если выбран этот микрофон"} tone="idle" />
+            <Node icon="💬" title="Discord · OBS · игра" sub={recovering ? "восстанавливаю устройство" : !running ? "после запуска" : muted ? "получают тишину" : quiet ? (airNoise ? "слышат только шум эфира" : "получают тишину") : "если выбран этот микрофон"} tone="idle" />
           </>
         )}
       </div>

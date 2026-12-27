@@ -54,6 +54,17 @@ const DEPENDS_ON: Partial<Record<keyof VoiceParams, keyof VoiceParams>> = {
   reverbSize: "reverbMix",
 };
 
+/** Ниже этого уровня шум эфира считается выключенным: источник и его буфер не держатся в памяти. */
+export const NOISE_OFF_EPS = 0.001;
+
+/**
+ * Идёт ли на выход шум эфира. Он не зависит от микрофона (генератор работает и при полной тишине на входе), поэтому
+ * «в кабель идёт тишина» в таком случае — неправда. Заглушают его только «Микрофон выкл.», «Эффекты выкл.» и ползунок на нуле.
+ */
+export function airNoiseOn(params: VoiceParams, bypass: boolean): boolean {
+  return !bypass && params.radioNoise > NOISE_OFF_EPS;
+}
+
 /** Одинаково ли звучат два набора настроек (неслышимые различия не считаются). */
 export function soundsSame(a: VoiceParams, b: VoiceParams): boolean {
   return (Object.keys(a) as (keyof VoiceParams)[]).every((k) => {

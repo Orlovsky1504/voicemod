@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { VoiceEngine, listDevices, ensureDeviceLabels, DeviceLists } from "@/audio/engine";
-import { DEFAULT_PARAMS, PRESETS, VoiceParams, matchPreset } from "@/audio/presets";
+import { DEFAULT_PARAMS, PRESETS, VoiceParams, airNoiseOn, matchPreset } from "@/audio/presets";
 import {
   ExternalEntry,
   decideNoiseSuppression,
@@ -965,6 +965,8 @@ export default function App() {
   const virtualMicActive = running && !recovering && routeKind === "virtual";
   // голос «идёт в кабель», но это тишина: зелёная галочка на кнопке в шапке была бы неправдой
   const cableSilent = virtualMicActive && (muted || silentMic);
+  // шум эфира идёт и при молчащем микрофоне — тогда на выходе не тишина, а шипение и треск
+  const airNoise = airNoiseOn(params, bypass);
   // сохранённое устройство, которого сейчас нет в системе (только когда список устройств уже получен с названиями)
   const gone = (list: MediaDeviceInfo[], id: string) => !!id && id !== "default" && id !== "communications" && list.some((d) => d.label) && !list.some((d) => d.deviceId === id);
   const inputMissing = gone(devices.inputs, inputId);
@@ -1049,7 +1051,7 @@ export default function App() {
             <button
               disabled={!supported}
               onClick={openWizard}
-              title={cableSilent ? `${muted ? "Микрофон выключен" : "Тишина с микрофона"} — в виртуальный микрофон идёт тишина. Показать настройки` : virtualMicActive ? "Показать настройки виртуального микрофона" : "Найти виртуальный кабель, настроить маршрут и запустить голос"}
+              title={cableSilent ? `${muted ? "Микрофон выключен" : "Тишина с микрофона"} — в виртуальный микрофон идёт ${!muted && airNoise ? "только шум эфира" : "тишина"}. Показать настройки` : virtualMicActive ? "Показать настройки виртуального микрофона" : "Найти виртуальный кабель, настроить маршрут и запустить голос"}
               className={cn(
                 "flex items-center gap-2 whitespace-nowrap rounded-xl border px-2.5 py-2.5 sm:px-4 text-sm font-semibold transition disabled:opacity-50 xl:px-3",
                 cableSilent
@@ -1209,6 +1211,7 @@ export default function App() {
           routeKind={chainRoute}
           muted={muted}
           silent={silentMic}
+          airNoise={airNoise}
           sinkName={sinkName}
           pre={pre}
           post={post}
@@ -1266,6 +1269,7 @@ export default function App() {
                 recovering={recovering}
                 muted={muted}
                 silent={silentMic}
+                airNoise={airNoise}
                 onOpenExternal={() => setTab("external")}
                 onCreateVirtualMic={openWizard}
               />
@@ -1355,6 +1359,7 @@ export default function App() {
               noiseOn={nsEff}
               monitorWarn={monitor ? monitorWarn : ""}
               silent={silentMic}
+              airNoise={airNoise}
             />
             {monitor && !running && <p className="mt-3 px-1 text-[11px] text-zinc-500">Прослушивание включено — звук появится после запуска.</p>}
           </aside>

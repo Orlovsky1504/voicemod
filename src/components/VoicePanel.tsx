@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { DEFAULT_PARAMS, PRESETS, PRESET_CATEGORIES, PresetCategory, VoiceParams } from "@/audio/presets";
+import { DEFAULT_PARAMS, PRESETS, PRESET_CATEGORIES, PresetCategory, VoiceParams, airNoiseOn } from "@/audio/presets";
 import { Btn, Card, Notice, Segmented, Slider } from "./ui";
 import { cn } from "@/utils/cn";
 
@@ -80,7 +80,14 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, byp
             </div>
           </Card>
 
-          <Card title="Рация" subtitle="Узкая полоса, сжатие и шум эфира — как «415 база, ответьте»">
+          <Card
+            title="Рация"
+            subtitle={
+              airNoiseOn(params, bypass)
+                ? "Шум эфира идёт постоянно — его слышно, даже когда вы молчите. Убрать: ползунок «Шум эфира» на ноль"
+                : "Узкая полоса, сжатие и шум эфира — как «415 база, ответьте»"
+            }
+          >
             <div className="space-y-5">
               <Slider label="Фильтр рации" value={params.radioBand} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.radioBand} onChange={(v) => set({ radioBand: v })} hint="Полоса 400–2800 Гц" />
               <Slider label="Шум эфира" value={params.radioNoise} min={0} max={1} step={0.01} defaultValue={DEFAULT_PARAMS.radioNoise} onChange={(v) => set({ radioNoise: v })} hint="Шипение и треск" />

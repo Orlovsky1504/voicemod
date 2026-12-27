@@ -1,4 +1,4 @@
-import { DEFAULT_PARAMS, VoiceParams } from "./presets";
+import { DEFAULT_PARAMS, VoiceParams, NOISE_OFF_EPS } from "./presets";
 import {
   MONITOR_RX_NAME,
   MONITOR_SOURCE,
@@ -102,8 +102,6 @@ type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 const ECHO_OFF_EPS = 0.001;
 /** Ниже этой доли реверб считается выключенным (импульс не нужен). */
 const REVERB_OFF_EPS = 0.001;
-/** Ниже этого уровня шум эфира считается выключенным: источник и его буфер не держатся в памяти. */
-const NOISE_OFF_EPS = 0.001;
 
 /** Единый размер окна всех анализаторов (вход, выход, «после кабеля»). */
 const ANALYSER_FFT = 2048;
