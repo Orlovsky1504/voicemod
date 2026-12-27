@@ -247,7 +247,8 @@ export function VirtualMicWizard(p: Props) {
     }
   };
 
-  const ready = p.plan.state === "ready" ? p.plan : null;
+  // проверка не удалась — остальные шаги и «Запустить» показывать нечестно, даже если кабель в списке есть
+  const ready = !p.scanError && p.plan.state === "ready" ? p.plan : null;
   const missing = !p.scanning && !p.scanError && p.plan.state === "missing";
   const live = ready && p.running;
   // голос запущен, но в кабель идёт не то, что обещает заголовок «идёт с эффектом»
@@ -281,7 +282,7 @@ export function VirtualMicWizard(p: Props) {
 
         <ol className="mt-5 space-y-4">
           <Step
-            state={p.scanError ? "fail" : p.scanning ? "active" : p.plan.state === "ready" ? "done" : p.plan.state === "missing" ? "fail" : "todo"}
+            state={p.scanError ? "fail" : p.scanning ? "active" : ready ? "done" : p.plan.state === "missing" ? "fail" : "todo"}
             title={p.scanning ? "Проверяю аудио-устройства…" : ready ? "Виртуальный кабель найден" : missing ? "Виртуальный кабель не найден" : "Проверка устройств"}
           >
             {p.scanError ? p.scanError : ready ? `Воспроизведение: «${cleanLabel(ready.sink.label)}»` : missing ? "В системе нет виртуального аудио-устройства." : p.scanning ? "Браузер может запросить доступ к микрофону — он нужен, чтобы увидеть названия устройств." : undefined}
