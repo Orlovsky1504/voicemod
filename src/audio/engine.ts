@@ -1759,6 +1759,11 @@ export class VoiceEngine {
       const label = outputs.find((d) => d.deviceId === id)?.label ?? "";
       if (label && !isVirtualLabel(label)) throw new Error("это не виртуальный кабель");
     }
+    // та же защита от петли, что и при запуске: раньше смена выхода на лету пускала «VoiceMeeter Output» обратно в VoiceMeeter
+    const before = await listDevices().catch(() => ({ outputs: [] as MediaDeviceInfo[] }));
+    if (wouldLoop(this.micLabel, cleanLabel(before.outputs.find((d) => d.deviceId === (id || "default"))?.label ?? ""))) {
+      throw new VirtualMicError("loop");
+    }
     if (this.ctx?.setSinkId && !this.fallbackEl) await this.ctx.setSinkId(id);
     else if (this.fallbackEl?.setSinkId) await this.fallbackEl.setSinkId(id);
     else throw new Error("браузер не умеет выбирать устройство вывода");
