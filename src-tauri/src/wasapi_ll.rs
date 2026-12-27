@@ -324,6 +324,8 @@ pub struct Render {
     pub sample_rate: u32,
     pub period_frames: u32,
     pub buffer_frames: u32,
+    /// Объявлен до `_com`: интерфейс COM освобождается раньше, чем сам COM.
+    enumerator: IMMDeviceEnumerator,
     _com: Com,
 }
 
@@ -360,9 +362,17 @@ impl Render {
                 sample_rate: o.rate,
                 period_frames: o.period,
                 buffer_frames,
+                enumerator,
                 _com: com,
             })
         }
+    }
+
+    /// Устройство вывода по умолчанию в Windows теперь другое (не то, что открыто здесь). Нет ни одного — `false`:
+    /// пропажу открытого устройства видно по ошибке `padding`.
+    pub fn default_moved(&self) -> bool {
+        // SAFETY: запрос устройства по умолчанию у действующего перечислителя.
+        unsafe { self.enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }.is_ok_and(|d| device_id(&d) != self.id)
     }
 
     /// Сколько кадров ещё не сыграно. Ошибка — устройство пропало.

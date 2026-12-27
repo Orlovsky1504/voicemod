@@ -351,6 +351,8 @@ mod imp {
         buffer_us: AtomicU32,
         render_us: AtomicU32,
         underruns: AtomicU32,
+        /// Открыто «устройство по умолчанию», а Windows назначила другое — поток пора открыть заново.
+        moved: AtomicBool,
     }
 
     struct SinkInfo {
@@ -370,7 +372,8 @@ mod imp {
 
     impl Sink {
         /// `block_sec` — какими порциями приходит звук с микрофона.
-        fn spawn(label: String, forbidden: String, src_rate: u32, block_sec: f64) -> Result<Self, String> {
+        /// `follow_default` — следить за сменой устройства по умолчанию (см. `SinkMeter::moved`).
+        fn spawn(label: String, forbidden: String, src_rate: u32, block_sec: f64, follow_default: bool) -> Result<Self, String> {
             let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(64);
             let (ready_tx, ready) = mpsc::channel();
             let dead = Arc::new(Mutex::new(None));
@@ -389,7 +392,7 @@ mod imp {
                         }
                     };
                     let _ = ready_tx.send(Ok(SinkInfo { id: out.id.clone(), device: out.device.clone() }));
-                    if let Err(e) = render_loop(&out, rx, src_rate, &s, &m) {
+                    if let Err(e) = render_loop(&out, rx, src_rate, follow_default, &s, &m) {
                         *lock(&d) = Some(e);
                     }
                 })
@@ -419,14 +422,28 @@ mod imp {
     }
 
     /// Ждёт блок от потока обработки и сразу дописывает его в буфер устройства — без промежуточной очереди.
-    fn render_loop(out: &Render, rx: Receiver<Vec<f32>>, src_rate: u32, stop: &AtomicBool, meter: &SinkMeter) -> Result<(), String> {
+    fn render_loop(
+        out: &Render,
+        rx: Receiver<Vec<f32>>,
+        src_rate: u32,
+        follow_default: bool,
+        stop: &AtomicBool,
+        meter: &SinkMeter,
+    ) -> Result<(), String> {
         let rate = f64::from(out.sample_rate);
         let mut pacer = Pacer::new(f64::from(src_rate), rate, 4.0);
         let mut block = Vec::new();
         let started = Instant::now();
         let mut early = 0;
         let mut avg_padding = 0.0;
+        let mut checked = Instant::now();
         while !stop.load(Ordering::SeqCst) {
+            if follow_default && checked.elapsed() > Duration::from_secs(1) {
+                checked = Instant::now();
+                if out.default_moved() {
+                    meter.moved.store(true, Ordering::Relaxed);
+                }
+            }
             let input = match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(b) => b,
                 Err(RecvTimeoutError::Timeout) => {
@@ -520,7 +537,7 @@ mod imp {
         let mut output_id = String::new();
         let mut output_device = String::new();
         if !config.preview {
-            let sink = Sink::spawn(config.output.clone(), String::new(), rate, block_sec)?;
+            let sink = Sink::spawn(config.output.clone(), String::new(), rate, block_sec, false)?;
             let info = sink
                 .ready
                 .recv_timeout(Duration::from_secs(6))
@@ -600,10 +617,15 @@ mod imp {
                 let v = shared.version.load(Ordering::SeqCst);
                 if v != version {
                     version = v;
+                    let was_on = controls.monitor;
                     controls = lock(&shared.controls).clone();
                     chain.set(controls.clone());
-                    monitor_failed = false;
-                    lock(&shared.stats).monitor_error.clear();
+                    // сбой прослушивания забывается, только когда меняют само прослушивание: раньше любое движение
+                    // ползунка стирало предупреждение и заново создавало поток вывода
+                    if controls.monitor != was_on || controls.monitor_device != monitor_label {
+                        monitor_failed = false;
+                        lock(&shared.stats).monitor_error.clear();
+                    }
                     if controls.monitor_device != monitor_label {
                         monitor_label = controls.monitor_device.clone();
                         monitor = None;
@@ -613,9 +635,14 @@ mod imp {
                 if monitor_failed && monitor_failed_at.elapsed() > Duration::from_secs(3) {
                     monitor_failed = false;
                 }
+                // «по умолчанию» переехало (воткнули наушники): открываем заново там, где это устройство теперь. Раньше список
+                // показывал новые наушники, а голос продолжал играть в прежние колонки
+                if monitor.as_ref().is_some_and(|m| m.meter.moved.load(Ordering::Relaxed)) {
+                    monitor = None;
+                }
                 // прослушивание открывается и закрывается по переключателю
                 if controls.monitor && monitor.is_none() && !monitor_failed {
-                    match Sink::spawn(monitor_label.clone(), output_id.clone(), rate, block_sec) {
+                    match Sink::spawn(monitor_label.clone(), output_id.clone(), rate, block_sec, monitor_label.is_empty()) {
                         Ok(s) => {
                             monitor = Some(s);
                         }

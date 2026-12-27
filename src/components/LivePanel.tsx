@@ -7,6 +7,10 @@ import { Badge, Card, Meter, Notice, Spectrum, StatusDot } from "./ui";
 
 interface Props {
   running: boolean;
+  /** Идёт запуск: это уже не «остановлено», но ещё и не эфир. */
+  busy?: boolean;
+  /** Выбранный микрофон не подключён, голос берётся с другого. */
+  backupMic?: boolean;
   /** Устройство пропало, идёт восстановление: голос сейчас никуда не идёт. */
   recovering?: boolean;
   preview?: boolean;
@@ -77,7 +81,7 @@ function useSilentMic(getIn: () => number, active: boolean): boolean {
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
 export function LivePanel(p: Props) {
   const silent = useSilentMic(p.getIn, p.running && !p.muted && !p.recovering);
-  const state = !p.running ? "Остановлено" : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : silent ? "Тишина с микрофона" : p.preview ? (p.previewSilent ? "Тест: прослушивание выключено" : "Тест (наушники)") : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : "В эфире";
+  const state = !p.running ? (p.busy ? "Запуск…" : "Остановлено") : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : silent ? "Тишина с микрофона" : p.preview ? (p.previewSilent ? "Тест: прослушивание выключено" : "Тест (наушники)") : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : p.backupMic ? "Эфир с запасного микрофона" : "В эфире";
   return (
     <Card
       title="Студия"
@@ -109,7 +113,7 @@ export function LivePanel(p: Props) {
             <LatencyBadge getLatency={p.getLatency} active={p.running && !p.recovering && !p.preview} speakers={p.routeKind === "speakers"} />
           </>
         ) : (
-          <Badge tone={p.cableMissing ? "warn" : "neutral"}>{p.cableMissing ? "кабель не найден" : "готово к запуску"}</Badge>
+          <Badge tone={p.cableMissing ? "warn" : "neutral"}>{p.busy ? "запускаю…" : p.cableMissing ? "кабель не найден" : "готово к запуску"}</Badge>
         )}
         <Badge tone={p.externalCount ? "info" : "neutral"}>внешняя обработка: {p.externalCount || "нет"}</Badge>
         <Badge tone={p.noiseOn ? "warn" : "neutral"}>шумодав браузера: {p.noiseOn ? "вкл" : "выкл"}</Badge>
