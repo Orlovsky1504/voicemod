@@ -27,6 +27,8 @@ interface Props {
   /** С микрофона приходит полная тишина. */
   silent?: boolean;
   portable: boolean;
+  /** Крестик действительно прячет окно в трей (переключатель включён и значок создан). */
+  hidesToTray?: boolean;
   /** Включён строгий режим «Только через виртуальный микрофон». */
   virtualOnly?: boolean;
   onHide: () => void;
@@ -36,7 +38,7 @@ interface Props {
 /** Раздел «Программа» (только Windows-приложение): трей, автозапуск, выход. */
 export function AppPanel({
   info, autostart, onAutostart, autostartBusy, error, autoStartVoice, setAutoStartVoice,
-  closeToTray, setCloseToTray, running, preview = false, muted = false, recovering = false, bypass = false, speakers = false, backupMic = false, silent = false, portable, virtualOnly = true, onHide, onQuit,
+  closeToTray, setCloseToTray, running, preview = false, muted = false, recovering = false, bypass = false, speakers = false, backupMic = false, silent = false, portable, hidesToTray = true, virtualOnly = true, onHide, onQuit,
 }: Props) {
   const trayOk = info?.trayAvailable !== false;
   return (
@@ -54,8 +56,10 @@ export function AppPanel({
         <Notice tone="info">
           <b>Нужна ли программа для VB-CABLE?</b> Драйвер VB-CABLE, один раз установленный в Windows, работает сам и программы не требует. Но он
           лишь «труба»: что попало в <code>CABLE Input</code>, то выходит из <code>CABLE Output</code>. Менять голос и класть его в кабель
-          должна Voicemod Studio — если её закрыть, в Discord / OBS будет тишина. Поэтому программа сворачивается в трей, а не закрывается,
-          и может запускаться вместе с Windows.
+          должна Voicemod Studio — если её закрыть, в Discord / OBS будет тишина.{" "}
+          {hidesToTray
+            ? "Поэтому крестик сворачивает программу в трей, а не закрывает, и её можно запускать вместе с Windows."
+            : <><b>Сейчас крестик закрывает программу</b>, и голос остановится вместе с ней: сворачивание в трей {trayOk ? "выключено" : "недоступно"}.</>}
         </Notice>
       </Card>
 

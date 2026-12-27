@@ -522,7 +522,7 @@ export default function App() {
     else if (step === "back") {
       setLost(null);
       setError("");
-      setReturned(`${lost.kind === "mic" ? "Микрофон" : "Кабель"} «${lost.label}» снова подключён. Голос остановлен — нажмите «Запустить».`);
+      setReturned(`${lost.kind === "mic" ? "Микрофон" : "Кабель"} «${lost.label}» снова подключён.`);
     }
   }, [lost, running, error, devices]);
 
@@ -1031,7 +1031,7 @@ export default function App() {
             <button
               disabled={!supported}
               onClick={openWizard}
-              title="Найти виртуальный кабель, настроить маршрут и запустить голос"
+              title={virtualMicActive ? "Показать настройки виртуального микрофона" : "Найти виртуальный кабель, настроить маршрут и запустить голос"}
               className={cn(
                 "flex items-center gap-2 whitespace-nowrap rounded-xl border px-2.5 py-2.5 sm:px-4 text-sm font-semibold transition disabled:opacity-50 xl:px-3",
                 virtualMicActive
@@ -1102,7 +1102,9 @@ export default function App() {
         )}
         {returned && !running && (
           <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-sm text-emerald-100">
-            <span className="min-w-0">{returned}</span>
+            <span className="min-w-0">
+              {returned} {autoPending ? "Автозапуск сейчас поднимет голос сам." : "Голос остановлен — нажмите «Запустить»."}
+            </span>
             <button onClick={() => setReturned("")} className="shrink-0 text-emerald-300 hover:text-white" aria-label="Закрыть">✕</button>
           </div>
         )}
@@ -1204,7 +1206,7 @@ export default function App() {
 
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_280px] lg:grid-cols-[minmax(0,1fr)_340px]">
           <main className="min-w-0">
-            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} bypass={bypass} running={running} onEnableEffects={() => setBypass(false)} />}
+            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} bypass={bypass} running={running} muted={muted} onEnableEffects={() => setBypass(false)} />}
             {tab === "clicks" && (
               <ClickPanel running={running} recovering={recovering} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputIdEff} getClicks={getGateClicks} native={nativeCapture && !nsEff} noiseSuppression={nsEff} pre={preIds} />
             )}
@@ -1301,6 +1303,7 @@ export default function App() {
                 backupMic={backupMic}
                 silent={silentMic}
                 portable={appMode.portable}
+                hidesToTray={hidesToTray}
                 virtualOnly={virtualOnly}
                 onHide={() => void hideToTray()}
                 onQuit={() => {
