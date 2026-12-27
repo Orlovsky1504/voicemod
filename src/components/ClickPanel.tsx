@@ -3,6 +3,7 @@ import type { VoiceEngine } from "@/audio/engine";
 import { ClickRecording, MAX_RECORD_SECONDS, RecorderStatus } from "@/audio/clickRecorder";
 import { ClickGateSettings, ClickKind, ClickProfile, MIN_CLICKS, chainSignature, describeChain } from "@/audio/clickProfile";
 import { Badge, Btn, Card, Notice, Slider, Toggle } from "./ui";
+import { hostOs } from "@/utils/platform";
 import { cn } from "@/utils/cn";
 
 interface Props {
@@ -327,7 +328,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
             <li>Включите «Слушать свой голос» в разделе «Маршрут» и напечатайте что-нибудь — так проверите результат на слух.</li>
             <li>Если страдает голос (пропадают резкие «т», «к», «с») — снизьте чувствительность. Если щелчки пролезают — повысьте чувствительность или силу, либо перезапишите профиль.</li>
             <li>Не хватает точности — запишите профиль ещё раз, нажимая те клавиши, которые используете чаще всего (пробел, WASD, Enter).</li>
-            <li>Запись использует микрофон запущенного голоса. Если голос выключен — приложение откроет микрофон на время записи само, тем же способом, что и голос (в Windows-приложении — через Windows, поэтому образец снимается уже после Equalizer APO и других системных обработчиков).</li>
+            <li>Запись использует микрофон запущенного голоса. Если голос выключен — приложение откроет микрофон на время записи само, тем же способом, что и голос{hostOs() === "windows" && " (в Windows-приложении — через Windows, поэтому образец снимается уже после Equalizer APO и других системных обработчиков)"}.</li>
           </ul>
         </Card>
       </div>

@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { Btn, Notice } from "./ui";
-import { VirtualMicPlan, VIRTUAL_CABLE_URL, cleanLabel } from "@/audio/virtualMic";
+import { VirtualMicPlan, cleanLabel } from "@/audio/virtualMic";
+import { cableGuide, hostOs } from "@/utils/platform";
 import { cn } from "@/utils/cn";
 
 export type CableInstallStatus = "idle" | "installing" | "verifying" | "done" | "error";
@@ -69,6 +70,24 @@ function Step({ state, title, children }: { state: StepState; title: string; chi
 }
 
 function ManualSteps() {
+  const os = hostOs();
+  if (os === "linux")
+    return (
+      <p className="mt-2 text-xs leading-relaxed text-zinc-300">
+        Создайте в PipeWire / PulseAudio виртуальный выход и микрофон из его монитора, оба с «Virtual Cable» в названии, затем нажмите «Проверить ещё раз». Эта сборка в Linux не проверялась.
+      </p>
+    );
+  if (os === "mac")
+    return (
+      <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-zinc-300">
+        <li>
+          Скачайте BlackHole 2ch (или <code>brew install blackhole-2ch</code>):
+          <CopyLink />
+        </li>
+        <li>Запустите установщик <code>.pkg</code> и перезагрузите Mac.</li>
+        <li>Нажмите «Создать виртуальный микрофон», а в Discord / OBS выберите микрофоном «BlackHole 2ch».</li>
+      </ol>
+    );
   return (
     <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-zinc-300">
       <li>
@@ -85,6 +104,7 @@ function ManualSteps() {
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 function CopyLink() {
+  const url = cableGuide().url;
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -93,7 +113,7 @@ function CopyLink() {
   }, [copied]);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(VIRTUAL_CABLE_URL);
+      await navigator.clipboard.writeText(url);
       setCopied(true);
     } catch {
       /* буфер обмена недоступен — ссылка выделяется вручную */
@@ -101,10 +121,10 @@ function CopyLink() {
   };
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <code className="select-all break-all text-[12px]">{VIRTUAL_CABLE_URL}</code>
+      <code className="select-all break-all text-[12px]">{url}</code>
       <Btn onClick={copy} className="!px-2.5 !py-1 !text-xs">{copied ? "Скопировано ✓" : "Скопировать ссылку"}</Btn>
       {!isTauri && (
-        <a href={VIRTUAL_CABLE_URL} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-white/[0.09]">
+        <a href={url} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-white/[0.09]">
           Открыть сайт ↗
         </a>
       )}
@@ -114,6 +134,8 @@ function CopyLink() {
 
 /** Обязательная по лицензии VB-Audio пометка: происхождение драйвера и возможность его поддержать. */
 export function CableCredit({ version }: { version?: string }) {
+  // в macOS и Linux мастер VB-CABLE не предлагает — и пометка о нём не нужна
+  if (hostOs() !== "windows") return null;
   return (
     <p className="mt-4 border-t border-white/[0.06] pt-3 text-[11px] leading-relaxed text-zinc-500">
       Виртуальный кабель — <b className="text-zinc-300">VB-CABLE{version ? ` ${version}` : ""}</b> © Vincent Burel / VB-Audio Software, <code>www.vb-cable.com</code>.
@@ -294,7 +316,11 @@ export function VirtualMicWizard(p: Props) {
             ) : (
               <>
                 <Notice tone="warn">
-                  Приложение не может создать звуковое устройство само — Windows разрешает это только драйверу. Один раз поставьте бесплатный драйвер <b>VB-CABLE</b>: он станет вашим виртуальным микрофоном, а Voicemod Studio будет менять через него голос.
+                  {hostOs() === "windows" ? (
+                    <>Приложение не может создать звуковое устройство само — Windows разрешает это только драйверу. Один раз поставьте бесплатный драйвер <b>VB-CABLE</b>: он станет вашим виртуальным микрофоном, а Voicemod Studio будет менять через него голос.</>
+                  ) : (
+                    <>Приложение не может создать звуковое устройство само. Нужен <b>{cableGuide().name}</b>: он станет вашим виртуальным микрофоном, а Voicemod Studio будет менять через него голос.</>
+                  )}
                 </Notice>
                 <ManualSteps />
               </>

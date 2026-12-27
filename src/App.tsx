@@ -33,6 +33,7 @@ import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
 import { LostDevice, stepLost } from "@/audio/lostDevice";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
+import { cableGuide, hostOs } from "@/utils/platform";
 import { coalesce } from "@/utils/coalesce";
 
 const STORE_KEY = "voicemod-studio-v1";
@@ -936,9 +937,10 @@ export default function App() {
   // тест без кабеля слышен только в прослушивании: выключено или не открылось — голос не слышен нигде
   const previewSilent = running && preview && (!monitor || !!monitorWarn);
   // Equalizer APO и эффекты драйвера действуют только на обычный захват; Chromium (и WebView2) читает микрофон в raw-режиме
+  // raw-режим и Equalizer APO — особенности Windows: в macOS и Linux пугать нечем
   const rawCapture = desktop
     ? nativeAvail && (running ? eng.captureMode === "browser" : !nativeCapture || nsEff)
-    : typeof navigator !== "undefined" && /Chrome|Chromium|Edg\//.test(navigator.userAgent);
+    : hostOs() === "windows" && typeof navigator !== "undefined" && /Chrome|Chromium|Edg\//.test(navigator.userAgent);
 
   if (uiAsleep) return <div ref={rootRef} className="min-h-screen bg-ink-950" />;
 
@@ -1126,7 +1128,7 @@ export default function App() {
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/30 bg-cyan-500/10 p-3 text-sm text-cyan-100">
             <span>
               🎧 Тестовый режим: голос обрабатывается и слышен только в прослушивании — <b>используйте наушники</b>. В Discord / OBS / игры он не попадает.
-              {findVirtualSink(devices.outputs) ? " Виртуальный кабель уже найден — можно перейти на виртуальный микрофон." : " Чтобы отдать голос в другие программы, установите VB-CABLE."}
+              {findVirtualSink(devices.outputs) ? " Виртуальный кабель уже найден — можно перейти на виртуальный микрофон." : ` Чтобы отдать голос в другие программы, установите ${cableGuide().name}.`}
             </span>
             {/* без кабеля «запустить через него» нельзя: такая кнопка только обрывала тест ошибкой */}
             <button
@@ -1160,7 +1162,7 @@ export default function App() {
           rawCapture={rawCapture}
         />
 
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_280px] lg:grid-cols-[minmax(0,1fr)_340px]">
           <main className="min-w-0">
             {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} bypass={bypass} running={running} onEnableEffects={() => setBypass(false)} />}
             {tab === "clicks" && (
@@ -1265,7 +1267,8 @@ export default function App() {
             {tab === "help" && <HelpPanel />}
           </main>
 
-          <aside className="lg:sticky lg:top-[calc(var(--header-h,68px)+16px)] lg:self-start">
+          {/* с 900 px панель сбоку: в минимальном окне программы (960 px) она уезжала в самый низ, и ни уровней, ни статуса не было видно */}
+          <aside className="min-[900px]:sticky min-[900px]:top-[calc(var(--header-h,68px)+16px)] min-[900px]:self-start">
             <LivePanel
               recovering={recovering}
               running={running}

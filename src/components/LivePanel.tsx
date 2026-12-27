@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { LatencyInfo, describeLatency } from "@/audio/latency";
 import { createSilenceWatch } from "@/audio/silentMic";
 import type { RouteKind } from "@/audio/routeKind";
+import { hostOs } from "@/utils/platform";
 import { Badge, Card, Meter, Notice, Spectrum, StatusDot } from "./ui";
 
 interface Props {
@@ -96,7 +97,7 @@ export function LivePanel(p: Props) {
       </div>
       {silent && (
         <Notice tone="warn" className="mt-3">
-          С микрофона приходит полная тишина. Проверьте, не выключен ли он в Windows или кнопкой на гарнитуре, и тот ли микрофон выбран. Если работает шумодав и вы сейчас молчите — это нормально.
+          С микрофона приходит полная тишина. Проверьте, не выключен ли он в {hostOs() === "windows" ? "Windows" : "системе"} или кнопкой на гарнитуре, и тот ли микрофон выбран. Если работает шумодав и вы сейчас молчите — это нормально.
         </Notice>
       )}
       {p.running && p.monitorWarn && <Notice tone="warn" className="mt-3">{p.monitorWarn}</Notice>}

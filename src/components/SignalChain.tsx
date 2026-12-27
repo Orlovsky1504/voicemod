@@ -1,6 +1,7 @@
 import { ReactNode } from "react";
 import { MergedEntry, getProcessor, isDeviceLevelPre } from "@/audio/external";
 import type { RouteKind } from "@/audio/routeKind";
+import { cableGuide, hostOs } from "@/utils/platform";
 import { cn } from "@/utils/cn";
 
 interface Props {
@@ -99,9 +100,9 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
         ) : routeKind === "speakers" ? (
           <Node icon="🔊" title={sinkName || "Динамики по умолчанию"} sub="не виртуальный микрофон" tone="idle" wide />
         ) : !running && cableMissing ? (
-          <Node icon="🔌" title="Кабель не найден" sub="установите VB-CABLE" tone="idle" wide />
+          <Node icon="🔌" title="Кабель не найден" sub={`установите ${hostOs() === "windows" ? "VB-CABLE" : cableGuide().sink}`} tone="idle" wide />
         ) : (
-          <Node icon="🔌" title={appMicLabel || "CABLE Output"} sub="виртуальный микрофон" tone={running ? "on" : "idle"} wide />
+          <Node icon="🔌" title={appMicLabel || cableGuide().mic} sub="виртуальный микрофон" tone={running ? "on" : "idle"} wide />
         )}
         {!preview && routeKind !== "speakers" && post.map((e) => (
           <div key={e.id} className="flex items-center gap-2">
@@ -118,7 +119,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
       </div>
       {pre.length + post.length === 0 && (
         <p className="mt-2 px-1 text-[11px] text-zinc-500">
-          Сторонняя обработка не указана. Если микрофон обрабатывают NVIDIA Broadcast, Krisp, Equalizer APO и т. п. —{" "}
+          Сторонняя обработка не указана. Если микрофон обрабатывают NVIDIA Broadcast, Krisp{hostOs() === "windows" ? ", Equalizer APO" : ""} и т. п. —{" "}
           <button onClick={onOpenExternal} className="text-accent-2 hover:underline">
             добавьте программу
           </button>
