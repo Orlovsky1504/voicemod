@@ -20,6 +20,8 @@ import { previewNote } from "@/audio/previewNote";
 import { SignalChain } from "@/components/SignalChain";
 import { CableInstallStatus, VirtualMicWizard } from "@/components/VirtualMicWizard";
 import { AppPanel } from "@/components/AppPanel";
+import { AiPanel } from "@/components/AiPanel";
+import { stopAiStream } from "@/utils/rvc";
 import { ClickPanel } from "@/components/ClickPanel";
 import { ClickGateSettings, ClickKind } from "@/audio/clickProfile";
 import {
@@ -51,10 +53,11 @@ function load(): SavedState {
   return sanitizeSaved(readJson(STORE_KEY));
 }
 
-type Tab = "voice" | "clicks" | "route" | "external" | "app" | "help";
+type Tab = "voice" | "ai" | "clicks" | "route" | "external" | "app" | "help";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "voice", label: "Голос", icon: "🎭" },
+  { id: "ai", label: "AI-голоса", icon: "🤖" },
   { id: "clicks", label: "Клики", icon: "⌨️" },
   { id: "route", label: "Маршрут", icon: "🔌" },
   { id: "external", label: "Обработка", icon: "🧩" },
@@ -71,7 +74,7 @@ const UI_SLEEP_DELAY_MS = 3000;
 export default function App() {
   const initial = useMemo(load, []);
   const desktop = useMemo(isDesktop, []);
-  const tabs = useMemo(() => TABS.filter((t) => t.id !== "app" || desktop), [desktop]);
+  const tabs = useMemo(() => TABS.filter((t) => (t.id !== "app" && t.id !== "ai") || desktop), [desktop]);
   const engine = useRef<VoiceEngine>(null as unknown as VoiceEngine);
   if (!engine.current) engine.current = new VoiceEngine();
   const eng = engine.current;
@@ -839,6 +842,11 @@ export default function App() {
   // --- Трей и автозапуск (Windows-приложение) --------------------------------------------------------------------
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  // встроенный голос и AI-поток не должны писать в кабель одновременно
+  useEffect(() => {
+    if (desktop && running) void stopAiStream();
+  }, [desktop, running]);
+
   const stopRef = useRef(stop);
   stopRef.current = stop;
   const startNormalRef = useRef(startNormal);
@@ -1361,6 +1369,7 @@ export default function App() {
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_280px] lg:grid-cols-[minmax(0,1fr)_340px]">
           <main className="min-w-0">
             {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} onRestore={restoreCustom} bypass={bypass} running={running} recovering={recovering} muted={muted} onEnableEffects={() => setBypass(false)} />}
+            {tab === "ai" && desktop && <AiPanel builtinRunning={running} onStopBuiltin={stop} />}
             {tab === "clicks" && (
               <ClickPanel running={running} recovering={recovering} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputIdEff} getClicks={getGateClicks} native={nativeCapture && !nsEff} noiseSuppression={nsEff} pre={preIds} onRecordStart={forgetDroppedRec} onRecordDropped={setDroppedRec} />
             )}
