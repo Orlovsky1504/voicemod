@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  APPLY_ORDER, DEFAULT_RVC, bestGpu, browserDeviceId, parseInfo, pickInput, pickOutput, readSocketFrame,
+  APPLY_ORDER, DEFAULT_RVC, bestGpu, browserDeviceId, createBusyStore, parseInfo, pickInput, pickOutput, readSocketFrame,
   sanitizeRvcSaved, slotSwitchValue,
 } from "@/utils/rvc";
 
@@ -60,5 +60,19 @@ describe("AI-голоса: разбор ответов сервера", () => {
     expect(APPLY_ORDER.indexOf("gpu")).toBeLessThan(APPLY_ORDER.indexOf("tran"));
     expect(new Set(APPLY_ORDER).size).toBe(Object.keys(DEFAULT_RVC).length);
     expect(slotSwitchValue(7) % 1000).toBe(7);
+  });
+});
+
+describe("занятость панели AI-голосов", () => {
+  it("видна новому подписчику и сообщает об окончании", () => {
+    const store = createBusyStore();
+    store.set("Загружаю модель…");
+    const seen: string[] = [];
+    const off = store.subscribe(() => seen.push(store.get()));
+    expect(store.get()).toBe("Загружаю модель…");
+    store.set("");
+    off();
+    store.set("x");
+    expect(seen).toEqual([""]);
   });
 });

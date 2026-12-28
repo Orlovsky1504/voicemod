@@ -1,5 +1,5 @@
 // Раздел «AI-голоса»: нейросетевые голоса RVC через сервер MMVCServerSIO. Только Windows-приложение.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Badge, Btn, Card, Field, Meter, Notice, Select, Slider, Toggle } from "@/components/ui";
 import { detectProcessor } from "@/audio/external";
 import { errorText } from "@/utils/desktop";
@@ -7,11 +7,13 @@ import { readJson, writeJson } from "@/utils/safe";
 import { cn } from "@/utils/cn";
 import {
   APPLY_ORDER, CHUNKS, EXTRAS, F0_DETECTORS, RvcDevice, RvcInfo, RvcSettings, RvcStatus, bestGpu, browserDeviceId,
-  chunkMs, deviceKey, pickInput, pickOutput, readSocketFrame, rvcExportOnnx, rvcImportModel, rvcInfo, rvcPickServer,
+  chunkMs, createBusyStore, deviceKey, pickInput, pickOutput, readSocketFrame, rvcExportOnnx, rvcImportModel, rvcInfo, rvcPickServer,
   rvcSet, rvcStart, rvcStatus, rvcStop, sanitizeRvcSaved, slotSwitchValue, socketUrl,
 } from "@/utils/rvc";
 
 const STORE_KEY = "voicemod-studio-rvc-v1";
+// вне компонента: долгая операция не должна «забываться», если уйти на другую вкладку и вернуться
+const jobs = createBusyStore();
 
 export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boolean; onStopBuiltin: () => Promise<void> }) {
   const [saved, setSaved] = useState(() => sanitizeRvcSaved(readJson(STORE_KEY)));
@@ -24,13 +26,13 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
 
   const [status, setStatus] = useState<RvcStatus | null>(null);
   const [info, setInfo] = useState<RvcInfo | null>(null);
-  const [busy, setBusy] = useState("");
+  const busy = useSyncExternalStore(jobs.subscribe, jobs.get);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [presetName, setPresetName] = useState("");
 
   const run = useCallback(async (label: string, job: () => Promise<void>) => {
-    setBusy(label);
+    jobs.set(label);
     setError("");
     setNote("");
     try {
@@ -38,7 +40,7 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
     } catch (e) {
       setError(errorText(e));
     } finally {
-      setBusy("");
+      jobs.set("");
     }
   }, []);
 
@@ -71,12 +73,21 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
     return () => { alive = false; clearInterval(t); };
   }, [reachable, loaded]);
 
+  const wasBusy = useRef(!!busy);
+  useEffect(() => {
+    if (wasBusy.current && !busy && reachable) void rvcInfo().then(setInfo, () => {});
+    wasBusy.current = !!busy;
+  }, [busy, reachable]);
+
   // пока пользователь не выбрал сам, берётся лучшая видеокарта из тех, что видит сервер
   useEffect(() => {
     if (!info || savedRef.current.gpuChosen) return;
     const gpu = bestGpu(info.gpus);
     if (gpu !== savedRef.current.settings.gpu) update({ settings: { ...savedRef.current.settings, gpu } });
   }, [info, update]);
+
+  const builtinRef = useRef(builtinRunning);
+  builtinRef.current = builtinRunning;
 
   // встроенный голос запустили (кнопкой в шапке): поток сервера выключает App, здесь меняются только кнопки
   useEffect(() => {
@@ -104,11 +115,12 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
     return flushing.current;
   }, []);
 
-  const applyAll = async (settings: RvcSettings) => {
+  // значение читается перед каждой отправкой: ползунок, сдвинутый во время загрузки, не откатывается назад
+  const applyAll = async () => {
     await flushing.current;
     pending.current.clear();
     let last: RvcInfo | null = null;
-    for (const key of APPLY_ORDER) last = await rvcSet(key, settings[key]);
+    for (const key of APPLY_ORDER) last = await rvcSet(key, savedRef.current.settings[key]);
     setInfo(last);
   };
 
@@ -118,17 +130,17 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
     update({ settings: { ...savedRef.current.settings, [key]: value } });
     if (!info || active === null) return; // применится при выборе модели
     if (key === "gpu") {
-      void run("Переключаю устройство вычислений…", () => applyAll(savedRef.current.settings));
+      void run("Переключаю устройство вычислений…", () => applyAll());
       return;
     }
     pending.current.set(key, value);
     void flush();
   };
 
-  const selectModel = (slot: number, settings = savedRef.current.settings) =>
+  const selectModel = (slot: number) =>
     run("Загружаю модель…", async () => {
       await rvcSet("modelSlotIndex", slotSwitchValue(slot));
-      await applyAll(settings);
+      await applyAll();
     });
 
   const input = info ? pickInput(info.inputs, saved.input) : undefined;
@@ -140,21 +152,26 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
     run("Запускаю поток…", async () => {
       if (!input || !output || active === null) return;
       await onStopBuiltin();
-      await applyAll(savedRef.current.settings);
+      await applyAll();
       await rvcSet("enableServerAudio", 1);
       await rvcSet("serverAudioSampleRate", 48000);
       await rvcSet("serverInputDeviceId", input.index);
       await rvcSet("serverOutputDeviceId", output.index);
       await rvcSet("serverMonitorDeviceId", monitor?.index ?? -1);
+      // пока грузилась модель, могли запустить встроенный голос — тогда AI-поток не включаем
+      if (builtinRef.current) return;
       setInfo(await rvcSet("serverAudioStated", 1));
+      if (builtinRef.current) setInfo(await rvcSet("serverAudioStated", 0));
     });
   const stopStream = () => run("Останавливаю поток…", async () => setInfo(await rvcSet("serverAudioStated", 0)));
 
   const changeDevice = (field: "input" | "output" | "monitor", key: string) => {
     update({ [field]: key });
     if (!streaming || !info) return;
-    const list = field === "input" ? info.inputs : info.outputs;
-    const index = list.find((d) => deviceKey(d) === key)?.index ?? -1;
+    const index = field === "input" ? pickInput(info.inputs, key)?.index
+      : field === "output" ? pickOutput(info.outputs, key)?.index
+      : info.outputs.find((d) => deviceKey(d) === key)?.index ?? -1;
+    if (index === undefined) return void stopStream();
     const setting = { input: "serverInputDeviceId", output: "serverOutputDeviceId", monitor: "serverMonitorDeviceId" }[field];
     void run("Меняю устройство…", async () => setInfo(await rvcSet(setting, index)));
   };
@@ -194,10 +211,22 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
     const settings = { ...preset.settings, gpu: savedRef.current.settings.gpu };
     update({ settings });
     const model = info?.models.find((m) => m.name === preset.model);
-    if (model) void selectModel(model.slot, settings);
-    else if (info && active !== null) void run("Применяю пресет…", () => applyAll(settings));
+    if (model) void selectModel(model.slot);
+    else if (info && active !== null) void run("Применяю пресет…", applyAll);
     if (preset.model && info && !model) setError(`Модель «${preset.model}» не найдена на сервере — применены только параметры.`);
   };
+
+  const exportOnnx = () =>
+    run("Экспортирую в ONNX…", async () => {
+      let path: string | null;
+      try {
+        path = await rvcExportOnnx();
+      } finally {
+        // при экспорте сервер пересоздаёт модель и сбрасывает TUNE, INDEX и Protect — возвращаем свои
+        await applyAll();
+      }
+      if (path) setNote(`ONNX-модель сохранена: ${path}. Чтобы использовать её, добавьте этот файл кнопкой «➕ Добавить».`);
+    });
 
   const processed = info?.inputs.filter((d) => detectProcessor(d.name)) ?? [];
   const gpu = info?.gpus.find((g) => g.id === s.gpu);
@@ -216,7 +245,9 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
             Указать папку сервера
           </Btn>
           {reachable || status?.owned ? (
-            <Btn variant="danger" disabled={locked} onClick={() => void run("Останавливаю сервер…", async () => { await rvcStop(); await refresh(); })}>
+            <Btn variant="danger" disabled={locked} onClick={() => void run("Останавливаю сервер…", async () => {
+              try { await rvcStop(); } finally { await refresh(); }
+            })}>
               Остановить сервер
             </Btn>
           ) : (
@@ -277,7 +308,7 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
             </div>
             <div className="mt-3">
               <Btn disabled={locked || active === null || !!info.models.find((m) => m.slot === active)?.isOnnx}
-                onClick={() => void run("Экспортирую в ONNX…", async () => { const path = await rvcExportOnnx(); if (path) setNote(`ONNX-модель сохранена: ${path}. Чтобы использовать её, добавьте этот файл кнопкой «➕ Добавить».`); })}>
+                onClick={() => void exportOnnx()}>
                 Экспорт в ONNX
               </Btn>
             </div>
@@ -427,7 +458,7 @@ function useLevels(active: boolean, inputName: string, outputName: string) {
       const cable = /cable.*input/i.test(outputName)
         ? all.find((d) => /cable.*output/i.test(d.label) && d.deviceId !== "default" && d.deviceId !== "communications")?.deviceId
         : undefined;
-      if (mic) await listen(mic, "input");
+      if (mic) await listen(mic, "input").catch(() => {});
       if (cable) await listen(cable, "output");
     })().catch(() => {}); // индикаторы необязательны: без них поток идёт как обычно
     return () => {

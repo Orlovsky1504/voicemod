@@ -210,6 +210,23 @@ export function readSocketFrame(data: unknown): SocketStep {
   }
 }
 
+/** Название текущей долгой операции, общее для всех появлений панели (для useSyncExternalStore). */
+export function createBusyStore() {
+  let label = "";
+  const listeners = new Set<() => void>();
+  return {
+    get: () => label,
+    set: (next: string) => {
+      label = next;
+      listeners.forEach((l) => l());
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
 // ---- команды оболочки ----
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
