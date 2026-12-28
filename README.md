@@ -27,6 +27,10 @@
 
 Нейросетевые голоса работают через сервер **MMVCServerSIO** из [w-okada/voice-changer](https://github.com/w-okada/voice-changer) (MIT). Python 3.10, PyTorch и CUDA уже внутри него, в .exe приложения они не входят.
 
+**Облегчённая сборка (≈240 МБ вместо 3,3 ГБ):** GitHub → Actions → «Lite RVC server» → артефакт `MMVCServerSIO-lite-directml`, либо соберите сами: `python scripts/build-lite-rvc.py`. Видеокарта работает через DirectML с моделями `.onnx`; модели `.pth` считаются на процессоре, поэтому переведите их кнопкой «Экспорт в ONNX». Базовые модели при первом запуске сервер по-прежнему докачивает сам.
+
+Официальная сборка (нужна для расчёта `.pth` на NVIDIA):
+
 1. Скачайте `MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a.zip` (≈3,3 ГБ) с [Hugging Face](https://huggingface.co/wok000/vcclient000/tree/main) и распакуйте. Для карт без CUDA есть сборка `onnxdirectML-cuda`.
 2. Приложение → **AI-голоса** → «Указать папку сервера» → «Запустить сервер». Первый запуск долгий: сервер докачивает базовые модели.
 3. «➕ Добавить» — выберите модель `.pth` и, если есть, `.index`. Нажмите на модель.

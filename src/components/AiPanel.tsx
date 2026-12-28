@@ -8,7 +8,7 @@ import { cn } from "@/utils/cn";
 import {
   APPLY_ORDER, CHUNKS, EXTRAS, F0_DETECTORS, RvcDevice, RvcInfo, RvcSettings, RvcStatus, bestGpu, browserDeviceId,
   chunkMs, createBusyStore, deviceKey, pickInput, pickOutput, readSocketFrame, rvcExportOnnx, rvcImportModel, rvcInfo, rvcPickServer,
-  rvcSet, rvcStart, rvcStatus, rvcStop, sanitizeRvcSaved, slotSwitchValue, socketUrl,
+  rvcSet, rvcStart, rvcStatus, rvcStop, sanitizeRvcSaved, serverGpus, slotSwitchValue, socketUrl,
 } from "@/utils/rvc";
 
 const STORE_KEY = "voicemod-studio-rvc-v1";
@@ -79,12 +79,14 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
     wasBusy.current = !!busy;
   }, [busy, reachable]);
 
+  const directml = !!status?.directml;
+
   // пока пользователь не выбрал сам, берётся лучшая видеокарта из тех, что видит сервер
   useEffect(() => {
     if (!info || savedRef.current.gpuChosen) return;
-    const gpu = bestGpu(info.gpus);
+    const gpu = bestGpu(serverGpus(info.gpus, directml));
     if (gpu !== savedRef.current.settings.gpu) update({ settings: { ...savedRef.current.settings, gpu } });
-  }, [info, update]);
+  }, [info, directml, update]);
 
   const builtinRef = useRef(builtinRunning);
   builtinRef.current = builtinRunning;
@@ -229,7 +231,9 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
     });
 
   const processed = info?.inputs.filter((d) => detectProcessor(d.name)) ?? [];
-  const gpu = info?.gpus.find((g) => g.id === s.gpu);
+  const gpus = serverGpus(info?.gpus ?? [], directml);
+  const gpu = gpus.find((g) => g.id === s.gpu);
+  const activeIsPth = info?.models.find((m) => m.slot === active)?.isOnnx === false;
   const overload = inferenceMs !== null && inferenceMs > chunkMs(s.serverReadChunkSize);
   const locked = !!busy;
 
@@ -237,7 +241,7 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
     <div className="space-y-4">
       <Card
         title="Сервер AI-голосов (RVC)"
-        subtitle="MMVCServerSIO из проекта w-okada/voice-changer: Python, PyTorch и CUDA уже внутри него"
+        subtitle="MMVCServerSIO из проекта w-okada/voice-changer: подходит официальная сборка или облегчённая (lite, DirectML)"
         right={<Badge tone={reachable ? "ok" : status?.owned ? "warn" : "neutral"}>{reachable ? "работает" : status?.owned ? "загружается…" : "остановлен"}</Badge>}
       >
         <div className="flex flex-wrap gap-2">
@@ -257,10 +261,10 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
           )}
         </div>
         <p className="mt-3 break-all text-xs text-zinc-500">
-          {status?.exePath ?? "Скачайте MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a.zip с huggingface.co/wok000/vcclient000, распакуйте и укажите эту папку."}
+          {status?.exePath ?? "Распакуйте облегчённую сборку MMVCServerSIO_lite_directml.7z (как получить — в docs/AI-ГОЛОСА.md) и укажите эту папку."}
         </p>
         {status?.owned && !reachable && (
-          <Notice className="mt-3">Первый запуск может идти несколько минут: сервер скачивает базовые модели. Его собственное окно можно свернуть, но не закрывать — вместе с ним выключится сервер.</Notice>
+          <Notice className="mt-3">Первый запуск может идти несколько минут: сервер скачивает базовые модели. У официальной сборки есть своё окно: его можно свернуть, но не закрывать — вместе с ним выключится сервер.</Notice>
         )}
         {reachable && (
           <Notice tone="warn" className="mt-3">MMVCServerSIO принимает подключения со всей локальной сети. Если Windows спросит про брандмауэр, не разрешайте доступ в общественных сетях.</Notice>
@@ -312,6 +316,9 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
                 Экспорт в ONNX
               </Btn>
             </div>
+            {directml && activeIsPth && (
+              <Notice tone="warn" className="mt-2">Эта сборка считает модели .pth на процессоре. Нажмите «Экспорт в ONNX» и добавьте полученный файл — он пойдёт на видеокарту.</Notice>
+            )}
           </Card>
 
           <Card title="Звук" subtitle="Микрофон и вывод открывает сам сервер. В Discord / игре выберите микрофоном CABLE Output">
@@ -348,7 +355,7 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
         </>
       )}
 
-      <Card title="Параметры" subtitle={gpu ? `${gpu.name} (${(gpu.memory / 1073741824).toFixed(0)} ГБ)` : info && !info.gpus.length ? "CUDA-видеокарта не найдена — расчёт на процессоре" : undefined}>
+      <Card title="Параметры" subtitle={gpu ? (gpu.memory ? `${gpu.name} (${(gpu.memory / 1073741824).toFixed(0)} ГБ)` : gpu.name) : info && !gpus.length ? "CUDA-видеокарта не найдена — расчёт на процессоре" : undefined}>
         <div className="grid gap-4 sm:grid-cols-2">
           <Slider label="GAIN in" value={s.serverInputAudioGain} min={0} max={4} step={0.1} digits={1} defaultValue={1} unit="×" onChange={(v) => change("serverInputAudioGain", v)} />
           <Slider label="GAIN out" value={s.serverOutputAudioGain} min={0} max={4} step={0.1} digits={1} defaultValue={1} unit="×" onChange={(v) => change("serverOutputAudioGain", v)} />
@@ -358,13 +365,13 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
           <Slider label="S.Thresh (порог тишины)" value={s.silentThreshold} min={0} max={0.01} step={0.00001} digits={5} defaultValue={0.00001} hint="Тише порога — тишина на выходе: простое шумоподавление в паузах" onChange={(v) => change("silentThreshold", v)} />
           <Field label="Определение высоты голоса (F0)">
             <Select value={s.f0Detector} onChange={(v) => change("f0Detector", v)}>
-              {F0_DETECTORS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+              {F0_DETECTORS.filter((f) => !directml || f.id !== "crepe").map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
             </Select>
           </Field>
           <Field label="Вычисления">
             <Select value={String(s.gpu)} onChange={(v) => { update({ gpuChosen: true }); change("gpu", Number(v)); }}>
               <option value="-1">Процессор (медленно)</option>
-              {info?.gpus.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              {gpus.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
             </Select>
           </Field>
           <Field label="CHUNK (блок)" hint="Меньше — меньше задержка, но выше нагрузка">

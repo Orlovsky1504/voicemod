@@ -49,6 +49,8 @@ pub struct RvcStatus {
     reachable: bool,
     port: u16,
     log_tail: String,
+    /// Сборка сервера с ONNX Runtime DirectML: видеокарты он не перечисляет, но считать на них умеет.
+    directml: bool,
 }
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -62,6 +64,10 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn is_server_exe(path: &Path) -> bool {
     path.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(EXE)) && path.is_file()
+}
+
+fn has_directml(exe: &Path) -> bool {
+    exe.parent().is_some_and(|d| d.join("onnxruntime").join("capi").join("DirectML.dll").is_file())
 }
 
 /// Ищет сервер в выбранной папке и на один уровень глубже (архив часто распаковывают в подпапку).
@@ -104,8 +110,10 @@ fn tail(path: &Path, max: u64) -> String {
 
 #[tauri::command(async)]
 pub fn rvc_status(app: AppHandle) -> RvcStatus {
+    let exe = saved_exe(&app);
     RvcStatus {
-        exe_path: saved_exe(&app).map(|p| p.to_string_lossy().into_owned()),
+        directml: exe.as_deref().is_some_and(has_directml),
+        exe_path: exe.map(|p| p.to_string_lossy().into_owned()),
         owned: child_alive(&app.state::<RvcState>()),
         reachable: http::port_open(PORT),
         port: PORT,

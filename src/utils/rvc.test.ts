@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  APPLY_ORDER, DEFAULT_RVC, bestGpu, browserDeviceId, createBusyStore, parseInfo, pickInput, pickOutput, readSocketFrame,
+  APPLY_ORDER, DEFAULT_RVC, bestGpu, browserDeviceId, serverGpus, createBusyStore, parseInfo, pickInput, pickOutput, readSocketFrame,
   sanitizeRvcSaved, slotSwitchValue,
 } from "@/utils/rvc";
 
@@ -74,5 +74,17 @@ describe("занятость панели AI-голосов", () => {
     off();
     store.set("x");
     expect(seen).toEqual([""]);
+  });
+});
+
+describe("serverGpus", () => {
+  it("в сборке DirectML предлагает адаптеры вместо пустого списка CUDA", () => {
+    expect(serverGpus([], true).map((g) => g.id)).toEqual([0, 1]);
+    expect(bestGpu(serverGpus([], true))).toBe(0);
+  });
+  it("не трогает список CUDA и обычную сборку без видеокарты", () => {
+    const cuda = [{ id: 0, name: "a", memory: 4 }];
+    expect(serverGpus(cuda, true)).toBe(cuda);
+    expect(serverGpus([], false)).toEqual([]);
   });
 });

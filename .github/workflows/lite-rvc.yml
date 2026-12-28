@@ -1,0 +1,33 @@
+name: Lite RVC server
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [lite-rvc]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Build
+        run: python scripts/build-lite-rvc.py --work lite-build
+      - name: Smoke test (тот же архив, что получит пользователь)
+        run: |
+          7z x lite-build/MMVCServerSIO_lite_directml.7z -olite-test
+          python scripts/smoke-lite-rvc.py lite-test/MMVCServerSIO
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MMVCServerSIO-lite-directml
+          path: lite-build/MMVCServerSIO_lite_directml.7z
+          compression-level: 0
+          if-no-files-found: error

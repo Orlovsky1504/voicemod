@@ -8,6 +8,7 @@ export interface RvcStatus {
   reachable: boolean;
   port: number;
   logTail: string;
+  directml?: boolean;
 }
 
 export interface RvcModel { slot: number; name: string; hasIndex: boolean; isOnnx: boolean; samplingRate: number }
@@ -155,6 +156,15 @@ export function parseInfo(raw: unknown): RvcInfo {
 /** Самая «большая» CUDA-видеокарта; -1 — считать на процессоре. */
 export function bestGpu(gpus: RvcGpu[]): number {
   return gpus.reduce<RvcGpu | null>((best, g) => (!best || g.memory > best.memory ? g : best), null)?.id ?? -1;
+}
+
+/**
+ * Список видеокарт сервер берёт из CUDA. В сборке с DirectML он пуст, хотя считать на видеокарте можно:
+ * тогда предлагаются номера адаптеров DirectX (на ноутбуках дискретная карта часто вторая).
+ */
+export function serverGpus(gpus: RvcGpu[], directml: boolean): RvcGpu[] {
+  if (gpus.length || !directml) return gpus;
+  return [0, 1].map((id) => ({ id, name: `Видеокарта ${id + 1} (DirectML)`, memory: 0 }));
 }
 
 /** Устойчивое имя устройства: одно и то же имя встречается в MME, DirectSound и WASAPI. */

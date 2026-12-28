@@ -1,5 +1,9 @@
 # Changelog
 
+## Не выпущено
+
+- **Облегчённый сервер AI-голосов**: около 240 МБ вместо 3,3 ГБ (`scripts/build-lite-rvc.py`, PyTorch CPU + ONNX Runtime DirectML). Приложение предлагает для него выбор видеокарты DirectML и подсказывает экспортировать `.pth` в ONNX.
+
 ## v1.19.0 — AI-голоса (RVC) в Windows-приложении
 
 - **Новый раздел «AI-голоса»**: запуск и остановка MMVCServerSIO (w-okada/voice-changer 1.5.3.x), галерея моделей, добавление `.pth`/`.onnx` + `.index`, GAIN in/out, TUNE, INDEX, Protect, S.Thresh, F0 (rmvpe, harvest, dio, crepe, fcpe), CHUNK, EXTRA, выбор CUDA-видеокарты, микрофон → VB-CABLE с прослушиванием, пресеты, экспорт в ONNX, уровни и время обработки (WebSocket).
