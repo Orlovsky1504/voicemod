@@ -1028,10 +1028,12 @@ export default function App() {
   // шум эфира идёт и при молчащем микрофоне — тогда на выходе не тишина, а шипение и треск
   const airNoise = airNoiseOn(params, bypass);
   // сохранённое устройство, которого сейчас нет в системе (только когда список устройств уже получен с названиями)
-  const gone = (list: MediaDeviceInfo[], id: string) => !!id && id !== "default" && id !== "communications" && list.some((d) => d.label) && !list.some((d) => d.deviceId === id);
+  const gone = (list: MediaDeviceInfo[], id: string, known = list.some((d) => d.label)) => !!id && id !== "default" && id !== "communications" && known && !list.some((d) => d.deviceId === id);
+  // названия получены хоть у одного устройства — доступ к микрофону есть, и пустой список микрофонов значит «их нет»
+  const devicesKnown = [...devices.inputs, ...devices.outputs].some((d) => d.label);
   // названия получены (значит, списку можно верить), а микрофона среди устройств записи нет
-  const noMicrophone = !running && [...devices.inputs, ...devices.outputs].some((d) => d.label) && physicalInputs(devices.inputs).length === 0;
-  const inputMissing = gone(devices.inputs, inputId);
+  const noMicrophone = !running && devicesKnown && physicalInputs(devices.inputs).length === 0;
+  const inputMissing = gone(devices.inputs, inputId, devicesKnown);
   const outputMissing = gone(devices.outputs, outputId);
 
   // подсказка и пункт меню значка в трее показывают, работает ли голос
@@ -1278,7 +1280,9 @@ export default function App() {
           bypass={bypass}
           micLabel={micName}
           // и до запуска: сохранённого микрофона нет — схема называет запасной, а не выдаёт его за выбранный
-          backupMic={running ? backupMic && !recovering : inputMissing}
+          backupMic={running ? backupMic && !recovering : inputMissing && !noMicrophone}
+          noMicrophone={noMicrophone}
+          unchecked={!running && !devices.outputs.some((d) => d.label)}
           appMicLabel={appMicLabel}
           routeKind={chainRoute}
           muted={muted}
@@ -1364,6 +1368,7 @@ export default function App() {
                 monitor={monitor}
                 nativeCapture={running ? eng.captureMode === "native" : nativeAvail && nativeCapture && !nsEff}
                 inputs={devices.inputs}
+                devicesKnown={devicesKnown}
                 postOn={postOn}
                 setPostOn={setPostOn}
                 postId={postId}

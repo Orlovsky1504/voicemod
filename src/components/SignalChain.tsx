@@ -19,6 +19,10 @@ interface Props {
   micLabel: string;
   /** Это не выбранный микрофон, а запасной (выбранный не подключён). */
   backupMic?: boolean;
+  /** В системе нет ни одного микрофона. */
+  noMicrophone?: boolean;
+  /** Устройства вывода ещё не названы (нет доступа к микрофону): есть ли кабель, неизвестно. */
+  unchecked?: boolean;
   /** Что выбирать микрофоном в Discord/OBS (парное устройство кабеля). */
   appMicLabel: string;
   /** Куда голос уходит на самом деле: в кабель, в обычное устройство вывода или только в тест. */
@@ -70,7 +74,7 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false, backupMic = false, silent = false, airNoise = false }: Props) {
+export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false, backupMic = false, silent = false, airNoise = false, noMicrophone = false, unchecked = false }: Props) {
   // зелёные стрелки — только пока голос действительно проходит
   const quiet = running && !muted && silent;
   const flow = running && !muted && !quiet;
@@ -82,7 +86,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
   return (
     <div className="mb-5 rounded-2xl border border-white/[0.08] bg-ink-800/60 p-3">
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        <Node icon="🎙" title={micLabel || "Микрофон"} sub={quiet ? "тишина с микрофона" : backupMic ? "запасной микрофон" : "источник"} tone={quiet || backupMic ? "warn" : running ? "on" : "idle"} wide />
+        <Node icon="🎙" title={noMicrophone ? "Микрофон" : micLabel || "Микрофон"} sub={noMicrophone ? "не найден" : quiet ? "тишина с микрофона" : backupMic ? "запасной микрофон" : "источник"} tone={noMicrophone || quiet || backupMic ? "warn" : running ? "on" : "idle"} wide />
         {pre.map((e) => (
           <div key={e.id} className="flex shrink-0 items-center gap-2">
             <Arrow on={flow} />
@@ -107,7 +111,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
         ) : !running && cableMissing ? (
           <Node icon="🔌" title="Кабель не найден" sub={`установите ${hostOs() === "windows" ? "VB-CABLE" : cableGuide().sink}`} tone="idle" wide />
         ) : (
-          <Node icon="🔌" title={appMicLabel || cableGuide().mic} sub="виртуальный микрофон" tone={running ? "on" : "idle"} wide />
+          <Node icon="🔌" title={appMicLabel || cableGuide().mic} sub={unchecked ? "кабель ещё не проверен" : "виртуальный микрофон"} tone={running ? "on" : "idle"} wide />
         )}
         {!preview && routeKind !== "speakers" && post.map((e) => (
           <div key={e.id} className="flex shrink-0 items-center gap-2">
