@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { VoiceEngine } from "@/audio/engine";
 import { ClickRecording, MAX_RECORD_SECONDS, RecorderStatus } from "@/audio/clickRecorder";
 import { ClickGateSettings, ClickKind, ClickProfile, MIN_CLICKS, chainSignature, describeChain } from "@/audio/clickProfile";
+import { ReplacedSamples, rememberReplaced } from "@/audio/replacedSample";
 import { Badge, Btn, Card, Notice, Slider, Toggle } from "./ui";
 import { hostOs } from "@/utils/platform";
 import { MIC_BUSY_MESSAGE } from "@/audio/startErrors";
@@ -53,6 +54,12 @@ const KIND_INFO: Record<ClickKind, { title: string; icon: string; what: string; 
   },
 };
 
+/**
+ * Образец, который только что заменили или удалили: неудачная перезапись или случайное «Удалить» не должны стоить хорошей
+ * записи. Живёт вне компонента — переживает уход в другой раздел и выгрузку окна в трей, но не перезапуск.
+ */
+let lastReplaced: ReplacedSamples = {};
+
 /** «Спектр» профиля: 64 полосы по 250 Гц (0–16 кГц). Корень — чтобы слабые полосы были видны. */
 function ProfileBars({ profile }: { profile: ClickProfile }) {
   const max = Math.max(...profile.bands, 1e-9);
@@ -87,6 +94,11 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ kind: ClickKind; tone: "ok" | "warn" | "bad"; text: string } | null>(null);
   const [clicks, setClicks] = useState(0);
+  const [replaced, setReplaced] = useState(lastReplaced);
+  const keepReplaced = useCallback((kind: ClickKind, profile: ClickProfile | null) => {
+    lastReplaced = rememberReplaced(lastReplaced, kind, profile);
+    setReplaced(lastReplaced);
+  }, []);
   const rec = useRef<ClickRecording | null>(null);
   const recKindRef = useRef<ClickKind>("key");
   const droppedRef = useRef(onRecordDropped);
@@ -117,6 +129,8 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
     const found = analysis.profiles[kind];
     const profile = found ? { ...found, via: chainSignature(r.captureVia, pre) } : null;
     if (profile) {
+      const previous = settingsRef.current.profiles[kind];
+      if (previous) keepReplaced(kind, previous);
       setSettings({ ...settingsRef.current, profiles: { ...settingsRef.current.profiles, [kind]: profile } });
       const q = qualityOf(profile);
       setResult({
@@ -145,7 +159,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
           : `Профиль не построен: принято ${analysis.accepted[kind]} из ${events} ${plural(events, "события", "событий", "событий")} (нажатие и отпускание считаются отдельно; нужно минимум ${MIN_CLICKS}, записано ${Math.round(seconds)} с). ${hint}${kept}${micNote}`,
       });
     }
-  }, [recKind, setSettings, pre]);
+  }, [recKind, setSettings, pre, keepReplaced]);
 
   const start = async (kind: ClickKind) => {
     if (rec.current || starting) return;
@@ -217,7 +231,16 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
     return () => clearInterval(id);
   }, [recKind, stop]);
 
+  /** Возвращает прежний образец; тот, что стоял сейчас, сам становится «прежним» — нажатие можно отменить. */
+  const restore = (kind: ClickKind) => {
+    const previous = replaced[kind];
+    if (!previous) return;
+    keepReplaced(kind, settings.profiles[kind]);
+    setSettings({ ...settings, profiles: { ...settings.profiles, [kind]: previous } });
+    setResult((r) => (r?.kind === kind ? null : r));
+  };
   const remove = (kind: ClickKind) => {
+    keepReplaced(kind, settings.profiles[kind]);
     setSettings({ ...settings, profiles: { ...settings.profiles, [kind]: null } });
     // «Профиль сохранён…» под удалённым профилем — уже неправда
     setResult((r) => (r?.kind === kind ? null : r));
@@ -292,6 +315,11 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
                 {starting === kind ? "Запускаю…" : profile ? "Перезаписать" : "● Записать"}
               </Btn>
               {profile && <Btn variant="danger" onClick={() => remove(kind)} disabled={recKind !== null}>Удалить</Btn>}
+              {replaced[kind] && (
+                <Btn onClick={() => restore(kind)} disabled={recKind !== null || starting !== null} title={`Образец, который стоял до замены или удаления: ${qualityOf(replaced[kind]!).text}. Хранится до выхода из программы`}>
+                  ↩ Вернуть прежний образец
+                </Btn>
+              )}
             </div>
           )}
           {result && result.kind === kind && !active && <Notice tone={result.tone === "bad" ? "bad" : result.tone === "warn" ? "warn" : "ok"}>
