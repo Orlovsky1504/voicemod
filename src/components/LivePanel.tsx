@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { LatencyInfo, describeLatency } from "@/audio/latency";
+import { createOverloadWatch } from "@/audio/overload";
 import type { RouteKind } from "@/audio/routeKind";
 import { hostOs } from "@/utils/platform";
 import { Badge, Card, Meter, Notice, Spectrum, StatusDot } from "./ui";
@@ -39,6 +40,21 @@ interface Props {
   silent?: boolean;
   /** Включён «Шум эфира»: при молчащем микрофоне на выходе не тишина, а он. */
   airNoise?: boolean;
+  /** Усиление микрофона в приложении, дБ: от него зависит, что советовать при перегрузке. */
+  inputGain?: number;
+}
+
+/** Микрофон слишком громкий — см. overload.ts. */
+function useOverload(getIn: () => number, active: boolean): boolean {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    setOver(false);
+    if (!active) return;
+    const watch = createOverloadWatch();
+    const id = setInterval(() => { if (!document.hidden) setOver(watch.push(getIn(), performance.now())); }, 200);
+    return () => clearInterval(id);
+  }, [getIn, active]);
+  return over;
 }
 
 /** Значок «задержка ≈ N мс»: значения живые (очередь приёмника, вывод), поэтому читаются по таймеру, а не при каждой перерисовке. */
@@ -79,6 +95,7 @@ export function outputMeterLabel(p: { running: boolean; preview?: boolean; route
 /** Постоянная боковая панель: что происходит со звуком прямо сейчас. */
 export function LivePanel(p: Props) {
   const silent = !!p.silent;
+  const overload = useOverload(p.getIn, p.running && !p.muted && !p.recovering);
   const state = !p.running ? (p.busy ? "Запуск…" : "Остановлено") : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : silent ? "Тишина с микрофона" : p.preview ? (p.previewSilent ? "Тест: прослушивание выключено" : "Тест (наушники)") : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : p.backupMic ? "Эфир с запасного микрофона" : "В эфире";
   return (
     <Card
@@ -101,6 +118,11 @@ export function LivePanel(p: Props) {
         <Notice tone="warn" className="mt-3">
           С микрофона приходит полная тишина. Проверьте, не выключен ли он в {hostOs() === "windows" ? "Windows" : "системе"} или кнопкой на гарнитуре, и тот ли микрофон выбран. Если работает шумодав и вы сейчас молчите — это нормально.
           {p.airNoise && " Шкала выхода при этом не на нуле: это «Шум эфира» из настроек голоса, а не микрофон."}
+        </Notice>
+      )}
+      {overload && (
+        <Notice tone="warn" className="mt-3">
+          Сигнал с микрофона очень громкий — голос может искажаться. {(p.inputGain ?? 0) > 0 ? "Убавьте «Усиление микрофона» в разделе «Маршрут»." : `Убавьте громкость микрофона в ${hostOs() === "windows" ? "Windows" : "системе"} или отодвиньте его.`}
         </Notice>
       )}
       {p.running && p.monitorWarn && <Notice tone="warn" className="mt-3">{p.monitorWarn}</Notice>}

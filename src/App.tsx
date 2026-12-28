@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { VoiceEngine, listDevices, ensureDeviceLabels, DeviceLists } from "@/audio/engine";
-import { DEFAULT_PARAMS, PRESETS, VoiceParams, airNoiseOn, matchPreset } from "@/audio/presets";
+import { DEFAULT_PARAMS, PRESETS, VoiceParams, airNoiseOn, matchPreset, soundsSame } from "@/audio/presets";
 import {
   ExternalEntry,
   decideNoiseSuppression,
@@ -103,6 +103,7 @@ export default function App() {
   const previewRef = useRef(false);
   const [params, setParams] = useState<VoiceParams>(initial.params);
   const [presetId, setPresetId] = useState<string | null>(initial.presetId);
+  const [customParams, setCustomParams] = useState(initial.customParams);
   const [bypass, setBypass] = useState(false);
   const [muted, setMuted] = useState(false);
   const [monitor, setMonitor] = useState(false);
@@ -374,12 +375,12 @@ export default function App() {
   }, []);
   useEffect(() => {
     pendingSave.current = {
-      params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain,
+      params, presetId, customParams, inputId, outputId, monitorId, noiseSuppression, inputGain,
       external, postCaptureOn: postOn, postCaptureId: postId, monitorPost, virtualOnly, nativeCapture, directEngine, autoStartVoice, closeToTray, clickGate,
     };
     const id = window.setTimeout(flushSave, 300);
     return () => window.clearTimeout(id);
-  }, [flushSave, params, presetId, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture, directEngine, autoStartVoice, closeToTray, clickGate]);
+  }, [flushSave, params, presetId, customParams, inputId, outputId, monitorId, noiseSuppression, inputGain, external, postOn, postId, monitorPost, virtualOnly, nativeCapture, directEngine, autoStartVoice, closeToTray, clickGate]);
   useEffect(() => {
     const onHide = () => { if (document.visibilityState !== "visible") flushSave(); };
     window.addEventListener("pagehide", flushSave);
@@ -980,7 +981,10 @@ export default function App() {
   // что сделает крестик на самом деле: без значка в трее окно не прячется, даже если переключатель включён
   const hidesToTray = closeToTray && shell?.trayAvailable !== false;
 
+  // подобранное вручную запоминается перед заменой: случайный клик по пресету не должен стирать настройки без возврата
+  const keepCustom = () => { if (matchPreset(params, presetId) === null) setCustomParams(params); };
   const applyPreset = (id: string) => {
+    keepCustom();
     const p = PRESETS.find((x) => x.id === id)!;
     setPresetId(id);
     setParams({ ...DEFAULT_PARAMS, ...p.params, outGain: params.outGain });
@@ -992,7 +996,8 @@ export default function App() {
     setParams(p);
     setPresetId(matchPreset(p, presetId));
   };
-  const resetAll = () => { setParams({ ...DEFAULT_PARAMS }); setPresetId("original"); };
+  const resetAll = () => { keepCustom(); setParams({ ...DEFAULT_PARAMS }); setPresetId("original"); };
+  const restoreCustom = customParams && !soundsSame(customParams, params) ? () => onParams(customParams) : undefined;
 
   const getSpectrum = useCallback(() => eng.getSpectrum(), [eng]);
   const getIn = useCallback(() => eng.getLevels().input, [eng]);
@@ -1301,7 +1306,7 @@ export default function App() {
 
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_280px] lg:grid-cols-[minmax(0,1fr)_340px]">
           <main className="min-w-0">
-            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} bypass={bypass} running={running} muted={muted} onEnableEffects={() => setBypass(false)} />}
+            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} onRestore={restoreCustom} bypass={bypass} running={running} muted={muted} onEnableEffects={() => setBypass(false)} />}
             {tab === "clicks" && (
               <ClickPanel running={running} recovering={recovering} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputIdEff} getClicks={getGateClicks} native={nativeCapture && !nsEff} noiseSuppression={nsEff} pre={preIds} onRecordStart={forgetDroppedRec} onRecordDropped={setDroppedRec} />
             )}
@@ -1416,6 +1421,7 @@ export default function App() {
           {/* с 900 px панель сбоку: в минимальном окне программы (960 px) она уезжала в самый низ, и ни уровней, ни статуса не было видно */}
           <aside className="min-[900px]:sticky min-[900px]:top-[calc(var(--header-h,68px)+16px)] min-[900px]:self-start">
             <LivePanel
+              inputGain={inputGain}
               recovering={recovering}
               running={running}
               busy={busy}
