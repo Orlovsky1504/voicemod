@@ -259,8 +259,8 @@ export function RoutePanel(p: Props) {
               </div>
             ) : (
               <Notice tone="warn">
-                Браузеры на Chromium (Chrome, Edge) открывают микрофон в raw-режиме, поэтому Equalizer APO на микрофоне <b>не применяется</b> и голос
-                уходит дальше без обработки эквалайзера. Варианты: Windows-приложение Voicemod Studio (читает микрофон в обычном режиме) либо в
+                Браузеры на Chromium (Chrome, Edge) открывают микрофон в raw-режиме, поэтому Equalizer APO, если он стоит на этом микрофоне, здесь{" "}
+                <b>не применяется</b>. Варианты: Windows-приложение Voicemod Studio (читает микрофон в обычном режиме) либо в
                 Equalizer APO Configurator → «Troubleshooter options» → «Install as LFX/GFX» для микрофона.
               </Notice>
             )}

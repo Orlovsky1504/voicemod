@@ -1056,6 +1056,19 @@ export default function App() {
   const appMicLabel = routeKind === "speakers" ? "" : isVirtualLabel(sinkName) ? pairedMicName(sinkName) : "";
 
   const recovering = running && eng.recovering;
+
+  // В браузере голос живёт только вместе со вкладкой: случайный Ctrl+W молча обрывал его в Discord. Тест в наушниках
+  // никому не слышен — его закрытию не мешаем. В Windows-приложении окно уходит в трей, спрашивать не о чем.
+  const tabHoldsVoice = !desktop && running && !preview;
+  useEffect(() => {
+    if (!tabHoldsVoice) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = ""; // старые Chromium спрашивают только так
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [tabHoldsVoice]);
   // выбранного микрофона нет и голос берётся с другого — это видно везде, где пишется «всё работает»
   const backupMic = running && !!eng.missingMicId;
   // по факту, а не по переключателю: и без строгого режима голос может идти в кабель
