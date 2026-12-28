@@ -88,7 +88,10 @@ export function Slider({
   inactive?: boolean;
   onChange: (v: number) => void;
 }) {
-  const pct = ((value - min) / (max - min)) * 100;
+  const toPct = (v: number) => ((v - min) / (max - min)) * 100;
+  const pct = toPct(value);
+  // ползунок с нулём посередине (тон, громкость) закрашивается от нуля: раньше «0,0 дБ» выглядел как две трети громкости
+  const zero = min < 0 && max > 0 ? toPct(0) : 0;
   const shownText = ruNumber(value, digits);
   // «+» только если после округления значение действительно положительное (иначе «+0.0»)
   const plus = min < 0 && Number(value.toFixed(digits)) > 0;
@@ -111,7 +114,7 @@ export function Slider({
         value={value}
         aria-label={label}
         aria-valuetext={`${plus ? "+" : ""}${shownText}${unit}`}
-        style={{ ["--pct" as string]: `${pct}%` }}
+        style={{ ["--from" as string]: `${Math.min(zero, pct)}%`, ["--to" as string]: `${Math.max(zero, pct)}%` }}
         onChange={(e) => onChange(parseFloat(e.target.value))}
         onDoubleClick={() => onChange(defaultValue ?? (min < 0 && max > 0 ? 0 : min))}
       />

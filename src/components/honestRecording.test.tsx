@@ -22,3 +22,18 @@ describe("для программ чтения с экрана", () => {
     expect(renderToStaticMarkup(<Btn>x</Btn>)).not.toContain("aria-pressed");
   });
 });
+
+describe("ползунок с нулём посередине закрашивается от нуля", () => {
+  const style = (value: number, min: number, max: number) =>
+    renderToStaticMarkup(<Slider label="x" value={value} min={min} max={max} onChange={() => {}} />).match(/style="([^"]*)"/)![1];
+
+  it("на нуле закраски нет, ниже нуля — слева от него", () => {
+    expect(style(0, -12, 12)).toBe("--from:50%;--to:50%");
+    expect(style(-6, -12, 12)).toBe("--from:25%;--to:50%");
+    expect(style(6, -12, 12)).toBe("--from:50%;--to:75%");
+  });
+
+  it("обычный ползунок — от левого края", () => {
+    expect(style(0.25, 0, 1)).toBe("--from:0%;--to:25%");
+  });
+});

@@ -57,7 +57,13 @@ input:focus-visible {
   border-radius: 999px;
   outline: none;
   cursor: pointer;
-  background: linear-gradient(90deg, #6d7cff 0, #22d3ee var(--pct, 50%), rgba(255, 255, 255, 0.09) var(--pct, 50%));
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.09) var(--from, 0%),
+    #6d7cff var(--from, 0%),
+    #22d3ee var(--to, 50%),
+    rgba(255, 255, 255, 0.09) var(--to, 50%)
+  );
 }
 .vm-range::-webkit-slider-thumb {
   -webkit-appearance: none;

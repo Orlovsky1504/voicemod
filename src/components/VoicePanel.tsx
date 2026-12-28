@@ -38,6 +38,8 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, onR
   // идёт ли звук прямо сейчас — только тогда можно писать «идёт»
   const sounding = running && !recovering;
   const later = recovering ? "после восстановления устройства" : "после запуска";
+  // с «Оригиналом» эффекты нечего выключать: «ваш обычный голос, а не выбранный» противоречило само себе
+  const notChosen = presetId === "original" ? "" : ", а не выбранный";
 
   return (
     <div className="space-y-5">
@@ -45,8 +47,8 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, onR
         <Notice tone="warn" className="flex flex-wrap items-center justify-between gap-2">
           <span>
             {muted
-              ? "Эффекты выключены, и микрофон тоже: сейчас идёт тишина. Когда включите микрофон, пойдёт ваш обычный голос, а не выбранный."
-              : `Эффекты выключены: ${sounding ? "сейчас идёт" : `${later} пойдёт`} ваш обычный голос, а не выбранный.`}
+              ? `Эффекты выключены, и микрофон тоже: сейчас идёт тишина. Когда включите микрофон, пойдёт ваш обычный голос${notChosen}.`
+              : `Эффекты выключены: ${sounding ? "сейчас идёт" : `${later} пойдёт`} ваш обычный голос${notChosen}.`}
           </span>
           <Btn className="!px-2.5 !py-1 !text-xs" onClick={onEnableEffects}>Включить эффекты</Btn>
         </Notice>

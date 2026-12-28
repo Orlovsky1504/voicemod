@@ -122,7 +122,7 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
       setResult({
         kind,
         tone: r.otherMic && q.tone === "ok" ? "warn" : q.tone,
-        text: `Профиль сохранён: ${profile.count} из ${events} ${plural(events, "события", "событий", "событий")} использовано, затухание ≈ ${Math.round(profile.decayMs)} мс. ${
+        text: `Профиль сохранён: ${profile.count} из ${events} ${plural(events, "события", "событий", "событий")} использовано (нажатие и отпускание считаются отдельно), затухание ≈ ${Math.round(profile.decayMs)} мс. ${
           q.tone === "ok" ? "" : "Лучше перезаписать в тишине, без голоса и других звуков."
         }${micNote}`,
       });
@@ -172,6 +172,8 @@ export function ClickPanel({ running, recovering = false, busy, settings, setSet
           ? "Микрофон не найден."
           : name === "NotReadableError"
           ? MIC_BUSY_MESSAGE
+          : name === "VirtualMicError"
+          ? (e as Error).message
           : `Не удалось начать запись: ${(e as Error)?.message ?? e}`
       );
     } finally {
