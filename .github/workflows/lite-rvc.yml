@@ -25,6 +25,12 @@ jobs:
         run: |
           7z x lite-build/MMVCServerSIO_lite_directml.7z -olite-test
           python scripts/smoke-lite-rvc.py lite-test/MMVCServerSIO
+      - name: DirectML control
+        if: always()
+        continue-on-error: true
+        run: |
+          pip install onnxruntime-directml==1.13.1 "numpy<2"
+          python scripts/dml-control.py lite-test/MMVCServerSIO/pretrain/content_vec_500.onnx
       - uses: actions/upload-artifact@v4
         with:
           name: MMVCServerSIO-lite-directml

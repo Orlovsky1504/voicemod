@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 
 URL = "http://127.0.0.1:18888"
+PTH = "https://huggingface.co/wok000/vcclient_model/resolve/main/rvc/amitaro_contentvec_256/amitaro48k.pth"
 
 
 def call(path, data=None, headers=None, timeout=600):
@@ -23,11 +24,30 @@ def call(path, data=None, headers=None, timeout=600):
         return json.load(r)
 
 
-def setting(key, val):
+def form(path, fields, file=None):
     b = uuid.uuid4().hex
-    body = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{n}"\r\n\r\n{v}\r\n'
-                   for n, v in (("key", key), ("val", val))) + f"--{b}--\r\n"
-    res = call("/update_settings", body.encode(), {"Content-Type": f"multipart/form-data; boundary={b}"})
+    body = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="{n}"\r\n\r\n{v}\r\n'.encode()
+                    for n, v in fields)
+    if file:
+        body += (f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{file.name}"\r\n\r\n'.encode()
+                 + file.read_bytes() + b"\r\n")
+    return call(path, body + f"--{b}--\r\n".encode(), {"Content-Type": f"multipart/form-data; boundary={b}"})
+
+
+def import_pth(info):
+    """Как кнопка "Добавить" в приложении: свой .pth в свободный слот."""
+    file = Path("sample.pth").resolve()
+    urllib.request.urlretrieve(PTH, file)
+    slot = next(s["slotIndex"] for s in info["modelSlots"] if s.get("voiceChangerType") is None)
+    form("/upload_file", [("filename", file.name)], file)
+    params = {"voiceChangerType": "RVC", "slot": slot, "isSampleMode": False, "sampleId": "",
+              "files": [{"name": file.name, "kind": "rvcModel", "dir": ""}], "params": {}}
+    form("/load_model", [("slot", slot), ("isHalf", "false"), ("params", json.dumps(params))])
+    return next(s for s in call("/info")["modelSlots"] if s["slotIndex"] == slot)
+
+
+def setting(key, val):
+    res = form("/update_settings", [("key", key), ("val", val)])
     if res is None:
         raise RuntimeError(f"сервер не принял {key}={val}")
     return res
@@ -63,7 +83,7 @@ def run(slot, gpu, f0):
 def main():
     home = Path(sys.argv[1]).resolve()
     log = open("smoke-server.log", "w", encoding="utf-8", errors="replace")
-    server = subprocess.Popen([str(home / "MMVCServerSIO.exe"), "-p", "18888", "--https", "false"],
+    server = subprocess.Popen([str(home / "MMVCServerSIO.exe"), "-p", "18888", "--https", "false", "--logLevel", "info"],
                               cwd=home, stdout=log, stderr=log)
     try:
         deadline = time.time() + 1500  # первый запуск скачивает базовые модели
@@ -76,30 +96,30 @@ def main():
                     raise RuntimeError("сервер не поднялся")
                 time.sleep(5)
         print("сервер отвечает; видеокарты CUDA:", info.get("gpus"))
-        slots = [s for s in info["modelSlots"] if s.get("voiceChangerType") == "RVC"]
-        pth = next((s for s in slots if not s["isONNX"]), None)
-        onnx = next((s for s in slots if s["isONNX"]), None)
-        if pth:
-            run(pth, -1, "rmvpe")
-            exported = call("/onnx")
-            if not exported or not exported.get("filename"):
-                raise RuntimeError(f"экспорт в ONNX не удался: {exported}")
-            print("OK: экспорт в ONNX", exported["filename"])
-        if onnx:
-            run(onnx, -1, "rmvpe_onnx")
-            try:
-                run(onnx, 0, "rmvpe_onnx")
-            except Exception as e:  # на машине сборки нет видеокарты, DirectML здесь не показателен
-                print("::warning::DirectML не проверен на этой машине:", e)
-        if not (pth or onnx):
-            raise RuntimeError("сервер не скачал ни одного образца RVC")
+        onnx = next((s for s in info["modelSlots"] if s.get("voiceChangerType") == "RVC" and s["isONNX"]), None)
         if not onnx:
-            print("::warning::образца ONNX нет, путь ONNX не проверен")
+            raise RuntimeError("сервер не скачал образец RVC ONNX")
+        run(onnx, -1, "rmvpe_onnx")
+        pth = import_pth(info)
+        run(pth, -1, "rmvpe")
+        exported = call("/onnx")
+        if not exported or not exported.get("filename"):
+            raise RuntimeError(f"экспорт в ONNX не удался: {exported}")
+        print("OK: экспорт .pth в ONNX:", exported["filename"], flush=True)
+        try:
+            run(onnx, 0, "rmvpe_onnx")
+        except Exception as e:  # на машине сборки нет видеокарты
+            print("::warning::DirectML не проверен на этой машине:", e)
     finally:
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(server.pid)], capture_output=True)
         log.close()
         print("---- конец лога сервера ----")
         print(Path("smoke-server.log").read_text(encoding="utf-8", errors="replace")[-6000:])
+        detail = home / "vcclient.log"
+        if detail.exists():
+            lines = detail.read_text(encoding="utf-8", errors="replace").splitlines()
+            print("---- ошибки из vcclient.log ----")
+            print("\n".join(x[:400] for x in lines if any(w in x for w in ("rror", "xception", "Dml", "DML", "887A")))[-6000:])
 
 
 if __name__ == "__main__":
