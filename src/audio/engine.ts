@@ -1759,7 +1759,11 @@ export class VoiceEngine {
    * раньше сбой глотался, а в интерфейсе оставалось «выбранное» (но не работающее) устройство.
    */
   async setOutputDevice(id: string, remember = true) {
-    if (remember) this.requestedOutputId = id;
+    if (remember) {
+      this.requestedOutputId = id;
+      // оболочка помнит выбор вместе с голосом: по нему окно после выгрузки и запуск из трея решают, было ли устройство заменено
+      this.pushLive();
+    }
     if (!this.running || this.preview || id === this.virtualMicId) return;
     // прямой тракт меняет устройство вывода только перезапуском — его делает интерфейс со всеми своими настройками
     if (this.live) return;

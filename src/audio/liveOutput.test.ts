@@ -38,3 +38,12 @@ describe("подсказка задержки", () => {
     expect(describeLatency(info)).toMatch(/вывод в кабель/);
   });
 });
+
+describe("прямой тракт: выбор «по умолчанию» при пропавшем устройстве запоминается", () => {
+  it("вернувшееся прежнее устройство больше не перезапускает голос", async () => {
+    const e = liveEngine({ requestedOutputId: "hp" });
+    await e.setOutputDevice("");
+    expect(e.requestedOutputId).toBe("");
+    expect(e.liveOutputOutdated([out("default", "Default - Динамики"), out("hp", "Наушники")])).toBe(false);
+  });
+});
