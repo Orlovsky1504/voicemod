@@ -85,7 +85,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
   };
   return (
     <div className="mb-5 rounded-2xl border border-white/[0.08] bg-ink-800/60 p-3">
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap">
         <Node icon="🎙" title={noMicrophone ? "Микрофон" : micLabel || "Микрофон"} sub={noMicrophone ? "не найден" : quiet ? "тишина с микрофона" : backupMic ? "запасной микрофон" : "источник"} tone={noMicrophone || quiet || backupMic ? "warn" : running ? "on" : "idle"} wide />
         {pre.map((e) => (
           <div key={e.id} className="flex shrink-0 items-center gap-2">

@@ -4,7 +4,7 @@ import { Badge, Card, Field, Notice, Select, Slider, Toggle } from "./ui";
 import { NoiseDecision, ProcessorInfo, detectProcessor, getProcessor } from "@/audio/external";
 import type { RouteKind } from "@/audio/routeKind";
 import { SAVED_UNCHECKED_LABEL, devicesUnchecked } from "@/audio/startErrors";
-import { cleanLabel, findVirtualSink, isAliasDevice, isVirtualLabel, monitorHitsVirtualMic, pairedMicName, sinkRef } from "@/audio/virtualMic";
+import { cleanLabel, findVirtualSink, isAliasDevice, isVirtualLabel, monitorHitsVirtualMic, pairedMicName, sinkRef, wouldLoop } from "@/audio/virtualMic";
 
 interface MicProcessing {
   noiseSuppression?: boolean;
@@ -90,7 +90,6 @@ export function RoutePanel(p: Props) {
   const guide = cableGuide(os);
   const normal = useMemo(() => p.mics.filter((d) => !detectProcessor(d.label)), [p.mics]);
   const processed = useMemo(() => p.mics.filter((d) => !!detectProcessor(d.label)), [p.mics]);
-  const suggestion = p.detected ? undefined : processed.find((d) => d.deviceId !== p.inputId && !isAliasDevice(d));
 
   const sinks = useMemo(() => p.outputs.filter((d) => !isAliasDevice(d)), [p.outputs]);
   const virtual = useMemo(() => sinks.filter((d) => isVirtualLabel(d.label)), [sinks]);
@@ -109,6 +108,12 @@ export function RoutePanel(p: Props) {
         ? defaultLabel || "Системный выход по умолчанию"
         : selected ? cleanLabel(selected.label) : found ? cleanLabel(found.label) : "";
   const micForApps = pairedMicName(shown);
+  // микрофон той же программы, в которую идёт голос (VoiceMeeter Output при выходе VoiceMeeter Input), дал бы петлю — не советуем
+  const suggestion = p.detected ? undefined : processed.find((d) => d.deviceId !== p.inputId && !isAliasDevice(d) && !wouldLoop(d.label, shown));
+  // в советах — тот кабель, что реально есть в системе: с одним VoiceMeeter «выберите CABLE Input» было нечего выбирать
+  const pickSink = found ? cleanLabel(found.label) : guide.sink;
+  const pickMic = (found && pairedMicName(cleanLabel(found.label))) || guide.mic;
+  const noCable = !found && !unchecked;
   // прослушивание попадает в тот же кабель, что и голос (в том числе когда кабель — системный выход) — это петля
   const sink = toDefault ? sinkRef("", defaultLabel) : p.outputId;
   const monitorLoop = monitorHitsVirtualMic(p.monitorId, sink, p.outputs);
@@ -369,16 +374,16 @@ export function RoutePanel(p: Props) {
 
             {p.routeKind === "preview" ? (
               <div className="rounded-xl border border-cyan-400/20 bg-cyan-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-cyan-100">
-                Тестовый режим: голос слышен только в прослушивании и в Discord / OBS / игры не попадает. Чтобы его отдать, установите кабель и запустите обычный режим.
+                Тестовый режим: голос слышен только в прослушивании и в Discord / OBS / игры не попадает. {found ? "Кабель уже есть — чтобы отдать голос, нажмите «Запустить через виртуальный микрофон» вверху окна." : "Чтобы его отдать, установите кабель и запустите обычный режим."}
               </div>
             ) : p.routeKind === "speakers" ? (
               <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3.5 py-3 text-xs leading-relaxed text-amber-200">
                 Голос сейчас идёт в «{shown || "системный выход по умолчанию"}», а не в виртуальный кабель: Discord / OBS / игры его не услышат, а вы можете услышать себя в колонках.
-                Включите «Только через виртуальный микрофон» и выберите «{guide.sink}» — тогда микрофоном в других программах будет «{(found && pairedMicName(cleanLabel(found.label))) || guide.mic}».
+                {noCable ? ` Сначала установите ${guide.name}, затем включите` : " Включите"} «Только через виртуальный микрофон» и выберите «{pickSink}» — тогда микрофоном в других программах будет «{pickMic}».
               </div>
             ) : shown && !isVirtualLabel(shown) ? (
               <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3.5 py-3 text-xs leading-relaxed text-amber-200">
-                «{shown}» — не виртуальный кабель, у него нет парного микрофона: Discord / OBS / игры этот голос не услышат. Выберите «{guide.sink}» в списке выше.
+                «{shown}» — не виртуальный кабель, у него нет парного микрофона: Discord / OBS / игры этот голос не услышат. {noCable ? `Установите ${guide.name} — тогда его можно будет выбрать в списке выше.` : `Выберите «${pickSink}» в списке выше.`}
               </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-black/20 px-3.5 py-3">
