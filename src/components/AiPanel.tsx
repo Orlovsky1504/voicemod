@@ -71,10 +71,11 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
     return () => { alive = false; clearInterval(t); };
   }, [reachable, loaded]);
 
-  // видеокарта при первом подключении выбирается сама
+  // пока пользователь не выбрал сам, берётся лучшая видеокарта из тех, что видит сервер
   useEffect(() => {
     if (!info || savedRef.current.gpuChosen) return;
-    update({ settings: { ...savedRef.current.settings, gpu: bestGpu(info.gpus) }, gpuChosen: true });
+    const gpu = bestGpu(info.gpus);
+    if (gpu !== savedRef.current.settings.gpu) update({ settings: { ...savedRef.current.settings, gpu } });
   }, [info, update]);
 
   // встроенный голос запустили (кнопкой в шапке): поток сервера выключает App, здесь меняются только кнопки
