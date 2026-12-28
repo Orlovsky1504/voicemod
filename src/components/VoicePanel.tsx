@@ -10,6 +10,8 @@ interface Props {
   onPreset: (id: string) => void;
   /** Сброс всех параметров (выбирается пресет «Оригинал»). */
   onReset: () => void;
+  /** Вернуть настройки, подобранные вручную, которые заменил пресет или сброс (нет — возвращать нечего). */
+  onRestore?: () => void;
   /** Включена кнопка «Эффекты выкл.» — выбранный голос не слышен. */
   bypass?: boolean;
   onEnableEffects?: () => void;
@@ -22,7 +24,7 @@ interface Props {
 /** Выбранная категория переживает уход в другой раздел: раньше список каждый раз возвращался на «Все». */
 let lastCategory: PresetCategory | "all" = "all";
 
-export function VoicePanel({ params, setParams, presetId, onPreset, onReset, bypass = false, onEnableEffects, running = false, muted = false }: Props) {
+export function VoicePanel({ params, setParams, presetId, onPreset, onReset, onRestore, bypass = false, onEnableEffects, running = false, muted = false }: Props) {
   const [cat, setCatState] = useState(lastCategory);
   const setCat = (next: PresetCategory | "all") => {
     lastCategory = next;
@@ -70,6 +72,12 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, byp
             );
           })}
         </div>
+        {onRestore && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-zinc-500">
+            <Btn className="!px-2.5 !py-1 !text-xs" onClick={onRestore}>↩ Вернуть мои настройки</Btn>
+            <span>то, что вы подбирали ползунками, сохранено</span>
+          </div>
+        )}
       </Card>
 
       <div className="grid gap-5 md:grid-cols-2">

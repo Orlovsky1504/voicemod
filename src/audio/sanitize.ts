@@ -34,6 +34,8 @@ export function sanitizeParams(raw: unknown): VoiceParams {
 export interface SavedState {
   params: VoiceParams;
   presetId: string | null;
+  /** Последние настройки, подобранные вручную: пресет или «Сбросить голос» их заменяют, а вернуть их должно быть можно. */
+  customParams: VoiceParams | null;
   inputId: string;
   outputId: string;
   monitorId: string;
@@ -67,6 +69,7 @@ export function defaultSaved(): SavedState {
   return {
     params: { ...DEFAULT_PARAMS },
     presetId: "original",
+    customParams: null,
     inputId: "",
     outputId: "",
     monitorId: "",
@@ -107,6 +110,7 @@ export function sanitizeSaved(raw: unknown): SavedState {
   }
 
   return {
+    customParams: isRecord(raw.customParams) ? sanitizeParams(raw.customParams) : null,
     params,
     // отметки в старых настройках нет — определяем по звуку: «Оригинал» поверх своих значений был бы неправдой
     presetId: raw.presetId === undefined ? matchPreset(params) : presetId,
