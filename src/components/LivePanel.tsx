@@ -36,6 +36,8 @@ interface Props {
   noiseOn: boolean;
   /** Почему прослушивание не работает (пусто — всё в порядке или оно выключено). */
   monitorWarn?: string;
+  /** Прослушивание идёт в динамики — см. monitorSpeakerHint. */
+  speakerHint?: string;
   /** С микрофона приходит полная тишина (замечает App — см. useSilentMic). */
   silent?: boolean;
   /** Включён «Шум эфира»: при молчащем микрофоне на выходе не тишина, а он. */
@@ -96,7 +98,7 @@ export function outputMeterLabel(p: { running: boolean; preview?: boolean; route
 export function LivePanel(p: Props) {
   const silent = !!p.silent;
   const overload = useOverload(p.getIn, p.running && !p.muted && !p.recovering);
-  const state = !p.running ? (p.busy ? "Запуск…" : "Остановлено") : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : silent ? "Тишина с микрофона" : p.preview ? (p.previewSilent ? "Тест: прослушивание выключено" : "Тест (наушники)") : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : p.backupMic ? "Эфир с запасного микрофона" : "В эфире";
+  const state = !p.running ? (p.busy ? "Запуск…" : "Остановлено") : p.recovering ? "Восстанавливаю устройство…" : p.muted ? "Микрофон выключен" : silent ? "Тишина с микрофона" : p.preview ? (p.previewSilent ? "Тест: прослушивание выключено" : p.speakerHint ? "Тест: прослушивание" : "Тест (наушники)") : p.routeKind === "speakers" ? "В динамики (не в кабель)" : p.bypass ? "В эфире без эффектов" : p.backupMic ? "Эфир с запасного микрофона" : "В эфире";
   return (
     <Card
       title="Студия"
@@ -125,6 +127,7 @@ export function LivePanel(p: Props) {
           Сигнал с микрофона очень громкий — голос может искажаться. {(p.inputGain ?? 0) > 0 ? "Убавьте «Усиление микрофона» в разделе «Маршрут»." : `Убавьте громкость микрофона в ${hostOs() === "windows" ? "Windows" : "системе"} или отодвиньте его.`}
         </Notice>
       )}
+      {p.running && p.speakerHint && <Notice tone="warn" className="mt-3">{p.speakerHint}</Notice>}
       {p.running && p.monitorWarn && <Notice tone="warn" className="mt-3">{p.monitorWarn}</Notice>}
       <div className="mt-4 flex flex-wrap gap-1.5">
         {p.running ? (

@@ -42,6 +42,8 @@ interface Props {
   onOpenExternal: () => void;
   /** Тест без кабеля, а прослушивание выключено или не открылось: голос не слышен нигде. */
   previewSilent?: boolean;
+  /** Прослушивание выбрано в динамики — называть этот узел «Наушники» было бы неправдой. */
+  previewSpeakers?: boolean;
   /** Микрофон читается в raw-режиме: эффекты на самом устройстве (Equalizer APO, драйвер) могут обходиться. */
   rawCapture?: boolean;
 }
@@ -74,7 +76,7 @@ const Arrow = ({ on }: { on: boolean }) => (
 );
 
 /** Схема тракта: откуда идёт звук, что его обрабатывает и куда он приходит. */
-export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, rawCapture = false, backupMic = false, silent = false, airNoise = false, noMicrophone = false, unchecked = false }: Props) {
+export function SignalChain({ running, recovering = false, preview = false, bypass, muted = false, micLabel, appMicLabel, routeKind = null, sinkName = "", pre, post, clickGate = false, noEffects = false, cableMissing = false, onOpenExternal, previewSilent = false, previewSpeakers = false, rawCapture = false, backupMic = false, silent = false, airNoise = false, noMicrophone = false, unchecked = false }: Props) {
   // зелёные стрелки — только пока голос действительно проходит
   const quiet = running && !muted && silent;
   const flow = running && !muted && !quiet;
@@ -105,7 +107,7 @@ export function SignalChain({ running, recovering = false, preview = false, bypa
         {preview && previewSilent ? (
           <Node icon="🔇" title="Прослушивание выключено" sub="тест: голос не слышен" tone="warn" wide />
         ) : preview ? (
-          <Node icon="🎧" title="Наушники" sub="тест: только прослушивание" tone="on" wide />
+          <Node icon={previewSpeakers ? "🔊" : "🎧"} title={previewSpeakers ? "Прослушивание" : "Наушники"} sub="тест: только прослушивание" tone={previewSpeakers ? "warn" : "on"} wide />
         ) : routeKind === "speakers" ? (
           <Node icon="🔊" title={sinkName || "Динамики по умолчанию"} sub="не виртуальный микрофон" tone="idle" wide />
         ) : !running && cableMissing ? (

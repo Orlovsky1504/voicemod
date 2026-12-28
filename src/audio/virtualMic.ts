@@ -363,3 +363,17 @@ export function planVirtualMicSetup<T extends DeviceLike>(outputs: readonly T[],
 
 /** Страница загрузки бесплатного виртуального кабеля. */
 export const VIRTUAL_CABLE_URL = "https://vb-audio.com/Cable/";
+
+const LOUDSPEAKER_RE = /speakers?\b|динамик|колонк/i;
+const HEADPHONES_RE = /науш|гарнитур|head[\s-]?phone|head[\s-]?set|ear[\s-]?(?:phone|bud)|air\s?pods|\bbuds\b/i;
+
+/**
+ * Предупреждение, когда «Слушать свой голос» уходит в устройство, названное динамиками или колонками: микрофон услышит
+ * сам себя — эхо или свист. Только по названию, поэтому с оговоркой: «Динамиками» Windows называет и выход, в который
+ * воткнуты наушники. Пустая строка — предупреждать не о чем (или устройство неизвестно).
+ */
+export function monitorSpeakerHint(outputs: readonly DeviceLike[], monitorId: string): string {
+  const label = cleanLabel(outputs.find((d) => d.deviceId === (monitorId || "default"))?.label ?? "");
+  if (!LOUDSPEAKER_RE.test(label) || HEADPHONES_RE.test(label) || isVirtualLabel(label)) return "";
+  return `Для прослушивания выбрано «${label}». Если это колонки, а не наушники, будет эхо или свист — выберите наушники или выключите прослушивание.`;
+}

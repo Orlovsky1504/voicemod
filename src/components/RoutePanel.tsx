@@ -30,6 +30,8 @@ interface Props {
   monitorId: string;
   setMonitorId: (v: string) => void;
   monitorWarn: string;
+  /** Прослушивание выбрано в динамики — см. monitorSpeakerHint. */
+  speakerHint?: string;
   /** В системе нет ни одного микрофона. */
   noMicrophone?: boolean;
   /** Сохранённый микрофон сейчас не подключён. */
@@ -439,6 +441,7 @@ export function RoutePanel(p: Props) {
                   Это устройство играет в виртуальный микрофон — вас услышат в Discord. Выберите наушники в списке выше, иначе мониторинг будет отключён.
                 </p>
               )}
+              {p.speakerHint && !monitorLoop && <p className="mt-1.5 text-[11px] leading-relaxed text-amber-300">{p.speakerHint}</p>}
               {p.monitorWarn && <p className="mt-1.5 text-[11px] text-amber-300">{p.monitorWarn}</p>}
             </div>
           )}
