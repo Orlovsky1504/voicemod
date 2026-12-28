@@ -6,7 +6,7 @@
 // из отдельного короткого захвата микрофона.
 
 import { addWorkletModule } from "./addWorklet";
-import { nativeDeviceName } from "./virtualMic";
+import { nativeDeviceName, VirtualMicError, firstPhysicalInput, isSpeakerCaptureLabel, isUnsuitableMicLabel, isVirtualLabel } from "./virtualMic";
 import { analyzeClicks, ClickAnalysis, ClickEvent, ClickKind } from "./clickProfile";
 import { CLICK_GATE_SOURCE, TAP_NAME } from "./clickGateWorklet";
 import { NATIVE_FEED_NAME, WORKLET_SOURCE } from "./worklet";
@@ -136,6 +136,26 @@ export async function openStandaloneTap(inputId: string, onChunk: (c: Float32Arr
       stream = await navigator.mediaDevices.getUserMedia({ audio: base });
       fallback = true;
     } else throw e;
+  }
+  // «По умолчанию» после установки VB-CABLE нередко указывает на сам кабель или «Стерео микшер»: образец писался бы
+  // из собственного выхода или из звука колонок. Голос такие устройства не берёт (см. engine.openPhysicalMic) — запись тоже.
+  const unsuitable = () => isUnsuitableMicLabel(stream.getAudioTracks()[0]?.label ?? "");
+  if (unsuitable()) {
+    const problem = () => {
+      const label = stream.getAudioTracks()[0]?.label ?? "";
+      return new VirtualMicError(isSpeakerCaptureLabel(label) && !isVirtualLabel(label) ? "speaker" : "loop");
+    };
+    const refused = problem();
+    stream.getTracks().forEach((t) => t.stop());
+    const all = (await navigator.mediaDevices.enumerateDevices?.().catch(() => []))?.filter((d) => d.kind === "audioinput") ?? [];
+    const alt = firstPhysicalInput(all);
+    if (!alt) throw refused;
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { ...base, deviceId: { exact: alt.deviceId } } });
+    if (unsuitable()) {
+      const err = problem();
+      stream.getTracks().forEach((t) => t.stop());
+      throw err;
+    }
   }
   if (preferNative) {
     // название нужно Windows, чтобы открыть тот же микрофон; браузерный поток после этого не нужен
