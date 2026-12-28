@@ -19,12 +19,14 @@ interface Props {
   running?: boolean;
   /** Микрофон выключен кнопкой: сейчас не слышно ничего, даже обычного голоса. */
   muted?: boolean;
+  /** Устройство звука пропало, идёт восстановление: сейчас никуда ничего не идёт. */
+  recovering?: boolean;
 }
 
 /** Выбранная категория переживает уход в другой раздел: раньше список каждый раз возвращался на «Все». */
 let lastCategory: PresetCategory | "all" = "all";
 
-export function VoicePanel({ params, setParams, presetId, onPreset, onReset, onRestore, bypass = false, onEnableEffects, running = false, muted = false }: Props) {
+export function VoicePanel({ params, setParams, presetId, onPreset, onReset, onRestore, bypass = false, onEnableEffects, running = false, muted = false, recovering = false }: Props) {
   const [cat, setCatState] = useState(lastCategory);
   const setCat = (next: PresetCategory | "all") => {
     lastCategory = next;
@@ -33,6 +35,9 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, onR
   const set = (patch: Partial<VoiceParams>) => setParams({ ...params, ...patch });
   const list = PRESETS.filter((p) => cat === "all" || p.category === cat);
   const current = PRESETS.find((p) => p.id === presetId);
+  // идёт ли звук прямо сейчас — только тогда можно писать «идёт»
+  const sounding = running && !recovering;
+  const later = recovering ? "после восстановления устройства" : "после запуска";
 
   return (
     <div className="space-y-5">
@@ -41,7 +46,7 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, onR
           <span>
             {muted
               ? "Эффекты выключены, и микрофон тоже: сейчас идёт тишина. Когда включите микрофон, пойдёт ваш обычный голос, а не выбранный."
-              : `Эффекты выключены: ${running ? "сейчас идёт" : "после запуска пойдёт"} ваш обычный голос, а не выбранный.`}
+              : `Эффекты выключены: ${sounding ? "сейчас идёт" : `${later} пойдёт`} ваш обычный голос, а не выбранный.`}
           </span>
           <Btn className="!px-2.5 !py-1 !text-xs" onClick={onEnableEffects}>Включить эффекты</Btn>
         </Notice>
@@ -99,11 +104,11 @@ export function VoicePanel({ params, setParams, presetId, onPreset, onReset, onR
             title="Рация"
             subtitle={
               airNoiseOn(params, bypass) && muted
-                ? running
+                ? sounding
                   ? "«Микрофон выкл.» сейчас глушит и шум эфира. С включённым микрофоном он идёт постоянно, даже когда вы молчите"
-                  : "«Микрофон выкл.» заглушит и шум эфира. С включённым микрофоном он после запуска идёт постоянно, даже когда вы молчите"
+                  : `«Микрофон выкл.» заглушит и шум эфира. С включённым микрофоном он ${later} идёт постоянно, даже когда вы молчите`
                 : airNoiseOn(params, bypass)
-                ? `Шум эфира ${running ? "идёт" : "после запуска пойдёт"} постоянно — его слышно, даже когда вы молчите. Убрать: ползунок «Шум эфира» на ноль`
+                ? `Шум эфира ${sounding ? "идёт" : `${later} пойдёт`} постоянно — его слышно, даже когда вы молчите. Убрать: ползунок «Шум эфира» на ноль`
                 : "Узкая полоса, сжатие и шум эфира — как «415 база, ответьте»"
             }
           >

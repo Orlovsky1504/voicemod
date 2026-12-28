@@ -65,6 +65,17 @@ const VERDICT_TONE: Record<ProcessingVerdict["state"], "ok" | "warn" | "bad" | "
   waiting: "neutral",
 };
 
+/** Сколько ждать открытия устройства «после обработки», прежде чем говорить, что чтение не работает. */
+const POST_OPEN_MS = 3000;
+
+/** Что сказать, когда голос запущен, а сигнал после кабеля не читается. */
+export function postIdle(p: { recovering?: boolean; postId: string }, err: string, opening: boolean): { tone: "bad" | "warn" | "neutral"; text: string } {
+  if (p.recovering) return { tone: "warn", text: "Устройство звука пропало, идёт восстановление — сейчас сравнивать нечего." };
+  if (err) return { tone: "bad", text: err };
+  if (!p.postId) return { tone: "bad", text: "Выберите устройство «после обработки»." };
+  return opening ? { tone: "neutral", text: "Открываю устройство «после обработки»…" } : { tone: "bad", text: "Чтение сигнала после кабеля не активно." };
+}
+
 /**
  * Проверка результата: CABLE Output открывается вторым входом, поэтому приложение видит то, что реально
  * получают Discord/OBS после сторонней обработки. Сравнение долгосрочных уровней «выход приложения» и «после кабеля»
@@ -74,6 +85,8 @@ function PostCheck(p: Props) {
   const [verdict, setVerdict] = useState<ProcessingVerdict>({ state: "waiting", text: "Запустите приложение" });
   const [active, setActive] = useState(false);
   const [err, setErr] = useState("");
+  /** Чтение только что запросили: прямой тракт открывает устройство в своём потоке — это ещё не отказ. */
+  const [opening, setOpening] = useState(false);
   const getRef = useRef(p.getLevels);
   getRef.current = p.getLevels;
   const activeRef = useRef(p.isPostActive);
@@ -109,6 +122,14 @@ function PostCheck(p: Props) {
     }, 100);
     return () => clearInterval(id);
   }, [p.running]);
+
+  useEffect(() => {
+    setOpening(false);
+    if (!p.running || !p.postOn || !p.postId) return;
+    setOpening(true);
+    const id = setTimeout(() => setOpening(false), POST_OPEN_MS);
+    return () => clearTimeout(id);
+  }, [p.running, p.postOn, p.postId, p.recovering]);
 
   // после остановки прежний вердикт («обработка применяется…») не должен висеть до следующего замера
   useEffect(() => {
@@ -161,7 +182,7 @@ function PostCheck(p: Props) {
             </div>
           )}
           {p.running && !active && (
-            <Notice tone="bad">{err || (p.postId ? "Чтение сигнала после кабеля не активно." : "Выберите устройство «после обработки».")}</Notice>
+            <Notice tone={postIdle(p, err, opening).tone}>{postIdle(p, err, opening).text}</Notice>
           )}
         </div>
       )}

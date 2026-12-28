@@ -742,6 +742,10 @@ export default function App() {
         void eng.stop().then(async () => {
           if (seq === restartSeq.current) await startRef.current();
         });
+      } else {
+        // перезапуск не нужен (голос уже там), но выбор надо запомнить: иначе прежнее пропавшее устройство, вернувшись,
+        // перезапускало бы голос, а «Запустить голос» из трея отказывался, считая устройство заменённым
+        void eng.setOutputDevice(outputId);
       }
       return;
     }
@@ -816,7 +820,10 @@ export default function App() {
   // «Микрофон выкл.» / «Эффекты выкл.» нажаты — новая страница забыла бы их, и «Запустить голос» из трея включил бы живой микрофон.
   const waitingForMic = running && !!eng.missingMicId;
   const pendingSwitches = !running && (muted || bypass);
-  const canUnload = desktop && attached && !trayStart && !busy && !autoPending && !waitingForMic && !pendingSwitches && (!running || eng.live) && cableStatus !== "installing" && cableStatus !== "verifying";
+  // Сообщение, которое пользователь ещё не видел или не закрыл (почему голос остановился, запись образца отменена):
+  // новая страница его не знает — после открытия из трея было бы просто «Остановлено» без причины
+  const unreadNotice = !!error || !!droppedRec;
+  const canUnload = desktop && attached && !trayStart && !busy && !autoPending && !waitingForMic && !pendingSwitches && !unreadNotice && (!running || eng.live) && cableStatus !== "installing" && cableStatus !== "verifying";
   useEffect(() => {
     if (!desktop) return;
     if (canUnload) flushSave();
@@ -993,11 +1000,17 @@ export default function App() {
   // отметка пресета следует за звуком: сдвинули ползунок — «свои настройки», вернули как было — снова пресет
   // (громкость в пресет не входит, поэтому на отметку не влияет)
   const onParams = (p: VoiceParams) => {
+    // громкость — не часть «голоса»: выставленная сейчас переносится и в запомненные настройки, чтобы
+    // «Вернуть мои настройки» не откатывала её на старую
+    if (p.outGain !== params.outGain) setCustomParams((c) => c && { ...c, outGain: p.outGain });
     setParams(p);
     setPresetId(matchPreset(p, presetId));
   };
   const resetAll = () => { keepCustom(); setParams({ ...DEFAULT_PARAMS }); setPresetId("original"); };
-  const restoreCustom = customParams && !soundsSame(customParams, params) ? () => onParams(customParams) : undefined;
+  // возврат идёт мимо onParams: тот счёл бы восстанавливаемую громкость выставленной сейчас
+  const restoreCustom = customParams && !soundsSame(customParams, params)
+    ? () => { setParams(customParams); setPresetId(matchPreset(customParams, presetId)); }
+    : undefined;
 
   const getSpectrum = useCallback(() => eng.getSpectrum(), [eng]);
   const getIn = useCallback(() => eng.getLevels().input, [eng]);
@@ -1306,7 +1319,7 @@ export default function App() {
 
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_280px] lg:grid-cols-[minmax(0,1fr)_340px]">
           <main className="min-w-0">
-            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} onRestore={restoreCustom} bypass={bypass} running={running} muted={muted} onEnableEffects={() => setBypass(false)} />}
+            {tab === "voice" && <VoicePanel params={params} setParams={onParams} presetId={presetId} onPreset={applyPreset} onReset={resetAll} onRestore={restoreCustom} bypass={bypass} running={running} recovering={recovering} muted={muted} onEnableEffects={() => setBypass(false)} />}
             {tab === "clicks" && (
               <ClickPanel running={running} recovering={recovering} busy={busy} settings={clickGate} setSettings={setClickGate} engine={eng} inputId={inputIdEff} getClicks={getGateClicks} native={nativeCapture && !nsEff} noiseSuppression={nsEff} pre={preIds} onRecordStart={forgetDroppedRec} onRecordDropped={setDroppedRec} />
             )}
