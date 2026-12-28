@@ -178,3 +178,36 @@ describe("«Маршрут» до доступа к микрофону не вы
     expect(html([dev("Speakers")])).toContain("кабель не найден");
   });
 });
+
+describe("«Маршрут» называет тот кабель, который есть в системе (1.18.3)", () => {
+  const dev = (deviceId: string, label: string, kind: MediaDeviceKind = "audiooutput") => ({ deviceId, label, kind, groupId: deviceId }) as MediaDeviceInfo;
+  const speakers = dev("s", "Колонки (Realtek)");
+  const vmIn = dev("vm", "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)");
+  const vmOut = dev("vmo", "VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)", "audioinput");
+  const html = (patch: Partial<Parameters<typeof RoutePanel>[0]>) =>
+    renderToStaticMarkup(<RoutePanel {...base} noise={decideNoiseSuppression(false, [])} noiseSuppression={false} {...patch} />);
+  const onSpeakers = { running: true, virtualOnly: false, routeKind: "speakers" as const, sinkLabel: "Колонки (Realtek)" };
+
+  it("с одним VoiceMeeter не советует выбрать несуществующий CABLE Input", () => {
+    const out = html({ ...onSpeakers, outputs: [speakers, vmIn] });
+    expect(out).toContain("выберите «VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)»");
+    expect(out).not.toContain("CABLE Input»");
+  });
+
+  it("без кабеля сначала говорит его установить", () => {
+    expect(html({ ...onSpeakers, outputs: [speakers] })).toContain("Сначала установите VB-CABLE");
+    expect(html({ ...onSpeakers, outputs: [speakers, vmIn] })).not.toContain("Сначала установите");
+  });
+
+  it("в тесте не просит установить кабель, который уже есть", () => {
+    const test = { running: true, routeKind: "preview" as const };
+    expect(html({ ...test, outputs: [speakers, vmIn] })).toContain("Кабель уже есть");
+    expect(html({ ...test, outputs: [speakers] })).toContain("установите кабель");
+  });
+
+  it("не предлагает микрофоном выход той же программы, в которую идёт голос", () => {
+    const offer = "Найден обработанный микрофон";
+    expect(html({ mics: [vmOut], outputs: [speakers, vmIn], outputId: "vm" })).not.toContain(offer);
+    expect(html({ mics: [vmOut], outputs: [speakers], virtualOnly: false, outputId: "s" })).toContain(offer);
+  });
+});

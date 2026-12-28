@@ -14,9 +14,9 @@ import {
   createLevelComparer,
 } from "@/audio/external";
 import { Badge, Card, Meter, Notice, Segmented, Select, Toggle } from "./ui";
-import { cleanLabel, isAliasDevice } from "@/audio/virtualMic";
+import { cableMicName, cleanLabel, isAliasDevice } from "@/audio/virtualMic";
 import { SAVED_UNCHECKED_LABEL, devicesUnchecked } from "@/audio/startErrors";
-import { cableGuide, hostOs } from "@/utils/platform";
+import { hostOs } from "@/utils/platform";
 import { cn } from "@/utils/cn";
 
 interface Props {
@@ -87,6 +87,8 @@ function PostCheck(p: Props) {
   const [err, setErr] = useState("");
   /** Чтение только что запросили: прямой тракт открывает устройство в своём потоке — это ещё не отказ. */
   const [opening, setOpening] = useState(false);
+  const sinkRefLabel = useRef(p.sinkLabel);
+  sinkRefLabel.current = p.sinkLabel;
   const getRef = useRef(p.getLevels);
   getRef.current = p.getLevels;
   const activeRef = useRef(p.isPostActive);
@@ -118,7 +120,7 @@ function PostCheck(p: Props) {
       }
       const l = getRef.current();
       compare.push(l.output, l.post);
-      if (++tick % 5 === 0) setVerdict(compare.verdict());
+      if (++tick % 5 === 0) setVerdict(compare.verdict(sinkRefLabel.current));
     }, 100);
     return () => clearInterval(id);
   }, [p.running]);
@@ -145,7 +147,7 @@ function PostCheck(p: Props) {
       title="Проверка результата"
       subtitle={p.postOn ? (p.running ? "Приложение читает виртуальный микрофон «после кабеля» и сравнивает уровень с тем, что отдало само" : "Сравнение начнётся после запуска: приложение прочитает виртуальный микрофон «после кабеля»") : "Выключено: включите чтение, чтобы сравнить уровень «после кабеля» с тем, что отдаёт приложение"}
     >
-      <Toggle checked={p.postOn} onChange={toggle} label="Читать сигнал после кабеля" hint={`Открывает ${cableGuide().mic} вторым входом — видно действие программ, стоящих «после»`} />
+      <Toggle checked={p.postOn} onChange={toggle} label="Читать сигнал после кабеля" hint={`Открывает ${cableMicName(p.sinkLabel)} вторым входом — видно действие программ, стоящих «после»`} />
       {p.postOn && (
         <div className="mt-3 space-y-3">
           <Select value={p.postId} onChange={p.setPostId}>

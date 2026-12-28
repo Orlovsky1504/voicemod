@@ -1,5 +1,5 @@
 import { isAliasLike } from "./deviceAlias";
-import { cleanLabel, isVirtualLabel, pairedMicName } from "./virtualMic";
+import { cleanLabel, isVirtualLabel, pairedMicName, cableMicName } from "./virtualMic";
 import { cableGuide, hostOs, osName } from "@/utils/platform";
 import { ruNumber } from "@/utils/format";
 
@@ -307,13 +307,15 @@ export interface ProcessingVerdict {
  * Оценка по разнице энергий «выход приложения → CABLE Input» и «CABLE Output после обработки».
  * outDb / postDb — долгосрочные уровни в дБFS (или -Infinity, если тишина).
  */
-export function processingVerdict(outDb: number, postDb: number): ProcessingVerdict {
+export function processingVerdict(outDb: number, postDb: number, sinkLabel = ""): ProcessingVerdict {
   if (!Number.isFinite(outDb) || outDb < -55) {
     return { state: "silent", text: "Говорите в микрофон — нужен сигнал для измерения" };
   }
   if (!Number.isFinite(postDb) || postDb < -80) {
     const g = cableGuide();
-    const pair = g.sink === g.mic ? `«${g.mic}»` : `${g.sink} ⇒ ${g.mic}`;
+    const sink = isVirtualLabel(sinkLabel) ? cleanLabel(sinkLabel) : g.sink;
+    const mic = cableMicName(sinkLabel);
+    const pair = sink === mic ? `«${mic}»` : `${sink} ⇒ ${mic}`;
     return { state: "nosignal", text: `В кабеле тишина: выберите устройство «после» — пару к виртуальному микрофону (${pair})` };
   }
   const delta = postDb - outDb;
@@ -352,7 +354,7 @@ export function createLevelComparer() {
       ring.push({ out: out * out, post: post * post });
       if (ring.length > COMPARE_WINDOW_TICKS) ring.shift();
     },
-    verdict(): ProcessingVerdict {
+    verdict(sinkLabel = ""): ProcessingVerdict {
       let out = 0;
       let post = 0;
       let voice = 0;
@@ -365,7 +367,7 @@ export function createLevelComparer() {
       if (voice < COMPARE_MIN_VOICE_TICKS) return { state: "waiting", text: "Измеряю — говорите ещё несколько секунд" };
       // общий делитель не меняет разницу, но паузы в речи не превращают её в «тишину»
       const db = (e: number) => (e > 0 ? 10 * Math.log10(e / voice) : -Infinity);
-      return processingVerdict(db(out), db(post));
+      return processingVerdict(db(out), db(post), sinkLabel);
     },
   };
 }

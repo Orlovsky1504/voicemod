@@ -247,6 +247,11 @@ export function pairedMicName(sinkLabel: string): string {
   return name;
 }
 
+/** Что выбирать микрофоном при данном выходе: пара найденного кабеля, иначе — обычное название для этой системы. */
+export function cableMicName(sinkLabel = ""): string {
+  return (isVirtualLabel(sinkLabel) && pairedMicName(sinkLabel)) || cableGuide().mic;
+}
+
 export type VirtualMicProblem = "no-virtual" | "not-selected" | "loop" | "speaker";
 
 export const VIRTUAL_MIC_MESSAGES: Record<VirtualMicProblem, string> = {
@@ -261,7 +266,9 @@ export const VIRTUAL_MIC_MESSAGES: Record<VirtualMicProblem, string> = {
 };
 
 /** Текст ошибки для системы пользователя: в macOS и Linux нет ни VB-CABLE, ни «CABLE Input». */
-export function virtualMicMessage(problem: VirtualMicProblem): string {
+export function virtualMicMessage(problem: VirtualMicProblem, cable = ""): string {
+  // кабель уже найден, но не выбран: называем именно его, а не «CABLE Input», которого в системе может не быть
+  if (problem === "not-selected" && cable) return `Не выбрано устройство виртуального микрофона. Выберите «${cable}» в карточке «Виртуальный микрофон».`;
   if (hostOs() === "windows") return VIRTUAL_MIC_MESSAGES[problem];
   const g = cableGuide();
   if (problem === "no-virtual")
@@ -274,11 +281,16 @@ export function virtualMicMessage(problem: VirtualMicProblem): string {
 /** Ошибка маршрутизации виртуального микрофона — текст можно показывать пользователю как есть. */
 export class VirtualMicError extends Error {
   readonly problem: VirtualMicProblem;
-  constructor(problem: VirtualMicProblem) {
-    super(virtualMicMessage(problem));
+  constructor(problem: VirtualMicProblem, cable = "") {
+    super(virtualMicMessage(problem, cable));
     this.name = "VirtualMicError";
     this.problem = problem;
   }
+}
+
+function routeProblem(outputs: readonly DeviceLike[]): VirtualMicError {
+  const sink = findVirtualSink(outputs);
+  return sink ? new VirtualMicError("not-selected", cleanLabel(sink.label)) : new VirtualMicError("no-virtual");
 }
 
 /**
@@ -293,7 +305,7 @@ export function assertVirtualRoute(
   if (!opts.virtualOnly) return;
   const id = opts.virtualMicId;
   if (!id || id === "default" || id === "communications") {
-    throw new VirtualMicError(findVirtualSink(outputs) ? "not-selected" : "no-virtual");
+    throw routeProblem(outputs);
   }
   if (outputs.length > 0 && !outputs.some((d) => d.deviceId === id)) {
     throw new VirtualMicError("no-virtual");
@@ -301,7 +313,7 @@ export function assertVirtualRoute(
   // выбраны обычные динамики/наушники: раньше такой запуск проходил, а интерфейс писал «голос идёт в кабель»
   const label = outputs.find((d) => d.deviceId === id)?.label ?? "";
   if (label && !isVirtualLabel(label)) {
-    throw new VirtualMicError(findVirtualSink(outputs) ? "not-selected" : "no-virtual");
+    throw routeProblem(outputs);
   }
 }
 

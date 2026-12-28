@@ -20,7 +20,6 @@ import { distortionMakeup, ringMakeup } from "./loudness";
 import { defaultMicOf } from "./followDefaultMic";
 import { LiveControls, LiveState, liveForget, liveSetMeta, liveStart, liveState, liveStop, liveTap, liveUpdate } from "./liveEngine";
 import { createSerialQueue } from "@/utils/serial";
-import { cableGuide } from "@/utils/platform";
 import { nativeMicAvailable, startNativeMic, stopNativeMic } from "@/utils/nativeMic";
 import {
   VirtualMicError,
@@ -36,8 +35,7 @@ import {
   sinkRef,
   MONITOR_LEAK_MESSAGE,
   nativeDeviceName,
-  wouldLoop,
-} from "./virtualMic";
+  wouldLoop, cableMicName } from "./virtualMic";
 
 export interface DeviceLists {
   inputs: MediaDeviceInfo[];
@@ -931,7 +929,7 @@ export class VoiceEngine {
   private async openPostCapture(ctx: SinkContext, opts: StartOptions) {
     const id = opts.postCaptureId!;
     if (id === opts.inputId || this.micDeviceId === id) {
-      this.postError = `Устройство «после обработки» совпадает с микрофоном — выберите ${cableGuide().mic}.`;
+      this.postError = `Устройство «после обработки» совпадает с микрофоном — выберите ${cableMicName(this.virtualMicLabel)}.`;
       return;
     }
     try {
@@ -952,7 +950,7 @@ export class VoiceEngine {
       const micId = this.micDeviceId;
       if (openedId && micId && openedId === micId) {
         stream.getTracks().forEach((t) => t.stop());
-        this.postError = `Устройство «после обработки» совпадает с микрофоном — выберите ${cableGuide().mic}.`;
+        this.postError = `Устройство «после обработки» совпадает с микрофоном — выберите ${cableMicName(this.virtualMicLabel)}.`;
         return;
       }
       this.postStream = stream;
@@ -1005,7 +1003,7 @@ export class VoiceEngine {
     this.postError = "";
     if (opts.postCaptureId) {
       if (opts.postCaptureId === opts.inputId || opts.postCaptureId === this.micDeviceId) {
-        this.postError = `Устройство «после обработки» совпадает с микрофоном — выберите ${cableGuide().mic}.`;
+        this.postError = `Устройство «после обработки» совпадает с микрофоном — выберите ${cableMicName(this.virtualMicLabel)}.`;
       } else {
         post = nativeDeviceName(inputs, opts.postCaptureId);
         if (!post) this.postError = "Устройство «после обработки» не найдено.";
