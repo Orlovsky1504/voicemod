@@ -25,6 +25,8 @@ interface Props {
   muted?: boolean;
   /** Эффекты выключены: в кабель идёт обычный голос. */
   bypass?: boolean;
+  /** Выбран «Оригинал»: голос идёт без эффектов — обещать «выбранный голос» нечем. */
+  noEffects?: boolean;
   /** Устройство пропало, идёт восстановление. */
   recovering?: boolean;
   /** С микрофона приходит полная тишина. */
@@ -274,7 +276,7 @@ export function VirtualMicWizard(p: Props) {
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-accent-2 text-xl shadow-lg shadow-accent/25">🎙️</div>
             <div>
               <h2 id="vm-wizard-title" className="text-base font-bold">Виртуальный микрофон</h2>
-              <p className="text-xs text-zinc-500">Ваш голос с эффектами — как отдельный микрофон для Discord, OBS и игр</p>
+              <p className="text-xs text-zinc-500">Голос из Voicemod Studio — как отдельный микрофон для Discord, OBS и игр</p>
             </div>
           </div>
           <button onClick={p.onClose} aria-label="Закрыть" className="rounded-lg px-2 py-1 text-zinc-400 hover:bg-white/[0.08] hover:text-white">✕</button>
@@ -310,7 +312,9 @@ export function VirtualMicWizard(p: Props) {
               {/* выключенные микрофон или эффекты, тишина, восстановление: строкой выше сказано, что это не выбранный голос */}
               {caveat || p.muted || p.bypass
                 ? "Выбранный голос программы с этим микрофоном получат, когда голос запущен, а микрофон и эффекты включены и работают."
-                : "Пока голос запущен, программы, где выбран этот микрофон, получают вас с выбранным голосом."}{" "}
+                : p.noEffects
+                  ? "Сейчас выбран «Оригинал»: программы с этим микрофоном получают ваш голос без эффектов. Чтобы изменить его, выберите другой в разделе «Голос»."
+                  : "Пока голос запущен, программы, где выбран этот микрофон, получают вас с выбранным голосом."}{" "}
               Остальные слышат обычный микрофон.{" "}
               {keepRunningNote(isTauri, p.hidesToTray !== false, p.startsWithWindows === true)}
               {!ready.source && " Если устройства записи нет в списке программы, перезапустите её."}

@@ -23,6 +23,11 @@ describe("мастер не противоречит сам себе", () => {
   it("в эфире обещает выбранный голос", () => expect(wizard({})).toContain(promise));
   it.each([{ muted: true }, { bypass: true }, { silent: true }, { recovering: true }])("не обещает его при %o", (over) =>
     expect(wizard(over)).not.toContain(promise));
+  it("с «Оригиналом» говорит, что голос идёт без эффектов", () => {
+    const html = wizard({ noEffects: true });
+    expect(html).toContain("без эффектов");
+    expect(html).not.toContain(promise);
+  });
   it("после остановки не пишет, что голос уже идёт в кабель", () => {
     expect(wizard({ running: false, strict: false })).not.toContain("Голос уже идёт");
   });
