@@ -1465,6 +1465,7 @@ export default function App() {
           running={voiceIsLive({ running, preview })}
           muted={muted}
           bypass={bypass}
+          noEffects={matchPreset(params) === "original"}
           recovering={recovering}
           silent={silentMic}
           backupMic={backupMic ? eng.micLabel : undefined}

@@ -114,7 +114,7 @@ export function LivePanel(p: Props) {
         ) : (
           <Badge tone={p.unsupported || p.noMicrophone || p.cableMissing ? "warn" : "neutral"}>{p.unsupported ? "запуск недоступен" : p.busy ? "запускаю…" : p.noMicrophone ? "микрофон не найден" : p.cableMissing ? "кабель не найден" : "готово к запуску"}</Badge>
         )}
-        <Badge tone={p.externalCount ? "info" : "neutral"}>внешняя обработка: {p.externalCount || "нет"}</Badge>
+        <Badge tone={p.externalCount ? "info" : "neutral"}>внешняя обработка: {p.externalCount || "не указана"}</Badge>
         <Badge tone={p.noiseOn ? "warn" : "neutral"}>шумодав браузера: {p.noiseOn ? "вкл" : "выкл"}</Badge>
       </div>
     </Card>

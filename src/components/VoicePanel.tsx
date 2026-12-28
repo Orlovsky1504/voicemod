@@ -19,8 +19,15 @@ interface Props {
   muted?: boolean;
 }
 
+/** Выбранная категория переживает уход в другой раздел: раньше список каждый раз возвращался на «Все». */
+let lastCategory: PresetCategory | "all" = "all";
+
 export function VoicePanel({ params, setParams, presetId, onPreset, onReset, bypass = false, onEnableEffects, running = false, muted = false }: Props) {
-  const [cat, setCat] = useState<PresetCategory | "all">("all");
+  const [cat, setCatState] = useState(lastCategory);
+  const setCat = (next: PresetCategory | "all") => {
+    lastCategory = next;
+    setCatState(next);
+  };
   const set = (patch: Partial<VoiceParams>) => setParams({ ...params, ...patch });
   const list = PRESETS.filter((p) => cat === "all" || p.category === cat);
   const current = PRESETS.find((p) => p.id === presetId);
