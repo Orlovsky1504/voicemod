@@ -35,6 +35,7 @@ import { autostartVoiceNote } from "@/audio/autostartNote";
 import { voiceIsLive, wizardActionOnCableReady } from "@/audio/wizardFlow";
 import { LostDevice, stepLost } from "@/audio/lostDevice";
 import { movedDefaultMic } from "@/audio/followDefaultMic";
+import { deviceAppeared, deviceKeys } from "@/audio/deviceAppeared";
 import { restartForDevice } from "@/audio/deviceRestart";
 import { Btn, StatusDot } from "@/components/ui";
 import { cn } from "@/utils/cn";
@@ -148,9 +149,11 @@ export default function App() {
   const [autostartBanner, setAutostartBanner] = useState(false);
   const shellRef = useRef<ShellInfo | null>(null);
   /** Автозапуск голоса: сколько попыток осталось (0 — не запускать / уже не нужно). */
-  const autoRun = useRef({ left: desktop && initial.autoStartVoice ? AUTO_TRIES : 0, timer: 0, rearmed: false });
+  const autoRun = useRef({ left: desktop && initial.autoStartVoice ? AUTO_TRIES : 0, timer: 0, rearmed: false, denied: false });
   const autoStartVoiceRef = useRef(autoStartVoice);
   autoStartVoiceRef.current = autoStartVoice;
+  /** Автозапуск должен был держать голос, но он выключен (обрыв или неудача): появится устройство — пробуем снова. */
+  const [awaitingDevice, setAwaitingDevice] = useState(false);
   /** Одна попытка автозапуска (задаётся эффектом ниже). */
   const autoAttempt = useRef<() => void>(() => {});
   /**
@@ -164,6 +167,7 @@ export default function App() {
     st.left = AUTO_TRIES;
     st.rearmed = true;
     setAutoPending(true);
+    setAwaitingDevice(true);
     st.timer = window.setTimeout(() => autoAttempt.current(), 3000);
   }, [desktop]);
   const [monitorWarn, setMonitorWarn] = useState("");
@@ -467,7 +471,8 @@ export default function App() {
       return true;
     } catch (e: any) {
       await eng.stop();
-      if (e?.name === "NotAllowedError") autoRun.current.left = 0; // доступ к микрофону запрещён — повторы бессмысленны
+      autoRun.current.denied = e?.name === "NotAllowedError";
+      if (autoRun.current.denied) autoRun.current.left = 0; // доступ к микрофону запрещён — повторы бессмысленны
       setRunning(false);
       setPreview(false);
       endPreview(); // запуск не удался (микрофон пропал при перезапуске теста)
@@ -530,6 +535,7 @@ export default function App() {
     window.clearTimeout(autoRun.current.timer);
     // таймер снят — попытка, которая сбросила бы этот флаг, уже не выполнится; с ним окно не выгружалось бы из трея
     setAutoPending(false);
+    setAwaitingDevice(false); // пользователь взял управление на себя — новое устройство голос само не включит
   }, []);
 
   const stop = useCallback(async () => {
@@ -823,7 +829,7 @@ export default function App() {
   // Сообщение, которое пользователь ещё не видел или не закрыл (почему голос остановился, запись образца отменена):
   // новая страница его не знает — после открытия из трея было бы просто «Остановлено» без причины
   const unreadNotice = !!error || !!droppedRec;
-  const canUnload = desktop && attached && !trayStart && !busy && !autoPending && !waitingForMic && !pendingSwitches && !unreadNotice && (!running || eng.live) && cableStatus !== "installing" && cableStatus !== "verifying";
+  const canUnload = desktop && attached && !trayStart && !busy && !autoPending && !(awaitingDevice && autoStartVoice && !running) && !waitingForMic && !pendingSwitches && !unreadNotice && (!running || eng.live) && cableStatus !== "installing" && cableStatus !== "verifying";
   useEffect(() => {
     if (!desktop) return;
     if (canUnload) flushSave();
@@ -913,7 +919,9 @@ export default function App() {
       previewRef.current = false;
       const ok = await startRef.current();
       if (dead) return;
-      if (ok) { st.left = 0; setAutoPending(false); return; }
+      if (ok) { st.left = 0; setAutoPending(false); setAwaitingDevice(false); return; }
+      // запрет доступа к микрофону новым устройством не снимается; в остальных случаях ждём его и после повторов
+      setAwaitingDevice(autoRun.current.denied !== true);
       if (st.left <= 0) {
         // окончательная неудача (нет разрешения на микрофон, кабель так и не появился). Если программа стартовала скрыто, в трее,
         // пользователь иначе не узнал бы, что голоса нет, — показываем окно: там видна причина.
@@ -929,6 +937,17 @@ export default function App() {
     if (st.left > 0) st.timer = window.setTimeout(attempt, 800); // даём списку устройств загрузиться
     return () => { dead = true; window.clearTimeout(st.timer); };
   }, [supported]);
+
+  // Повторы по таймеру кончились, а кабель или микрофон вернулся позже (выключатель на гарнитуре, переподключение через
+  // час): без этого голос оставался выключенным, хотя «Включать голос автоматически» включено, и в трее об этом не узнать
+  const seenDevices = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const now = deviceKeys(devices);
+    const appeared = deviceAppeared(seenDevices.current, now);
+    seenDevices.current = now;
+    if (!appeared || !awaitingDevice || !autoStartVoice || running || busy || autoRun.current.left > 0) return;
+    rearmAutoRun();
+  }, [devices, awaitingDevice, autoStartVoice, running, busy, rearmAutoRun]);
 
   const refreshShell = useCallback(async () => {
     const info = await getShellInfo();
@@ -1175,6 +1194,12 @@ export default function App() {
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-100/80">
                   <span>Автозапуск голоса повторит попытку через несколько секунд.</span>
                   <button onClick={cancelAutoRun} className="font-semibold underline hover:text-white">Не повторять</button>
+                </div>
+              )}
+              {awaitingDevice && !autoPending && autoStartVoice && !running && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-100/80">
+                  <span>Повторы по времени закончились. Когда появится кабель или микрофон, автозапуск попробует снова.</span>
+                  <button onClick={cancelAutoRun} className="font-semibold underline hover:text-white">Не ждать</button>
                 </div>
               )}
               {noCable && (
