@@ -41,6 +41,8 @@ interface Props {
   /** Микрофон читается (или будет читаться) средствами Windows — системные эффекты не обходятся. */
   nativeCapture?: boolean;
   inputs: MediaDeviceInfo[];
+  /** Доступ к микрофону уже есть (названия устройств получены): пустой список входов — это «их нет», а не «не проверено». */
+  devicesKnown?: boolean;
   postOn: boolean;
   setPostOn: (v: boolean) => void;
   postId: string;
@@ -81,7 +83,8 @@ function PostCheck(p: Props) {
 
   const auto = findPostCapture(p.inputs, p.sinkLabel);
   // сохранённого устройства сейчас нет (названия получены): без своего пункта список показывал бы «ничего не выбрано»
-  const missing = !!p.postId && p.inputs.some((d) => d.label) && !p.inputs.some((d) => d.deviceId === p.postId);
+  const known = p.devicesKnown || !devicesUnchecked(p.inputs);
+  const missing = !!p.postId && known && !p.inputs.some((d) => d.deviceId === p.postId);
   // включили чтение, а устройство ещё не выбрано — берём найденную пару кабеля, как и обещает подпись переключателя
   const toggle = (on: boolean) => {
     if (on && !p.postId && auto) p.setPostId(auto.deviceId);
@@ -119,7 +122,7 @@ function PostCheck(p: Props) {
   return (
     <Card
       title="Проверка результата"
-      subtitle={p.postOn ? "Приложение читает виртуальный микрофон «после кабеля» и сравнивает уровень с тем, что отдало само" : "Выключено: включите чтение, чтобы сравнить уровень «после кабеля» с тем, что отдаёт приложение"}
+      subtitle={p.postOn ? (p.running ? "Приложение читает виртуальный микрофон «после кабеля» и сравнивает уровень с тем, что отдало само" : "Сравнение начнётся после запуска: приложение прочитает виртуальный микрофон «после кабеля»") : "Выключено: включите чтение, чтобы сравнить уровень «после кабеля» с тем, что отдаёт приложение"}
     >
       <Toggle checked={p.postOn} onChange={toggle} label="Читать сигнал после кабеля" hint={`Открывает ${cableGuide().mic} вторым входом — видно действие программ, стоящих «после»`} />
       {p.postOn && (
@@ -127,7 +130,7 @@ function PostCheck(p: Props) {
           <Select value={p.postId} onChange={p.setPostId}>
             <option value="">Устройство «после обработки»…</option>
             {missing && <option value={p.postId}>Выбранное устройство не подключено</option>}
-            {!!p.postId && devicesUnchecked(p.inputs) && <option value={p.postId}>{SAVED_UNCHECKED_LABEL}</option>}
+            {!!p.postId && !known && <option value={p.postId}>{SAVED_UNCHECKED_LABEL}</option>}
             {p.inputs.filter((d) => !isAliasDevice(d) || d.deviceId === p.postId).map((d, i) => (
               <option key={d.deviceId + i} value={d.deviceId}>{cleanLabel(d.label) || `Вход ${i + 1}`}</option>
             ))}
