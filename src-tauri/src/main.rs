@@ -4,13 +4,14 @@
 //! (встроенного Chromium нет, .exe занимает несколько МБ) и выгружается, пока окно в трее.
 //!
 //! Безопасность:
-//!  - строгий CSP (см. tauri.conf.json), IPC-команд и плагинов с доступом к ФС/сети нет;
+//!  - строгий CSP (см. tauri.conf.json), плагинов с доступом к ФС/сети нет;
 //!  - любая навигация за пределы приложения блокируется (внешних ссылок в UI нет);
 //!  - один экземпляр приложения, повторный запуск просто возвращает фокус окну (и показывает его из трея);
 //!  - значок в трее, крестик прячет окно в трей (голос продолжает идти), автозапуск с Windows — см. `shell.rs`, `autostart.rs`;
 //!  - IPC-команды: `shell_*` (трей, автозапуск), `vbcable_info` / `vbcable_install` (встроенный драйвер VB-CABLE, см. `vbcable.rs`), `app_mode`
 //!    и `native_mic_*` (захват микрофона через Windows в обычном, не raw-режиме — чтобы работал Equalizer APO,
-//!    см. `native_mic.rs`), `engine_*` (прямой звуковой тракт без WebView2, см. `live.rs`); ничего, что читает или пишет произвольные файлы или ходит в сеть.
+//!    см. `native_mic.rs`), `engine_*` (прямой звуковой тракт без WebView2, см. `live.rs`), `rvc_*` (AI-голоса: локальный сервер
+//!    MMVCServerSIO, только `127.0.0.1`, файлы — только из системного диалога, см. `rvc.rs`); страница не передаёт путей и адресов.
 //!
 //! Портативный режим: если файл называется `*portable*.exe` или рядом лежит `portable.flag`, всё, что обычно
 //! уходит в `%LOCALAPPDATA%` (настройки, кэш WebView2), хранится в папке `Voicemod-Studio-Data` рядом с `.exe`.
@@ -23,6 +24,8 @@ mod dsp;
 mod live;
 mod memory;
 mod native_mic;
+mod rvc;
+mod rvc_http;
 mod shell;
 mod vbcable;
 #[cfg(windows)]
@@ -121,6 +124,7 @@ fn main() {
             }
         }))
         .plugin(navigation_guard)
+        .manage(rvc::RvcState::default())
         .manage(shell::ShellState::new(autostart::is_minimized_launch(std::env::args().skip(1))))
         .on_window_event(|window, event| shell::on_window_event(window, event))
         .invoke_handler(tauri::generate_handler![
@@ -147,7 +151,15 @@ fn main() {
             live::engine_set_meta,
             live::engine_state,
             live::engine_tap_start,
-            live::engine_tap_stop
+            live::engine_tap_stop,
+            rvc::rvc_status,
+            rvc::rvc_pick_server,
+            rvc::rvc_start,
+            rvc::rvc_stop,
+            rvc::rvc_info,
+            rvc::rvc_set,
+            rvc::rvc_import_model,
+            rvc::rvc_export_onnx
         ])
         .setup(|app| {
             // Значок в трее. Если создать не удалось — окно всегда показывается (иначе программу нельзя было бы вернуть).
@@ -171,6 +183,11 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("не удалось запустить Voicemod Studio")
         .run(|app, event| {
+            // «Выход»: сервер AI-голосов не должен пережить программу и держать микрофон
+            if let tauri::RunEvent::Exit = event {
+                rvc::shutdown(app);
+                return;
+            }
             // окно выгружено ради памяти — программа остаётся в трее; «Выход» приходит с кодом и проходит
             if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
                 if app.state::<shell::ShellState>().unloaded.load(Ordering::SeqCst) {
