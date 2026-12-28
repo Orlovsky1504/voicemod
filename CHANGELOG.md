@@ -2,7 +2,7 @@
 
 ## Не выпущено
 
-- **Облегчённый сервер AI-голосов**: около 240 МБ вместо 3,3 ГБ (`scripts/build-lite-rvc.py`, PyTorch CPU + ONNX Runtime DirectML). Приложение предлагает для него выбор видеокарты DirectML и подсказывает экспортировать `.pth` в ONNX.
+- **Облегчённый сервер AI-голосов**: около 225 МБ вместо 3,3 ГБ (`scripts/build-lite-rvc.py`, PyTorch CPU + ONNX Runtime DirectML). Приложение предлагает для него выбор видеокарты DirectML и подсказывает экспортировать `.pth` в ONNX.
 
 ## v1.19.0 — AI-голоса (RVC) в Windows-приложении
 
