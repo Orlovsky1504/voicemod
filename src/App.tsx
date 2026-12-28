@@ -28,7 +28,7 @@ import {
 } from "@/utils/desktop";
 import { nativeMicAvailable } from "@/utils/nativeMic";
 import { liveForget } from "@/audio/liveEngine";
-import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup, virtualMicMessage, wouldLoop } from "@/audio/virtualMic";
+import { cleanLabel, findVirtualSink, firstPhysicalInput, isAliasDevice, monitorSpeakerHint, isUnsuitableMicLabel, isVirtualLabel, pairedMicName, physicalInputs, planVirtualMicSetup, virtualMicMessage, wouldLoop } from "@/audio/virtualMic";
 import { RouteKind, routeKindOf } from "@/audio/routeKind";
 import { MIC_BUSY_MESSAGE, micNotFoundMessage, newMicAppeared, unsupportedReason } from "@/audio/startErrors";
 import { autostartVoiceNote } from "@/audio/autostartNote";
@@ -1091,6 +1091,8 @@ export default function App() {
   const trayNote = !running ? "" : eng.recovering ? "восстанавливаю устройство" : muted ? "микрофон выключен" : silentMic ? "тишина с микрофона" : preview ? "тест: в программы не идёт" : routeKind === "speakers" ? "в динамики, не в кабель" : bypass ? "эффекты выключены" : eng.missingMicId ? "запасной микрофон" : "";
   useEffect(() => { if (attached) void setTrayRunning(running, trayNote); }, [running, attached, trayNote]);
 
+  // прослушивание в колонки — эхо и свист; в тесте оно включается само и по умолчанию идёт в системный выход
+  const speakerHint = monitor && !monitorWarn ? monitorSpeakerHint(devices.outputs, monitorId) : "";
   // тест без кабеля слышен только в прослушивании: выключено или не открылось — голос не слышен нигде
   const previewSilent = running && preview && (!monitor || !!monitorWarn);
   const banner = previewNote({ monitor, monitorFailed: !!monitorWarn, recovering, muted, silentMic, bypass });
@@ -1352,6 +1354,7 @@ export default function App() {
           cableMissing={devices.outputs.some((d) => d.label) && !findVirtualSink(devices.outputs)}
           onOpenExternal={() => setTab("external")}
           previewSilent={previewSilent}
+          previewSpeakers={!!speakerHint}
           rawCapture={rawCapture}
         />
 
@@ -1381,6 +1384,7 @@ export default function App() {
                 inputMissing={inputMissing}
                 outputMissing={outputMissing}
                 monitorWarn={monitorWarn}
+                speakerHint={speakerHint}
                 inputGain={inputGain}
                 setInputGain={setInputGain}
                 noiseSuppression={noiseSuppression}
@@ -1472,6 +1476,7 @@ export default function App() {
           {/* с 900 px панель сбоку: в минимальном окне программы (960 px) она уезжала в самый низ, и ни уровней, ни статуса не было видно */}
           <aside className="min-[900px]:sticky min-[900px]:top-[calc(var(--header-h,68px)+16px)] min-[900px]:self-start">
             <LivePanel
+              speakerHint={speakerHint}
               inputGain={inputGain}
               recovering={recovering}
               running={running}
