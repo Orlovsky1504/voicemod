@@ -27,7 +27,7 @@
 
 Нейросетевые голоса работают через сервер **MMVCServerSIO** из [w-okada/voice-changer](https://github.com/w-okada/voice-changer) (MIT). Python 3.10, PyTorch и CUDA уже внутри него, в .exe приложения они не входят.
 
-1. Скачайте `MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a.zip` (≈3,3 ГБ) с [Hugging Face](https://huggingface.co/wok000/vcclient000/tree/main) и распакуйте. Для карт без CUDA есть сборка `onnxdirectML-cuda`.
+1. Скачайте [`MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-lite.7z`](https://github.com/Orlovsky1504/voicemod/releases/latest/download/MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-lite.7z) (**≈1,5 ГБ** вместо 3,3 ГБ) из [Releases](../../releases/latest) и распакуйте ([7-Zip](https://www.7-zip.org/) или Windows 11 23H2+). Это тот же MMVCServerSIO 1.5.3.18a, только без файлов для сборки и обучения (см. [docs/AI-ГОЛОСА.md](docs/AI-%D0%93%D0%9E%D0%9B%D0%9E%D0%A1%D0%90.md#компактный-архив-сервера)). Оригинал (≈3,3 ГБ) по-прежнему лежит на [Hugging Face](https://huggingface.co/wok000/vcclient000/tree/main); для карт без CUDA есть сборка `onnxdirectML-cuda`.
 2. Приложение → **AI-голоса** → «Указать папку сервера» → «Запустить сервер». Первый запуск долгий: сервер докачивает базовые модели.
 3. «➕ Добавить» — выберите модель `.pth` и, если есть, `.index`. Нажмите на модель.
 4. Проверьте микрофон и вывод (**CABLE Input**) → «▶ Старт». В Discord / игре микрофон — **CABLE Output**.
