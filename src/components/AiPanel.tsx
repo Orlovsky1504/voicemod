@@ -257,7 +257,7 @@ export function AiPanel({ builtinRunning, onStopBuiltin }: { builtinRunning: boo
           )}
         </div>
         <p className="mt-3 break-all text-xs text-zinc-500">
-          {status?.exePath ?? "Скачайте компактный сервер MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-lite.7z (1,5 ГБ) из Releases приложения, распакуйте (7-Zip / Windows 11) и укажите эту папку."}
+          {status?.exePath ?? "Скачайте компактный сервер из релиза v1.19.0: MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-rtx.7z (RTX и GTX 16xx, 838 МБ) или -nvidia.7z (GTX 750 и новее, 1 ГБ), распакуйте (7-Zip / Windows 11) и укажите эту папку."}
         </p>
         {status?.owned && !reachable && (
           <Notice className="mt-3">Первый запуск может идти несколько минут: сервер скачивает базовые модели. Его собственное окно можно свернуть, но не закрывать — вместе с ним выключится сервер.</Notice>

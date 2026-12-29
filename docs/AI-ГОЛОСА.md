@@ -6,7 +6,7 @@
 
 - Windows 10 или 11 (64-бит).
 - Видеокарта NVIDIA (CUDA) — желательно. На процессоре работает с большой задержкой.
-- Несколько гигабайт свободного места: архив сервера около 1,5 ГБ, после распаковки около 4,7 ГБ.
+- Несколько гигабайт свободного места: архив сервера от 840 МБ до 1 ГБ, после распаковки около 4,7 ГБ.
 - Голосовая модель RVC: файл `.pth` (или `.onnx`) и, по желанию, `.index`.
 
 ## 1. Установка программы
@@ -18,26 +18,45 @@
 
 ## 2. Сервер AI-голосов (один раз)
 
-1. Скачайте [MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-lite.7z](https://github.com/Orlovsky1504/voicemod/releases/latest/download/MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-lite.7z) (≈1,5 ГБ).
+1. Скачайте архив под свою видеокарту:
+
+| Ваша видеокарта | Архив | Размер | Меньше оригинала |
+|---|---|---|---|
+| RTX 20/30/40, GTX 16xx | [MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-rtx.7z](https://github.com/Orlovsky1504/voicemod/releases/download/v1.19.0/MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-rtx.7z) | **838 МБ** | −74,7% |
+| GTX 750, 900, 1000 (и все перечисленные выше) | [MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-nvidia.7z](https://github.com/Orlovsky1504/voicemod/releases/download/v1.19.0/MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-nvidia.7z) | **1 020 МБ** | −69,2% |
+| Запасной, если что-то не работает | [MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-lite.7z](https://github.com/Orlovsky1504/voicemod/releases/download/v1.19.0/MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-lite.7z) | 1 533 МБ | −53,7% |
+
 2. Распакуйте архивом [7-Zip](https://www.7-zip.org/) (Windows 11 23H2+ открывает `.7z` сам) в папку с простым путём, например `C:\voice-mode\`.
 3. В программе: **«AI-голоса» → «Указать папку сервера»** → выберите эту папку.
 4. Нажмите **«Запустить сервер»**. Первый запуск может идти несколько минут: сервер докачивает базовые модели, нужен интернет.
 5. Дождитесь статуса **«работает»**.
 
-Сервер открывает своё окно. Его можно свернуть, но **не закрывать** и не нажимать в нём Start.
+С архивом `-lite` сервер открывает своё окно: его можно свернуть, но **не закрывать** и не нажимать в нём Start. С `-rtx` и `-nvidia` этого окна нет.
 
 ### Компактный архив сервера
 
-`-lite.7z` — это оригинальный MMVCServerSIO v.1.5.3.18a (win, onnxgpu-cuda) из [wok000/vcclient000](https://huggingface.co/wok000/vcclient000), упакованный в 7z (LZMA2) с удалением файлов, которые не нужны для работы голоса. Размер: 3 308 МБ → 1 533 МБ (−53,7%). Если что-то не заработало, используйте оригинал с Hugging Face.
+Это MMVCServerSIO v.1.5.3.18a (win, onnxgpu-cuda) из [wok000/vcclient000](https://huggingface.co/wok000/vcclient000), оригинал — 3 308 МБ.
 
-Удалено:
+`-lite.7z`: перепакован в 7z, удалены `*.lib`, `torch/bin`, cuDNN для обучения, `cusolverMg`, тесты и лишние языки.
 
-- все `*.lib` в `torch/lib` (библиотеки для сборки, во время работы не загружаются);
-- `torch/bin` (тестовые `nvfuser_tests.exe`, `protoc.exe` и копии DLL);
-- `cudnn_*_train64_8.dll` (cuDNN для обучения/backward) и `cusolverMg64_11.dll` (несколько GPU) — на них нет статических ссылок, сервер использует только инференс;
-- каталоги `tests`/`test` и лишние языки Chromium (оставлены en-US, en-GB, ru, uk).
+`-rtx.7z` и `-nvidia.7z` сделаны из lite:
 
-SHA-256 архива: `d39b477b5b2a298d991acd0b834d5d18dfbcf4ca0c0c3249f2390a9853da1d74`.
+- в CUDA-библиотеках обнулён код для архитектур, которых нет в списке карт архива (размер и структура DLL не меняются, поэтому после распаковки всё равно около 4,5 ГБ, но нули почти не занимают места в архиве);
+- Electron-клиент с Chromium (отдельное окно сервера) заменён пустой программой-заглушкой на 16 КБ: управление идёт из Voicemod Studio, веб-интерфейс доступен в браузере по `http://127.0.0.1:18888/`.
+
+Серверные карты Tesla/Quadro поколений Kepler, Pascal GP100, Volta, Ampere A100 и Hopper этими двумя архивами не поддерживаются — им нужен `-lite`.
+
+Подписи NVIDIA на изменённых DLL после этого недействительны, антивирус может отнестись к ним настороженно. Обрезка и заглушка проверены без видеокарты NVIDIA; на настоящей Windows с GPU запуск не проверялся.
+
+Сборка: [scripts/slim-server](../scripts/slim-server).
+
+SHA-256:
+
+```
+27d309c91d7b104b9266755abd6a7a245f6023b58186e83bceeaee554c8b058e  MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-rtx.7z
+983f9d790a2f7ccefe9c934ed92050eaeca2808c35ba809a693de6fdbaaec2f0  MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-nvidia.7z
+d39b477b5b2a298d991acd0b834d5d18dfbcf4ca0c0c3249f2390a9853da1d74  MMVCServerSIO_win_onnxgpu-cuda_v.1.5.3.18a-lite.7z
+```
 
 ## 3. Голос
 
